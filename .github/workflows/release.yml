@@ -1,0 +1,50 @@
+# On a version tag (git tag v0.1.0 && git push --tags): builds the CLI and the
+# desktop GUI for Windows and Linux and attaches them to a GitHub Release.
+# Can also be started by hand (Actions > Release > Run workflow) with a tag name;
+# the release and tag are created if they do not exist.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, e.g. v0.1.0"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            ext: .exe
+            name: windows-x64
+          - os: ubuntu-latest
+            ext: ""
+            name: linux-x64
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: rust
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - run: cargo build --release -p r2p-cli -p r2p-gui
+      - name: Package
+        run: |
+          mkdir -p ../out
+          cp target/release/revit2print${{ matrix.ext }} ../out/revit2print-${{ matrix.name }}${{ matrix.ext }}
+          cp target/release/revit2print-gui${{ matrix.ext }} ../out/revit2print-gui-${{ matrix.name }}${{ matrix.ext }}
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          files: out/*

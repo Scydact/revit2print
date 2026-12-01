@@ -1,0 +1,16 @@
+[package]
+name = "r2p-cli"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "r2p-clean"
+path = "src/main.rs"
+
+[dependencies]
+r2p-core = { path = "../core" }
+rayon = "1.10"
+
+[[bin]]
+name = "revit2print"
+path = "src/revit2print.rs"

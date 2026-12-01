@@ -1,0 +1,102 @@
+# revit2print in Rust
+
+The full revit2print pipeline (clean, scale, split, plates, images, report) in
+Rust. One core crate builds three front ends:
+
+| Front end | What | Binary / entry |
+|---|---|---|
+| CLI | Same options and outputs as `python/revit2print.py` | `revit2print` |
+| Desktop GUI | egui; same workflow as the Tkinter GUI, plus drag and drop | `revit2print-gui` |
+| Web page | Static, client-side, WebAssembly; output as a ZIP download | `web/index.html` |
+
+No Python, Embree or PyInstaller needed.
+
+The slow part (reading and the exterior analysis) is cached per file in the GUI and the
+web page (`pipeline::Prepared`), so after a Check, Run and any change of scale, bed,
+threshold or min feature take well under a second. Changing export units redoes it. Results and timings: `../NOTES.md`,
+sections "Rust/WASM spike" and "Rust port".
+
+## Layout
+
+| Path | What |
+|---|---|
+| `core/src/stl.rs` | Streaming STL reader (binary and ASCII) |
+| `core/src/mesh.rs` | Weld, Revit element split, units, stairs, thin filter |
+| `core/src/bvh.rs`, `visibility.rs` | BVH and exterior visibility (the clean step) |
+| `core/src/split.rs` | Cut planning and plate packing |
+| `core/src/cut.rs` | Axis-aligned plane cut with caps (earcut), watertight check |
+| `core/src/render.rs` | assembly.png and exploded.png |
+| `core/src/pipeline.rs` | Orchestration, report.json, output sink (folder or ZIP) |
+| `core/src/threemf.rs` | 3MF export: one per plate (any slicer) and one Orca/Bambu project with all plates |
+| `core/src/zip.rs` | ZIP writer (stored or deflated) for 3MF and the browser download |
+| `cli/` | `revit2print` CLI, plus `r2p-clean` (clean step only, `--dump` for comparisons) |
+| `gui/` | `revit2print-gui` desktop app |
+| `wasm/` | wasm-bindgen wrapper (`Session`), feature `threads` = wasm-bindgen-rayon |
+| `web/` | `index.html`, `worker.js`, `coi-sw.js` (isolation service worker for GitHub Pages); `pkg-st/`, `pkg-mt/` are build output |
+| `serve_coi.py` | Local server for `web/` with COOP/COEP headers |
+| `build_wasm.sh` | Builds both WASM variants |
+| `compare_outputs.py`, `compare_dumps.py` | Python vs Rust checks (run with `../.venv/bin/python`) |
+
+## Build and run (Linux)
+
+```
+cargo build --release
+target/release/revit2print MODEL.stl --scale 75 --bed bambu [--dry-run]
+target/release/revit2print-gui
+cargo test --release -p r2p-core
+```
+
+CLI options: `--scale --bed --units --margin --threshold --min-feature --keep-interior
+--no-rotate --out --dry-run --no-exploded --no-labels`, plus `--threads N`.
+Run `revit2print --help` for details.
+
+## Windows
+
+`build_windows.sh` cross-compiles both executables from Fedora into `dist/windows/`
+(needs `mingw64-gcc mingw64-winpthreads-static` and `rustup target add x86_64-pc-windows-gnu`). On a Windows PC with Rust installed instead:
+
+```
+cargo build --release -p r2p-cli -p r2p-gui
+```
+
+The exe files in `target\release\` are self-contained (no installer, no Python).
+The GUI has no console window in release builds.
+
+## Web page
+
+```
+rustup target add wasm32-unknown-unknown
+rustup toolchain install nightly --profile minimal --component rust-src --target wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130 --locked   # must match Cargo.lock
+./build_wasm.sh
+python3 serve_coi.py                     # http://127.0.0.1:8766
+```
+
+- Deploy: `.github/workflows/pages.yml` builds and publishes `web/` to GitHub Pages on every
+  push to main. Any other static host works too: copy `web/` with `pkg-st/` and `pkg-mt/`.
+- Threads need cross-origin isolation (COOP/COEP headers). `serve_coi.py` sends them.
+  GitHub Pages cannot, so `coi-sw.js` (registered by the page, one reload) adds them.
+  Without isolation the page falls back to the single-thread build.
+- The threaded build needs explicit linker flags on current nightly
+  (`--shared-memory`, `--import-memory`, TLS exports); see `build_wasm.sh`.
+- Test hooks: `?url=/ref.stl&scale=75` runs on the model given to `serve_coi.py --ref MODEL.stl`; `?dry` for a check only;
+  `?st` forces single thread. The result lands in `window.lastResult`.
+
+## Testing the GUI without clicking
+
+`R2P_AUTORUN=MODEL.stl R2P_SCALE=75 [R2P_DRY=1 [R2P_THEN_RUN=1]] [R2P_SHOW=assembly|exploded]
+R2P_SCREENSHOT=out.png revit2print-gui` runs once (or Check then Run), saves a screenshot and exits.
+Output goes next to the STL, so use a copy of the model.
+
+## Compare with Python
+
+```
+../.venv/bin/python ../python/revit2print.py MODEL.stl --scale 75 --out py_out
+target/release/revit2print MODEL.stl --scale 75 --out rs_out
+../.venv/bin/python compare_outputs.py py_out rs_out
+```
+
+Expected: identical element split, units, stairs, thin set, model size, cuts,
+pieces and plates when both keep the same elements. Visibility uses random
+sampling (different RNG from numpy), so a few elements near the threshold can
+flip, which changes triangle counts slightly.

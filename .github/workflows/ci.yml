@@ -1,0 +1,48 @@
+# Tests the Rust workspace and builds the executables on every push and pull
+# request. The binaries are uploaded as workflow artifacts: open the run in the
+# Actions tab and download "revit2print-windows-x64" or "revit2print-linux-x64"
+# (kept 30 days). Tagged releases are made by release.yml.
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: windows-x64
+            ext: .exe
+          - os: ubuntu-latest
+            name: linux-x64
+            ext: ""
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: rust
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Test
+        run: cargo test --release --workspace --exclude r2p-wasm
+      - name: Build CLI and GUI
+        run: cargo build --release -p r2p-cli -p r2p-gui
+      - name: Collect binaries
+        run: |
+          mkdir -p ../out
+          cp target/release/revit2print${{ matrix.ext }} target/release/revit2print-gui${{ matrix.ext }} ../out/
+          cp ../README.md ../out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: revit2print-${{ matrix.name }}
+          path: out/
+          retention-days: 30

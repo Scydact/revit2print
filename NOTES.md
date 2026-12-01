@@ -1,0 +1,254 @@
+# revit2print: session notes and handoff (2026-12-01)
+
+## Repository layout (2026-12-01, prepared for GitHub)
+- `rust/` main implementation (CLI, egui GUI, WASM web app), `python/` reference implementation,
+  `tests/models/` test house STL (used by `rust/core/tests/pipeline.rs`), `docs/images/` screenshots.
+- `.github/workflows/`: `pages.yml` builds both WASM variants and deploys `rust/web` to GitHub Pages
+  (Settings > Pages > Source: GitHub Actions, once); `ci.yml` tests on Ubuntu and Windows;
+  `release.yml` attaches Windows/Linux CLI + GUI binaries to a Release on `v*` tags or a manual
+  run with a tag name; `ci.yml` also uploads both builds as artifacts on every push (30 days).
+  Free on public repos (standard runners). Inferred until the first run on GitHub.
+- Threads on Pages: `rust/web/coi-sw.js` service worker adds COOP/COEP; the page registers it and
+  reloads once. Tested on a plain static server without headers: isolated, 24 threads, full run. Tested.
+- `_archive/` (git-ignored, local only): former `artifacts/` (reference outputs, early images, legacy
+  scripts), debug helpers that hardcode the reference model, stray Orca logs. Paths below that start
+  with `artifacts/` or `tools/` now live there, except the tools listed in `python/tools/`.
+
+## Problem
+Recurring: Revit STL exports must be printed at varying architectural scales.
+Exports include interior walls, furniture and fine detail that hurt print
+reliability, and at scale they often exceed the printer bed.
+
+## Procedure (agreed)
+1. Clean: keep external faces only.
+2. Scale to the chosen architectural scale (units auto-detected).
+3. Split to standard bed sizes, minimising pieces and print time.
+
+## How it evolved (what failed and why)
+- trimesh `split()` + vertex weld: one giant body, because Revit joined walls
+  share vertices. Fix: split welded components again at file-order runs
+  (Revit writes each element contiguously). 4,452 to 5,972 elements on the reference model.
+- Manifold-edge connectivity: shattered into 3.4M pieces (Revit meshes share no
+  edges even inside one element). Abandoned.
+- Visibility "any ray escapes": kept furniture seen through windows. Fix: average
+  open-sky fraction per element.
+- Threshold 0.10 dropped light-well walls and open-frame interior columns
+  (slabs would float). 0.04 keeps them and still removes partitions. Tested.
+- Stairs were removed as interior. Fix: detector for 8+ evenly spaced tread
+  levels over 1.5 m; always kept. Railings (2 cm balusters) left out on purpose.
+- Memory: VM has 3 GB. float32 storage and chunked normals keep peak about 2.4 GB.
+- `zip` CLI fails in the device folder because deletes are blocked; use Python zipfile.
+
+## Reference results (reference model)
+The reference model is a private Revit export of a 7-storey masonry building (622 MB binary
+STL); it is not part of this repository.
+- 12.4M tris, metres, 43.9 x 20.1 x 19.3 m, 7 levels of 3.00 m. Tested.
+- 1:75 on Bambu (256 cube, 5 mm margin): 585 x 268 x 257 mm, 12 pieces on 7 plates,
+  z cut at a slab (9.0 m), 1.0M tris out, 36 s. Tested.
+- Pieces by scale: 1:50 16, 1:75 12, 1:100 2, 1:200 1. Tested.
+- Two 42 mm Y strips carry balconies and cantilevers: need supports. Inferred.
+
+## Status
+- Rust port (2026-12-01): CLI, desktop GUI and web page done and tested on Linux; see
+  section "Rust port". Python version kept as the reference.
+- Core CLI: done, tested on synthetic house and reference model.
+- GUI (Tkinter): done, tested under Xvfb on Linux (dry run, run, log, map).
+  Not yet tested on real Windows.
+- Windows exe: `build_exe_windows.bat` written, not yet run (needs Windows; PyInstaller
+  cannot cross-compile). Hidden imports may need tuning (trimesh lazy imports).
+- Skill: `skill/revit2print/SKILL.md` written; not yet saved to the account.
+- Exploded view (2026-12-01): `render_exploded()` in the core writes `exploded.png` on every
+  run (`--no-exploded` to skip); GUI has a checkbox and an "Exploded view" button.
+  Piece labels on by default (`--no-labels`, GUI checkbox). Embree
+  ray casting when embreex is installed, else a numpy z-buffer (test house: 0.7 s vs 4.3 s).
+  Reference model 1:75 adds about 2 s. Tested (GUI driven with a hidden window; layout not
+  checked visually). `docs_gui_screenshot.png` predates the new button.
+
+## Open items / ideas
+- Rust: test rust/dist/windows/*.exe on a Windows PC; deploy the web page.
+- Test GUI and exe build on Windows; check embreex wheel availability for the
+  Python version used (fallback ray engine is much slower).
+- Optional alignment pins/dowel holes on cut faces.
+- Better thin-feature test (true local thickness instead of bounding box).
+- Smarter plate packing (rectpack) and per-plate print-time estimate via slicer CLI
+  (OrcaSlicer/PrusaSlicer `--export-gcode` then parse estimated time).
+- Option to avoid thin strip pieces (balance cuts vs crossing cost).
+- Use Revit material colours (STL attribute bytes, RGB555) to classify elements.
+
+## Planning question (not executed): static web app, client-side only
+Feasible; moderate effort. Inferred assessment:
+- Parsing binary STL, welding, component split, units, thin filter, cut planning,
+  plate packing: straightforward in plain JS/TypedArrays. Easy.
+- Visibility ray casting: needs a BVH. `three-mesh-bvh` (JS) handles millions of
+  triangles; run in Web Workers for parallelism. Medium.
+- Plane cut with capping: JS options exist (manifold-3d compiled to WASM does
+  robust booleans/splits). Medium.
+- Memory: a 622 MB STL in browser tab is risky (tab limits around 2 to 4 GB); stream
+  parse and store float32/Uint32 only. Large files are the main risk.
+- Alternative fast path: Pyodide (Python in WASM) running this code as is. numpy,
+  scipy, shapely available; trimesh pure-Python ok; embreex NOT available, so
+  ray casting would be very slow. Fine for small models, not for 12M tris.
+- Output: generate STLs and a ZIP in-browser (JSZip / fflate), download.
+- Recommended: native JS + three-mesh-bvh + manifold-3d WASM, workers. Rough size:
+  1 to 2 weeks of focused work for parity. Inferred.
+
+## Rust/WASM spike (2026-12-01)
+Goal: check whether the CLEAN step (the expensive part) holds up in a browser at
+12M triangles before porting the rest. Code in `rust/` (see `rust/README.md`).
+Machine: laptop, 24 threads, 31 GB, Linux; browser = Claude desktop built-in (Chromium).
+
+What was ported: streaming binary STL parse (two passes, 16 MB chunks), quantised
+weld (same keys as `weld()`), element split (union-find + file-order runs), unit
+detection, stairs detector, binned-SAH BVH with any-hit rays, per-element
+visibility (150 samples x 24 rays, same scoring), thin filter, clean STL writer.
+Not ported: scale/rotate, cut planning, plane cut + cap, plate packing, assembly PNG.
+
+Agreement with Python on the reference model, 1:75, threshold 0.04. Tested.
+- Elements 6116, vertices 6,155,282, face ranges: identical.
+- Units, stairs (6) and thin set (1959): identical.
+- Visibility score correlation 0.990, mean abs diff 0.010. 20 of 6116 keep
+  decisions differ (99.67% agree), all with scores 0.017 to 0.076, near the threshold.
+- Rust vs Rust with another seed gives the same picture (corr 0.990, 20 differ),
+  so the gap is sampling noise, not a port error. Kept 782 (Rust) vs 786 (Python).
+- Synthetic test house (mm, 1:50): everything identical, 17 kept, 744 tris.
+- Native, single-thread WASM and threaded WASM give identical results (seeded per element).
+
+Timings, reference model (12.4M tris). Tested.
+| Run | Total | BVH build | Rays | Peak memory |
+|---|---|---|---|---|
+| Python + embreex (this machine) | 34.4 s | n/a | 16.8 s | 2.7 GB RSS |
+| Rust native, 1 thread | 23.5 s | 15.6 s | 6.5 s | 1.34 GB RSS |
+| Rust native, 4 threads | 8.2 s | 4.8 s | 1.8 s | 1.46 GB RSS |
+| Rust native, 24 threads | 5.3 s | 3.0 s | 0.6 s | 1.78 GB RSS |
+| WASM single thread (Chromium) | 40.2 s | 24.4 s | 13.3 s | 1.76 GB wasm memory |
+| WASM 24 threads (Chromium) | 8.4 s | 4.4 s | 1.2 s | 1.75 GB wasm memory |
+Parse + weld + split is about 2 s in all cases. The File input path (file.slice)
+was also run: 7.3 s threaded.
+
+Findings
+- The browser path works at full size: 622 MB STL, 1.75 GB wasm memory, well under
+  the 4 GB wasm32 limit. Tested. Tabs on 8 GB machines may still struggle. Inferred.
+- BVH build dominates, not ray casting. A first serial build took 17.6 s natively;
+  partitioning boxes in place plus parallel subtrees brought it to 3.0 s. Single-thread
+  build is still 15 to 24 s; computing child bounds from the SAH bins (skip the extra
+  bounds pass) and dropping the item array before writing leaf triangles would cut
+  time and about 350 MB. Inferred.
+- Threads need cross-origin isolation (COOP/COEP headers). `rust/serve_coi.py` does it
+  locally. GitHub Pages cannot set headers: use the `coi-serviceworker` shim, or host
+  on Netlify / Cloudflare Pages with a `_headers` file. Without isolation the page
+  falls back to the single-thread build (about 40 s here). Tested (fallback), Inferred (hosting).
+- Nightly gotcha: `+atomics` alone no longer makes shared memory; the linker needs
+  `--shared-memory --import-memory` and the TLS exports (`rust/build_wasm.sh`). Tested.
+- WASM bundle is about 0.3 MB per variant. Tested.
+
+Recommendation: port the rest to Rust. Inferred.
+- The risky part (12M-triangle visibility in a tab) is proven and is faster than the
+  Python tool on the same machine even single-threaded natively.
+- Remaining steps are lighter: scale/rotate and cut planning are array work; plate
+  packing is small. Plane cut + cap is the main effort: axis-aligned planes only, cut
+  only the elements a plane crosses (few by design), cap by tracing the section loops
+  and triangulating (earcut). Non-watertight elements keep the current fallback (no cap).
+- The same crate also gives a single static Windows exe (`r2p-clean.exe` style CLI,
+  GUI later), which removes the PyInstaller / embreex issues in the open items.
+- Rough effort for parity in browser and CLI: 1.5 to 2 weeks. Inferred.
+
+## Rust port (2026-12-01)
+Everything in `revit2print.py` and the Tkinter GUI now also exists in Rust (`rust/`,
+see `rust/README.md`): CLI `revit2print` with the same options and output folder,
+desktop GUI `revit2print-gui` (egui), and the static web page (full pipeline, ZIP download).
+The Python version is kept as the reference.
+
+What changed in the port
+- Plane cut + cap is new code (`core/src/cut.rs`), not trimesh: crossing points keyed by
+  edge so pieces stay topologically closed, cap outlines chained by vertex id, earcut with
+  holes. Elements that are not closed are cut without caps (same rule as Python).
+- New `cut_check` in report.json and the log: volume of every capped element is compared
+  before and after cutting, and each cut piece is tested for closure.
+- Images drawn by an own rasteriser (z-buffer, flat shading, 8x8 bitmap font); same layout,
+  colours and labels as Python.
+- ASCII STL supported by a streaming parser (Python used trimesh).
+- GUI: drag and drop an STL onto the window; image viewer inside the app.
+
+Comparison on the reference model, 1:75, Bambu bed. Tested.
+- Identical: units, element split, stairs, thin set, model size 585.3 x 268.2 x 257.3 mm,
+  pieces per scale, cuts (x 244 / 456, y 226, z 124 mm), 12 pieces, 7 plates, plate per
+  piece, part bounds (max diff 0.000 mm).
+- Differs by sampling noise only: 782 vs 786 elements kept, 100 vs 99 elements cut,
+  974,043 vs 1,019,298 triangles in clean_full.stl.
+- Cut check: 94 closed elements capped, total volume kept within 0.0003%; 4 of the cut
+  pieces fail the strict closed test (sliver gaps, no volume lost); 6 open elements cut
+  without caps. Per-part volumes are not comparable to Python because whole parts are
+  open, overlapping Revit meshes in both versions.
+- Synthetic test house (mm, 1:50): report and every part identical to Python (triangle
+  counts and volumes).
+
+Timings, full pipeline, reference model, this machine (24 threads). Tested.
+| Run | Total | Peak memory |
+|---|---|---|
+| Python `revit2print.py` | 38.4 s | 2.8 GB RSS |
+| Rust CLI | 5.2 s | 1.75 GB RSS |
+| Browser, 24 threads (Chromium) | 9.1 s | 1.7 GB wasm |
+Output ZIP from the browser: 146 MB (stored, not compressed).
+
+GUI: tested on a Linux KDE Wayland desktop through the R2P_AUTORUN screenshot hook
+(check, run, assembly map, exploded view). Screenshot: `docs_gui_rust.png`. Tested.
+Windows: built (see below), not yet run on Windows. Inferred to work: eframe, rfd and the core are cross-platform.
+
+Reuse between runs (2026-12-01, asked by the owner). Tested.
+- The scale-independent part (read, weld, units, elements, stairs, visibility scores) is a
+  cached `Prepared` analysis. Scale, bed, margin, threshold and min feature only drive the
+  fast steps after it. Changing export units redoes the analysis (ray offset is in metres).
+- Web page: cached per file (name, size, modified time) in the worker. Reference model:
+  Check 8.7 s, then Run at 1:75 0.7 s, Run at 1:100 0.6 s, Check with threshold 0.08 0.25 s.
+  Same output as an uncached run (identical ZIP size). Wasm memory stays about 1.8 GB.
+- Desktop GUI: same cache (path, size, mtime). Check 4.6 s, then Run 0.4 s.
+- Web live preview: picking a file starts the analysis (Check) right away; after that every
+  change of scale, bed, margin, threshold, min feature, keep interior or rotation re-plans in
+  about 0.25 s (debounced) and updates size, cuts and pieces per scale. A ZIP from an earlier
+  Run stays but is flagged as outdated when settings differ. Units changes ask for a Check.
+- Help hints: every option has a hint (inline on the web page, hover tooltip in the GUI).
+- Windows: exe files cross-compiled with MinGW-w64 (`rust/build_windows.sh`, output in
+  `rust/dist/windows/`): revit2print.exe 1 MB, revit2print-gui.exe 12.7 MB, only Windows
+  system DLLs imported. Not yet run on a real Windows PC.
+
+3MF export (2026-12-01). Tested in OrcaSlicer 2.5.3 (flatpak CLI).
+- `plates/plate_NN.3mf`: plain 3MF core spec, one per plate, pieces placed on the bed. Orca loads
+  them; capped pieces report manifold.
+- `all_plates_orca_bambu.3mf`: Bambu/Orca project layout copied from a file Orca wrote itself
+  (production-extension object files, `Metadata/model_settings.config` with one `<plate>` per bed,
+  plate grid pitch 1.2 x bed, ceil(sqrt(n)) columns, rows towards -Y). Reference model 1:75 Bambu:
+  Orca sliced all 7 plates and every plate held exactly the pieces of report.json.
+- No printer settings are embedded, so Orca/Bambu keep the selected printer; it must have the
+  same bed as chosen in revit2print, or the plates will not line up. Inferred.
+- Skirts: the 5 mm brim margin is smaller than Orca's default skirt for a piece that fills the bed
+  (G-code reached -2.2 mm). Bambu X1C system profiles use no skirt. Raise the margin if a skirt
+  or brim is used. Tested.
+- ZIP writer gained deflate (miniz_oxide); 3MF files are about 6x smaller than the STLs.
+
+Known gaps / next
+- Cut piece slivers: 4 pieces not strictly closed on the reference model; slicers repair
+  this, but a vertex-snapping pass on near-duplicate crossing points would fix it.
+- BVH build is the single-thread bottleneck (see spike section).
+- ZIP is not compressed; deflate (miniz_oxide) would roughly halve it.
+
+## tools/ caveat (now `_archive/debug_tools` and `python/tools`)
+Debug helpers from this session, not polished: some hardcode the reference model's
+bounding box (render_views.py) or expect lab.npy/score.npy from older runs
+(plan_slice_check.py, find_stairs_debug.py, body_info.py). render_exploded.py and
+stair_cutaway.py work on any output folder / STL.
+
+## Artifacts
+Session outputs (reference-model results, early check images, legacy scripts) are kept
+locally in the git-ignored `_archive/` folder, with an index there. They are not published.
+
+## Chat timeline (short)
+1. Asked for ways to drop interior walls from a Revit STL; gave Revit view-filter,
+   script, and slicer/Blender options; wrote tools/strip_interior_simple.py.
+2. Ran on the reference model on the laptop; iterated (see "How it evolved").
+3. Zipped and sent the cleaned STL; user reported stairs missing; fixed.
+4. Scale 1:75 given: 585 x 268 x 257 mm, thin-feature analysis, split advice.
+5. Asked for open-source splitters: slicer Cut tools (Orca/Prusa/Bambu), Blender,
+   SnapSplit add-on, Chopper research; noted overlapping-element caveat.
+6. Designed the 3-step procedure; built revit2print.py; ran at 1:75.
+7. Packed into Alt3dStudioTools/revit2print with GUI, Windows launcher/exe build,
+   skill, notes. Web-app question answered in planning section above.

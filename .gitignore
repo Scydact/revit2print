@@ -1,0 +1,22 @@
+# local only: session artifacts, debug scripts, stray logs
+_archive/
+.claude/
+CLAUDE.local.md
+
+# python
+.venv/
+__pycache__/
+python/build/
+python/dist/
+*.spec
+
+# rust
+rust/target/
+rust/dist/
+rust/web/pkg-st/
+rust/web/pkg-mt/
+
+# tool output next to models
+*_print/
+*_print_1-*/
+*.log

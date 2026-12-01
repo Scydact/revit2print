@@ -1,0 +1,181 @@
+//! 3MF export.
+//!
+//! * `plate_3mf`: one plate, plain 3MF core spec (any slicer: Orca, Bambu Studio,
+//!   PrusaSlicer, Cura). Objects already placed on the bed.
+//! * `project_3mf`: every plate in one file, in the Bambu Studio / OrcaSlicer
+//!   project layout (production extension object files + Metadata/model_settings.config
+//!   with one <plate> per bed). Plates sit on Orca's plate grid: pitch 1.2 x bed size,
+//!   ceil(sqrt(n)) columns, rows towards -Y. Other slicers load it as one plate.
+
+use crate::zip::ZipWriter;
+use std::collections::HashMap;
+use std::fmt::Write;
+
+pub type Tri = [[f32; 3]; 3];
+
+/// One piece placed on a plate. `tris` are in assembled model coordinates.
+pub struct Obj<'a> {
+    pub name: String,
+    pub tris: &'a [Tri],
+    /// piece min corner and size (mm) in assembled coordinates
+    pub min: [f64; 3],
+    pub size: [f64; 3],
+    /// position of the piece's min corner on the bed (mm, margin included)
+    pub x: f64,
+    pub y: f64,
+    pub rot: bool,
+    /// 1-based plate number
+    pub plate: usize,
+}
+
+/// Indexed mesh in local coordinates (min corner at the origin, rotation applied).
+fn local_mesh(o: &Obj) -> (Vec<[f32; 3]>, Vec<[u32; 3]>) {
+    let mut map: HashMap<[u32; 3], u32> = HashMap::with_capacity(o.tris.len());
+    let mut v: Vec<[f32; 3]> = vec![];
+    let mut t: Vec<[u32; 3]> = Vec::with_capacity(o.tris.len());
+    for tri in o.tris {
+        let ids = tri.map(|p| {
+            let q = [p[0] as f64 - o.min[0], p[1] as f64 - o.min[1], p[2] as f64 - o.min[2]];
+            let q = if o.rot { [q[1], o.size[0] - q[0], q[2]] } else { q };
+            let q = q.map(|x| x as f32);
+            *map.entry(q.map(f32::to_bits)).or_insert_with(|| {
+                v.push(q);
+                (v.len() - 1) as u32
+            })
+        });
+        if ids[0] != ids[1] && ids[1] != ids[2] && ids[2] != ids[0] {
+            t.push(ids);
+        }
+    }
+    (v, t)
+}
+
+fn mesh_xml(out: &mut String, v: &[[f32; 3]], t: &[[u32; 3]], indent: &str) {
+    let _ = writeln!(out, "{indent}<mesh>\n{indent} <vertices>");
+    for p in v {
+        let _ = writeln!(out, "{indent}  <vertex x=\"{}\" y=\"{}\" z=\"{}\"/>", p[0], p[1], p[2]);
+    }
+    let _ = writeln!(out, "{indent} </vertices>\n{indent} <triangles>");
+    for f in t {
+        let _ = writeln!(out, "{indent}  <triangle v1=\"{}\" v2=\"{}\" v3=\"{}\"/>", f[0], f[1], f[2]);
+    }
+    let _ = writeln!(out, "{indent} </triangles>\n{indent}</mesh>");
+}
+
+fn esc(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+const CONTENT_TYPES: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+ <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+ <Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>
+ <Default Extension="config" ContentType="text/xml"/>
+</Types>
+"#;
+
+const ROOT_RELS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+ <Relationship Target="/3D/3dmodel.model" Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>
+</Relationships>
+"#;
+
+const LEVEL: u8 = 3;
+
+/// One plate as a plain 3MF (core spec only).
+pub fn plate_3mf(objs: &[Obj], title: &str) -> Vec<u8> {
+    let mut m = String::new();
+    m.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<model unit=\"millimeter\" xml:lang=\"en-US\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\">\n");
+    let _ = writeln!(m, " <metadata name=\"Title\">{}</metadata>\n <metadata name=\"Application\">revit2print</metadata>\n <resources>", esc(title));
+    for (i, o) in objs.iter().enumerate() {
+        let (v, t) = local_mesh(o);
+        let _ = writeln!(m, "  <object id=\"{}\" name=\"{}\" type=\"model\">", i + 1, esc(&o.name));
+        mesh_xml(&mut m, &v, &t, "   ");
+        m.push_str("  </object>\n");
+    }
+    m.push_str(" </resources>\n <build>\n");
+    for (i, o) in objs.iter().enumerate() {
+        let _ = writeln!(m, "  <item objectid=\"{}\" transform=\"1 0 0 0 1 0 0 0 1 {} {} 0\"/>", i + 1, o.x as f32, o.y as f32);
+    }
+    m.push_str(" </build>\n</model>\n");
+    let mut z = ZipWriter::default();
+    z.add("[Content_Types].xml", CONTENT_TYPES.as_bytes());
+    z.add("_rels/.rels", ROOT_RELS.as_bytes());
+    z.add_deflated("3D/3dmodel.model", m.as_bytes(), LEVEL);
+    z.finish()
+}
+
+fn uuid(kind: u32, i: usize) -> String {
+    format!("{:08x}-{:04x}-4c03-9d28-80fed5dfa1dc", i, kind)
+}
+
+/// Orca/Bambu plate grid offset for 1-based plate `p` of `n`.
+pub fn plate_offset(p: usize, n: usize, bed: [f64; 3]) -> (f64, f64) {
+    let mut cols = (n as f64).sqrt() as usize;
+    if cols * cols < n {
+        cols += 1;
+    }
+    let cols = cols.max(1);
+    let (r, c) = ((p - 1) / cols, (p - 1) % cols);
+    (c as f64 * bed[0] * 1.2, -(r as f64) * bed[1] * 1.2)
+}
+
+/// Every plate in one Bambu Studio / OrcaSlicer project file.
+pub fn project_3mf(objs: &[Obj], n_plates: usize, bed: [f64; 3], title: &str) -> Vec<u8> {
+    let mut z = ZipWriter::default();
+    z.add("[Content_Types].xml", CONTENT_TYPES.as_bytes());
+    z.add("_rels/.rels", ROOT_RELS.as_bytes());
+    let ns = "xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\" xmlns:BambuStudio=\"http://schemas.bambulab.com/package/2021\" xmlns:p=\"http://schemas.microsoft.com/3dmanufacturing/production/2015/06\" requiredextensions=\"p\"";
+    let mut rels = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\n");
+    let mut main = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<model unit=\"millimeter\" xml:lang=\"en-US\" {ns}>\n");
+    let _ = writeln!(main, " <metadata name=\"Application\">BambuStudio-02.00.00.00</metadata>\n <metadata name=\"BambuStudio:3mfVersion\">1</metadata>\n <metadata name=\"Title\">{}</metadata>\n <metadata name=\"Designer\">revit2print</metadata>\n <resources>", esc(title));
+    let mut build = format!(" <build p:UUID=\"{}\">\n", uuid(0xb0, 0));
+    let mut cfg = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<config>\n");
+    for (i, o) in objs.iter().enumerate() {
+        let k = i + 1;
+        let (mesh_id, obj_id) = (2 * k - 1, 2 * k);
+        let path = format!("3D/Objects/object_{k}.model");
+        let (v, t) = local_mesh(o);
+        let mut om = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<model unit=\"millimeter\" xml:lang=\"en-US\" {ns}>\n <metadata name=\"BambuStudio:3mfVersion\">1</metadata>\n <resources>\n");
+        let _ = writeln!(om, "  <object id=\"{mesh_id}\" p:UUID=\"{}\" type=\"model\">", uuid(0x81, k));
+        mesh_xml(&mut om, &v, &t, "   ");
+        om.push_str("  </object>\n </resources>\n <build/>\n</model>\n");
+        z.add_deflated(&path, om.as_bytes(), LEVEL);
+        let _ = writeln!(rels, " <Relationship Target=\"/{path}\" Id=\"rel-{k}\" Type=\"http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel\"/>");
+        let _ = writeln!(main, "  <object id=\"{obj_id}\" p:UUID=\"{}\" type=\"model\">\n   <components>\n    <component p:path=\"/{path}\" objectid=\"{mesh_id}\" p:UUID=\"{}\" transform=\"1 0 0 0 1 0 0 0 1 0 0 0\"/>\n   </components>\n  </object>", uuid(0x61, k), uuid(0xb2, k));
+        let (ox, oy) = plate_offset(o.plate, n_plates, bed);
+        let _ = writeln!(build, "  <item objectid=\"{obj_id}\" p:UUID=\"{}\" transform=\"1 0 0 0 1 0 0 0 1 {} {} 0\" printable=\"1\"/>", uuid(0xb1, k), (ox + o.x) as f32, (oy + o.y) as f32);
+        let name = esc(&o.name);
+        let _ = writeln!(cfg, "  <object id=\"{obj_id}\">\n    <metadata key=\"name\" value=\"{name}\"/>\n    <metadata key=\"extruder\" value=\"1\"/>\n    <part id=\"{mesh_id}\" subtype=\"normal_part\">\n      <metadata key=\"name\" value=\"{name}\"/>\n      <metadata key=\"matrix\" value=\"1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1\"/>\n    </part>\n  </object>");
+    }
+    for p in 1..=n_plates {
+        let _ = writeln!(cfg, "  <plate>\n    <metadata key=\"plater_id\" value=\"{p}\"/>\n    <metadata key=\"plater_name\" value=\"Plate {p}\"/>\n    <metadata key=\"locked\" value=\"false\"/>");
+        for (i, o) in objs.iter().enumerate() {
+            if o.plate == p {
+                let _ = writeln!(cfg, "    <model_instance>\n      <metadata key=\"object_id\" value=\"{}\"/>\n      <metadata key=\"instance_id\" value=\"0\"/>\n    </model_instance>", 2 * (i + 1));
+            }
+        }
+        cfg.push_str("  </plate>\n");
+    }
+    cfg.push_str("</config>\n");
+    rels.push_str("</Relationships>\n");
+    main.push_str(" </resources>\n");
+    main.push_str(&build);
+    main.push_str(" </build>\n</model>\n");
+    z.add("3D/_rels/3dmodel.model.rels", rels.as_bytes());
+    z.add_deflated("3D/3dmodel.model", main.as_bytes(), LEVEL);
+    z.add_deflated("Metadata/model_settings.config", cfg.as_bytes(), LEVEL);
+    z.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn grid_matches_orca() {
+        // Orca, 200 mm bed, 3 plates: (0,0), (240,0), (0,-240)
+        let b = [200.0, 200.0, 100.0];
+        assert_eq!(super::plate_offset(1, 3, b), (0.0, 0.0));
+        assert_eq!(super::plate_offset(2, 3, b), (240.0, 0.0));
+        assert_eq!(super::plate_offset(3, 3, b), (0.0, -240.0));
+    }
+}

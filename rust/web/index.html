@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script>
+// Threads need cross-origin isolation. Where the host cannot send the headers
+// (GitHub Pages), coi-sw.js adds them; the page reloads once to pick it up.
+if (!self.crossOriginIsolated && "serviceWorker" in navigator && self.isSecureContext) {
+  navigator.serviceWorker.register("coi-sw.js").then(() => navigator.serviceWorker.ready).then(() => {
+    if (!navigator.serviceWorker.controller && !sessionStorage.getItem("coi-reloaded")) {
+      sessionStorage.setItem("coi-reloaded", "1");
+      location.reload();
+    }
+  }).catch((e) => console.warn("cross-origin isolation service worker:", e));
+}
+</script>
+<title>revit2print</title>
+<style>
+  :root { --bg:#f6f6f4; --fg:#1b1b1b; --mut:#666; --card:#fff; --line:#ddd; --acc:#2f6fdb; --err:#c0392b; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#151515; --fg:#e8e8e8; --mut:#9a9a9a; --card:#1f1f1f; --line:#333; --acc:#6c9cff; --err:#ff7b6b; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.45 system-ui, sans-serif; }
+  main { max-width:980px; margin:0 auto; padding:24px 16px 48px; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  p.sub { color:var(--mut); margin:0 0 18px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:16px; margin-bottom:14px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:12px; }
+  label { display:flex; flex-direction:column; gap:4px; font-size:13px; color:var(--mut); }
+  label.chk { flex-direction:row; align-items:center; gap:8px; color:var(--fg); }
+  input, select, button { font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--fg); min-width:0; }
+  input[type=checkbox] { padding:0; }
+  .drop { border:2px dashed var(--line); border-radius:8px; padding:18px; text-align:center; color:var(--mut); cursor:pointer; }
+  .drop.over { border-color:var(--acc); color:var(--fg); }
+  .drop b { color:var(--fg); word-break:break-all; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:12px; }
+  button { cursor:pointer; }
+  button.pri { background:var(--acc); color:#fff; border:0; }
+  button:disabled { opacity:.5; cursor:default; }
+  details summary { cursor:pointer; color:var(--mut); margin:12px 0 4px; }
+  #custom { display:none; gap:6px; }
+  #custom input { width:70px; }
+  pre { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px; white-space:pre-wrap;
+        word-break:break-word; font-size:12.5px; min-height:80px; max-height:340px; overflow:auto; margin:0; }
+  .mode { font-size:13px; color:var(--mut); }
+  table { border-collapse:collapse; font-size:14px; width:100%; }
+  td, th { text-align:left; padding:4px 8px; border-bottom:1px solid var(--line); }
+  #results { display:none; }
+  #results img { max-width:100%; border:1px solid var(--line); border-radius:6px; background:#fff; margin-top:8px; }
+  a.btn { display:inline-block; background:var(--acc); color:#fff; padding:8px 14px; border-radius:6px; text-decoration:none; font-weight:600; }
+  .err { color:var(--err); }
+  td.cur { background:color-mix(in srgb, var(--acc) 18%, transparent); }
+  .scroll { overflow-x:auto; }
+  .hint.err { color:var(--err); font-weight:600; }
+  .hint { display:block; font-size:12px; line-height:1.35; color:var(--mut); margin:4px 0 0; font-weight:normal; }
+  .drop + .hint { margin-top:8px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>revit2print</h1>
+  <p class="sub">Revit STL export to cleaned, scaled, bed-sized print parts. Runs in this browser (Rust compiled to WebAssembly); the model never leaves this computer.</p>
+
+  <div class="card">
+    <div class="drop" id="drop">Drop a Revit STL here or <u>choose a file</u><br><span id="fname"></span></div>
+    <p class="hint">Binary or ASCII STL exported from a Revit 3D view. Do not merge or simplify on export: the tool relies on Revit writing each element as its own block of triangles.</p>
+    <input type="file" id="file" accept=".stl,.STL" hidden>
+    <div class="grid" style="margin-top:14px">
+      <label>Scale 1:<input id="scale" type="number" value="100" min="1" list="scales">
+        <span class="hint">Architectural scale denominator: 75 means 1:75. A bigger number gives a smaller model and fewer pieces.</span></label>
+      <datalist id="scales"><option>50</option><option>75</option><option>100</option><option>125</option><option>150</option><option>200</option><option>250</option><option>300</option></datalist>
+      <label>Printer bed<select id="bed">
+        <option value="bambu">Bambu X1/P1/A1 (256)</option><option value="a1mini">A1 mini (180)</option>
+        <option value="mk4">Prusa MK4 (250x210x220)</option><option value="core-one">Prusa Core One (250x220x270)</option>
+        <option value="xl">Prusa XL (360)</option><option value="ender3">Ender 3 (220x220x250)</option>
+        <option value="k1">Creality K1 (220x220x250)</option><option value="custom">custom...</option></select>
+        <span class="hint">Usable build volume. Pieces are cut to fit it, minus the brim margin on each side.</span></label>
+      <label>Export units<select id="units"><option>auto</option><option>m</option><option>mm</option><option>cm</option><option>ft</option><option>in</option></select>
+        <span class="hint">Units of the Revit export. Auto detects them from the floor-to-floor height; set them if the log shows a wrong guess.</span></label>
+    </div>
+    <div id="custom" class="row"><span class="mode">Bed W x D x H mm</span><input id="bw" type="number" value="256" aria-label="bed width"><input id="bd" type="number" value="256" aria-label="bed depth"><input id="bh" type="number" value="256" aria-label="bed height"></div>
+    <details><summary>Advanced</summary>
+      <div class="grid">
+        <label>Brim margin, mm<input id="margin" type="number" value="5" step="1">
+          <span class="hint">Free space kept in X and Y on each side of a piece for brim or skirt. Default 5.</span></label>
+        <label>Exterior threshold<input id="thr" type="number" value="0.04" step="0.01">
+          <span class="hint">How much of the open sky an element must see to stay (0 to 1). Raise if interior walls survive; lower if exterior walls in light wells or courtyards disappear. Default 0.04.</span></label>
+        <label>Min feature, mm<input id="minf" type="number" value="0.4" step="0.1">
+          <span class="hint">Elements thinner than this at print scale are dropped (glass, railings, mullions). Use your nozzle width; 0 keeps everything.</span></label>
+      </div>
+      <div class="grid" style="margin-top:10px">
+        <div><label class="chk"><input type="checkbox" id="keepint"> Keep interior (cutaway)</label>
+          <span class="hint">Skips the exterior-only cleanup, so interior walls and furniture stay. For section or cutaway models.</span></div>
+        <div><label class="chk"><input type="checkbox" id="norot"> Do not rotate in plan</label>
+          <span class="hint">By default the model turns 90 degrees in plan when that needs fewer pieces.</span></div>
+        <div><label class="chk"><input type="checkbox" id="expl" checked> Exploded view</label>
+          <span class="hint">Adds exploded.png: the pieces pulled apart, one colour each.</span></div>
+        <div><label class="chk"><input type="checkbox" id="lbl" checked> Label pieces</label>
+          <span class="hint">Writes piece names (P01, P02...) on the exploded view.</span></div>
+        <div><label class="chk"><input type="checkbox" id="tmf" checked> 3MF files</label>
+          <span class="hint">Adds plates/plate_NN.3mf (one per plate, any slicer) and all_plates_orca_bambu.3mf: every plate in one project for OrcaSlicer and Bambu Studio (pick the same printer there first).</span></div>
+      </div>
+    </details>
+    <div class="row">
+      <button id="check">1. Check (dry run)</button>
+      <button id="go" class="pri">2. Clean, scale and split</button>
+      <span class="mode" id="mode"></span>
+    </div>
+    <p class="hint"><b>1. Check</b> cleans the model and plans the cuts, then reports size, cut positions and pieces per scale; no print files.
+      <b>2. Clean, scale and split</b> does the same and then cuts the pieces, packs the plates and gives you a ZIP to download.
+      The slow part (reading and the exterior analysis) runs once per file and is reused, so after a Check, Run and any change of scale, bed, threshold or min feature take a few seconds at most. Changing the export units redoes the analysis.</p>
+  </div>
+
+  <pre id="log">Pick a Revit STL: it is analysed right away (Check). Then change scale, bed or options and the piece counts update live.</pre>
+
+  <div class="card" id="results" style="margin-top:14px">
+    <div id="summary"></div>
+    <p class="hint" id="live"></p>
+    <div id="output" style="display:none">
+      <div class="row" id="dlrow"></div>
+      <div id="imgs"></div>
+    </div>
+  </div>
+</main>
+<script>
+const q = new URLSearchParams(location.search);
+const $ = (id) => document.getElementById(id);
+$("mode").textContent = self.crossOriginIsolated ? `multithreaded (${navigator.hardwareConcurrency} cores)` : "single thread (page not cross-origin isolated)";
+let file = null, worker = null, urls = [];
+let busy = false, pending = false, timer = 0;
+let loadedKey = "", loadedUnits = "", runOpts = null;   // model cached in the worker; options of the last ZIP
+const keyOf = (src) => src.file ? `file:${src.file.name}:${src.file.size}:${src.file.lastModified}` : `url:${src.url}`;
+const curSrc = () => (file && { file }) || window.testSrc || null;
+const esc = (t) => String(t).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
+
+const pick = (f) => {
+  if (!f) return;
+  file = f; window.testSrc = null;
+  $("fname").innerHTML = `<b>${esc(f.name)}</b> (${(f.size / 1e6).toFixed(0)} MB)`;
+  run(true);   // analyse straight away; later option changes preview instantly
+};
+$("drop").onclick = () => $("file").click();
+$("file").onchange = (e) => pick(e.target.files[0]);
+$("drop").ondragover = (e) => { e.preventDefault(); $("drop").classList.add("over"); };
+$("drop").ondragleave = () => $("drop").classList.remove("over");
+$("drop").ondrop = (e) => { e.preventDefault(); $("drop").classList.remove("over"); pick(e.dataTransfer.files[0]); };
+$("bed").addEventListener("change", () => { $("custom").style.display = $("bed").value === "custom" ? "flex" : "none"; });
+$("expl").addEventListener("change", () => { $("lbl").disabled = !$("expl").checked; });
+
+function opts(dry) {
+  const bed = $("bed").value === "custom" ? `${$("bw").value}x${$("bd").value}x${$("bh").value}` : $("bed").value;
+  return { scale: +$("scale").value, bed, units: $("units").value, margin: +$("margin").value, threshold: +$("thr").value,
+           min_feature: +$("minf").value, keep_interior: $("keepint").checked, no_rotate: $("norot").checked,
+           dry_run: dry, exploded: $("expl").checked, labels: $("lbl").checked, threemf: $("tmf").checked };
+}
+const sameOutput = (a, b) => a && b && JSON.stringify({ ...a, dry_run: 0 }) === JSON.stringify({ ...b, dry_run: 0 });
+
+// ---- live preview: re-plan on every option change once the model is analysed
+function onOptionChange() {
+  markStale();
+  const src = curSrc();
+  if (!src || keyOf(src) !== loadedKey) return;
+  if ($("units").value !== loadedUnits) {
+    $("live").innerHTML = `Export units changed: press <b>1. Check</b> to redo the analysis.`;
+    return;
+  }
+  const o = opts(true);
+  if (!(o.scale > 0) || !(o.margin >= 0) || o.bed.split("x").some((v) => v === "" || isNaN(+v) && o.bed.includes("x"))) return;
+  clearTimeout(timer);
+  $("live").textContent = "updating...";
+  timer = setTimeout(() => run(true, src, true), 250);
+}
+for (const id of ["scale", "bed", "bw", "bd", "bh", "margin", "thr", "minf", "keepint", "norot", "units"])
+  $(id).addEventListener(["keepint", "norot", "bed", "units"].includes(id) ? "change" : "input", onOptionChange);
+for (const id of ["expl", "lbl", "tmf"]) $(id).addEventListener("change", markStale);
+
+function markStale() {
+  const n = $("stale");
+  if (n) n.style.display = runOpts && !sameOutput(runOpts, opts(false)) ? "block" : "none";
+}
+
+function run(dry, src, preview = false) {
+  src = src || curSrc();
+  if (!src) { $("log").textContent = "Choose an STL file first."; return; }
+  if (busy) { if (preview) pending = true; return; }
+  const name = src.file ? src.file.name : src.url.split("/").pop();
+  const o = opts(dry);
+  if (!(o.scale > 0)) { $("log").textContent = "Scale must be a positive number."; return; }
+  const root = `${name.replace(/\.stl$/i, "")}_print_1-${o.scale}_${o.bed}`;
+  busy = true; pending = false;
+  for (const b of ["check", "go"]) $(b).disabled = true;
+  if (!preview) {
+    $("log").textContent = `=== ${dry ? "Check" : "Run"}: ${name} ===\n`;
+    if (!dry) { $("output").style.display = "none"; urls.forEach(URL.revokeObjectURL); urls = []; }
+  }
+  window.lastResult = null;
+  worker ??= new Worker("worker.js", { type: "module" });
+  worker.onmessage = (e) => {
+    const d = e.data;
+    if (d.log && !preview) { $("log").textContent += d.log + "\n"; $("log").scrollTop = 1e9; }
+    if (d.error) {
+      $("log").innerHTML += `<span class="err">ERROR: ${esc(d.error)}</span>\n`;
+      if (preview) $("live").innerHTML = `<span class="err">${esc(d.error)}</span>`;
+      window.lastResult = { error: d.error };
+      worker.terminate(); worker = null; loadedKey = "";  // a failed run leaves the module in an unknown state
+    }
+    if (d.done) {
+      loadedKey = keyOf(src); loadedUnits = o.units;
+      show(d.done, dry, root, preview, o);
+    }
+    if (d.error || d.done) {
+      busy = false;
+      for (const b of ["check", "go"]) $(b).disabled = false;
+      if (pending) onOptionChange();
+    }
+  };
+  worker.postMessage({ src, name, root, opts: o, forceSt: q.has("st") });
+}
+
+function show(r, dry, root, preview, o) {
+  window.lastResult = { report: r.report, total: r.total, mode: r.mode, memMB: r.memMB, zipBytes: r.zip ? r.zip.length : 0, preview };
+  const rep = r.report;
+  if (!preview) $("log").textContent += `total ${r.total.toFixed(1)} s (${r.mode}, wasm memory ${r.memMB} MB)\n`;
+  const cur = rep.scale;
+  const pbs = Object.entries(rep.pieces_by_scale || {}).map(([k, v]) =>
+    `<td class="${k === cur ? "cur" : ""}">${k}<br><b>${v}</b></td>`).join("");
+  const cuts = rep.cuts_mm ? ["x", "y", "z"].map((a) => `${a}: ${rep.cuts_mm[a].length ? rep.cuts_mm[a].join(", ") : "none"}`).join("; ") : "";
+  $("summary").innerHTML = `<table>
+    <tr><th>Model at ${cur}</th><td>${(rep.model_size_mm || []).join(" x ")} mm${rep.rotated_90 ? " (rotated 90 deg)" : ""}</td></tr>
+    <tr><th>Elements kept</th><td>${rep.clean.elements_out} of ${rep.clean.elements_in} (${rep.clean.stairs_kept} stairs, ${rep.clean.thin_dropped} too thin)</td></tr>
+    <tr><th>Pieces</th><td><b>${dry ? rep.pieces : `${rep.parts.length} on ${rep.plates} plate(s)`}</b></td></tr>
+    <tr><th>Cuts, mm</th><td>${cuts}</td></tr></table>
+    <p class="mode" style="margin:12px 0 4px">Pieces needed per scale (on this bed)</p><div class="scroll"><table><tr>${pbs}</tr></table></div>`;
+  $("live").textContent = `Live: change scale, bed or the advanced options and this updates in about ${Math.max(0.1, r.total).toFixed(1)} s. Press 2 to make the print files.`;
+  if (preview && !dry) return;
+  if (r.zip) {
+    runOpts = o;
+    const u = URL.createObjectURL(new Blob([r.zip], { type: "application/zip" })); urls.push(u);
+    $("dlrow").innerHTML = `<a class="btn" href="${u}" download="${root}.zip">Download ${root}.zip (${(r.zip.length / 1e6).toFixed(0)} MB)</a>
+      <span class="mode">plates/ (STL + 3MF) to print, all_plates_orca_bambu.3mf, parts/, clean_full.stl, assembly.png, exploded.png, report.json</span>
+      <p id="stale" class="hint err" style="display:none">Settings changed since this ZIP was made: press <b>2. Clean, scale and split</b> to update it.</p>`;
+    $("imgs").innerHTML = "";
+    for (const k of ["exploded.png", "assembly.png"]) if (r[k]) {
+      const iu = URL.createObjectURL(new Blob([r[k]], { type: "image/png" })); urls.push(iu);
+      $("imgs").innerHTML += `<img src="${iu}" alt="${k}">`;
+    }
+    $("output").style.display = "block";
+  }
+  $("results").style.display = "block";
+  markStale();
+}
+
+$("check").onclick = () => run(true);
+$("go").onclick = () => run(false);
+if (q.get("url")) {
+  if (q.get("scale")) $("scale").value = q.get("scale");
+  window.testSrc = { url: q.get("url") };
+  run(q.has("dry"), window.testSrc);
+}
+</script>
+</body>
+</html>

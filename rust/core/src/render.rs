@@ -1,0 +1,263 @@
+//! Assembly map and exploded view images (RGB), plus PNG encoding.
+//! Text uses the public-domain font8x8 bitmap font.
+
+use font8x8::UnicodeFonts;
+
+pub const PIECE_COLOURS: [[u8; 3]; 10] = [
+    [230, 90, 70], [70, 140, 220], [90, 180, 90], [220, 170, 50], [160, 100, 200],
+    [60, 190, 190], [240, 130, 170], [130, 110, 80], [120, 160, 40], [90, 90, 170],
+];
+
+pub struct Img {
+    pub w: usize,
+    pub h: usize,
+    pub px: Vec<u8>, // RGB
+}
+
+impl Img {
+    pub fn new(w: usize, h: usize, bg: [u8; 3]) -> Img {
+        let mut px = Vec::with_capacity(w * h * 3);
+        for _ in 0..w * h {
+            px.extend_from_slice(&bg);
+        }
+        Img { w, h, px }
+    }
+    #[inline]
+    pub fn set(&mut self, x: i64, y: i64, c: [u8; 3]) {
+        if x >= 0 && y >= 0 && (x as usize) < self.w && (y as usize) < self.h {
+            let i = (y as usize * self.w + x as usize) * 3;
+            self.px[i..i + 3].copy_from_slice(&c);
+        }
+    }
+    pub fn rect(&mut self, r: [f64; 4], outline: [u8; 3], fill: Option<[u8; 3]>) {
+        let (x0, y0, x1, y1) = (r[0].round() as i64, r[1].round() as i64, r[2].round() as i64, r[3].round() as i64);
+        if let Some(f) = fill {
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    self.set(x, y, f);
+                }
+            }
+        }
+        for x in x0..=x1 {
+            self.set(x, y0, outline);
+            self.set(x, y1, outline);
+        }
+        for y in y0..=y1 {
+            self.set(x0, y, outline);
+            self.set(x1, y, outline);
+        }
+    }
+    pub fn text(&mut self, x: f64, y: f64, s: &str, c: [u8; 3]) {
+        let (x, y) = (x.round() as i64, y.round() as i64);
+        for (k, ch) in s.chars().enumerate() {
+            let g = font8x8::BASIC_FONTS.get(ch).or_else(|| font8x8::BASIC_FONTS.get('?')).unwrap();
+            for (row, bits) in g.iter().enumerate() {
+                for col in 0..8 {
+                    if bits & (1 << col) != 0 {
+                        self.set(x + 7 * k as i64 + col, y + row as i64, c);
+                    }
+                }
+            }
+        }
+    }
+    pub fn paste(&mut self, o: &Img, ox: usize, oy: usize) {
+        for y in 0..o.h.min(self.h.saturating_sub(oy)) {
+            let w = o.w.min(self.w.saturating_sub(ox));
+            let d = ((oy + y) * self.w + ox) * 3;
+            self.px[d..d + w * 3].copy_from_slice(&o.px[y * o.w * 3..y * o.w * 3 + w * 3]);
+        }
+    }
+    pub fn png(&self) -> Vec<u8> {
+        let mut out = vec![];
+        {
+            let mut e = png::Encoder::new(&mut out, self.w as u32, self.h as u32);
+            e.set_color(png::ColorType::Rgb);
+            e.set_depth(png::BitDepth::Eight);
+            let mut wr = e.write_header().unwrap();
+            wr.write_image_data(&self.px).unwrap();
+        }
+        out
+    }
+}
+
+/// Piece placement data needed by the images.
+pub struct PieceView<'a> {
+    pub label: String,
+    pub plate: usize,
+    pub cell: [usize; 3],
+    pub min: [f64; 3],
+    pub size: [f64; 3],
+    pub tris: &'a [[[f32; 3]; 3]],
+}
+
+/// Plan + elevation map of piece boxes (blue plan, red elevation).
+pub fn assembly_map(pieces: &[PieceView], size: [f64; 3], scale: f64) -> Img {
+    let s = 2.0;
+    let pad = 20.0;
+    let w = (size[0] * s) as usize + 2 * pad as usize;
+    let h1 = (size[1] * s).floor();
+    let h2 = (size[2] * s).floor();
+    let mut im = Img::new(w, (h1 + h2 + 3.0 * pad + 20.0) as usize, [255; 3]);
+    let black = [0, 0, 0];
+    let (blue, red) = ([0, 0, 255], [255, 0, 0]);
+    im.text(pad, 2.0, &format!("PLAN (top)  1:{}  {:.0} x {:.0} x {:.0} mm", g(scale), size[0], size[1], size[2]), black);
+    im.text(pad, h1 + 2.0 * pad + 2.0, "ELEVATION (front, -Y)", black);
+    for p in pieces {
+        let ([x0, y0, z0], [sx, sy, sz]) = (p.min, p.size);
+        let r = [pad + x0 * s, pad + 12.0 + (size[1] - y0 - sy) * s, pad + (x0 + sx) * s, pad + 12.0 + (size[1] - y0) * s];
+        im.rect(r, blue, None);
+        let r2 = [pad + x0 * s, h1 + 3.0 * pad + 12.0 + (size[2] - z0 - sz) * s, pad + (x0 + sx) * s, h1 + 3.0 * pad + 12.0 + (size[2] - z0) * s];
+        im.rect(r2, red, None);
+        let lbl = format!("{} pl{}", p.label, p.plate);
+        im.text(r[0] + 4.0, r[1] + 4.0 + 10.0 * p.cell[2] as f64, &lbl, blue);
+        im.text(r2[0] + 4.0, r2[1] + 4.0 + 10.0 * p.cell[1] as f64, &lbl, red);
+    }
+    im
+}
+
+fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+fn unit(a: [f64; 3]) -> [f64; 3] {
+    let n = dot(a, a).sqrt().max(1e-30);
+    [a[0] / n, a[1] / n, a[2] / n]
+}
+
+/// Two iso views of the pieces pulled apart along their cut grid.
+pub fn exploded_view(pieces: &[PieceView], labels: bool) -> Img {
+    let (w, h) = (900usize, 640usize);
+    let mut sizes: Vec<f64> = pieces.iter().map(|p| p.size.iter().cloned().fold(0.0, f64::max)).collect();
+    sizes.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let med = if sizes.is_empty() { 0.0 } else if sizes.len() % 2 == 1 { sizes[sizes.len() / 2] } else { 0.5 * (sizes[sizes.len() / 2 - 1] + sizes[sizes.len() / 2]) };
+    let gap = (0.12 * med).max(10.0);
+    let off: Vec<[f64; 3]> = pieces.iter().map(|p| [p.cell[0] as f64 * gap, p.cell[1] as f64 * gap, p.cell[2] as f64 * gap]).collect();
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    let mut cen = vec![];
+    for (p, o) in pieces.iter().zip(&off) {
+        let mut c = [0f64; 3];
+        let mut n = 0.0f64;
+        for t in p.tris {
+            for v in t {
+                for k in 0..3 {
+                    let x = v[k] as f64 + o[k];
+                    lo[k] = lo[k].min(x);
+                    hi[k] = hi[k].max(x);
+                    c[k] += x;
+                }
+                n += 1.0;
+            }
+        }
+        cen.push([c[0] / n.max(1.0f64), c[1] / n.max(1.0f64), c[2] / n.max(1.0f64)]);
+    }
+    let c = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0];
+    let light = unit([0.4, -0.5, 0.75]);
+
+    let shot = |dirv: [f64; 3]| -> Img {
+        let d = unit(dirv);
+        let r = unit(cross(d, [0.0, 0.0, 1.0]));
+        let u = cross(r, d);
+        let mut pr = (f64::INFINITY, f64::NEG_INFINITY);
+        let mut pu = (f64::INFINITY, f64::NEG_INFINITY);
+        for x in [lo[0], hi[0]] {
+            for y in [lo[1], hi[1]] {
+                for z in [lo[2], hi[2]] {
+                    let q = sub([x, y, z], c);
+                    let (a, b) = (dot(q, r), dot(q, u));
+                    pr = (pr.0.min(a), pr.1.max(a));
+                    pu = (pu.0.min(b), pu.1.max(b));
+                }
+            }
+        }
+        let span = ((pr.1 - pr.0) / w as f64).max((pu.1 - pu.0) / h as f64).max(1e-9) * 1.06;
+        let mut img = Img::new(w, h, [255; 3]);
+        let mut zb = vec![f32::INFINITY; w * h];
+        let proj = |p: [f64; 3]| {
+            let q = sub(p, c);
+            [dot(q, r) / span + w as f64 / 2.0, -dot(q, u) / span + h as f64 / 2.0, dot(q, d)]
+        };
+        for (k, (p, o)) in pieces.iter().zip(&off).enumerate() {
+            let col = PIECE_COLOURS[k % PIECE_COLOURS.len()];
+            for t in p.tris {
+                let v: [[f64; 3]; 3] = std::array::from_fn(|i| [t[i][0] as f64 + o[0], t[i][1] as f64 + o[1], t[i][2] as f64 + o[2]]);
+                let nrm = unit(cross(sub(v[1], v[0]), sub(v[2], v[0])));
+                let sh = 0.35 + 0.65 * dot(nrm, light).abs();
+                let cc = [(col[0] as f64 * sh) as u8, (col[1] as f64 * sh) as u8, (col[2] as f64 * sh) as u8];
+                let s = [proj(v[0]), proj(v[1]), proj(v[2])];
+                raster(&mut img, &mut zb, s, cc);
+            }
+        }
+        if labels {
+            for (p, q) in pieces.iter().zip(&cen) {
+                let qq = proj(*q);
+                img.rect([qq[0] - 14.0, qq[1] - 7.0, qq[0] + 14.0, qq[1] + 7.0], [0; 3], Some([255; 3]));
+                img.text(qq[0] - 11.0, qq[1] - 4.0, &p.label, [0; 3]);
+            }
+        }
+        img
+    };
+    let a = shot([-1.0, 1.3, -0.8]);
+    let b = shot([1.0, -1.3, -0.8]);
+    let mut out = Img::new(2 * w, h + 22, [255; 3]);
+    out.paste(&a, 0, 22);
+    out.paste(&b, w, 22);
+    out.text(8.0, 7.0, &format!("EXPLODED VIEW  {} pieces  (front-left and back-right)", pieces.len()), [0; 3]);
+    out
+}
+
+/// Z-buffered flat triangle fill over pixel centres.
+fn raster(img: &mut Img, zb: &mut [f32], s: [[f64; 3]; 3], c: [u8; 3]) {
+    let (w, h) = (img.w as i64, img.h as i64);
+    let x0 = s.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min).floor().max(0.0) as i64;
+    let x1 = s.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max).ceil().min((w - 1) as f64) as i64;
+    let y0 = s.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min).floor().max(0.0) as i64;
+    let y1 = s.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max).ceil().min((h - 1) as f64) as i64;
+    if x1 < x0 || y1 < y0 {
+        return;
+    }
+    let e = |a: [f64; 3], b: [f64; 3], x: f64, y: f64| (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]);
+    let area = e(s[0], s[1], s[2][0], s[2][1]);
+    if area.abs() < 1e-12 {
+        // sub-pixel sliver: plot its vertices so thin parts stay visible
+        for p in s {
+            let (x, y) = (p[0] as i64, p[1] as i64);
+            if x >= 0 && y >= 0 && x < w && y < h {
+                let i = (y * w + x) as usize;
+                if (p[2] as f32) < zb[i] {
+                    zb[i] = p[2] as f32;
+                    img.set(x, y, c);
+                }
+            }
+        }
+        return;
+    }
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let (px, py) = (x as f64 + 0.5, y as f64 + 0.5);
+            let w0 = e(s[1], s[2], px, py) / area;
+            let w1 = e(s[2], s[0], px, py) / area;
+            let w2 = 1.0 - w0 - w1;
+            if w0 < -1e-9 || w1 < -1e-9 || w2 < -1e-9 {
+                continue;
+            }
+            let z = (w0 * s[0][2] + w1 * s[1][2] + w2 * s[2][2]) as f32;
+            let i = (y * w + x) as usize;
+            if z < zb[i] {
+                zb[i] = z;
+                img.set(x, y, c);
+            }
+        }
+    }
+}
+
+/// Python "%g"-style short number (up to 6 significant digits, no trailing zeros).
+pub fn g(x: f64) -> String {
+    let s = format!("{:.6}", x);
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    s.to_string()
+}
