@@ -239,8 +239,6 @@ Reuse between runs (2026-12-01, asked by the owner). Tested.
 - ZIP writer gained deflate (miniz_oxide); 3MF files are about 6x smaller than the STLs.
 
 Known gaps / next
-- Cut piece slivers: 4 pieces not strictly closed on the reference model; slicers repair
-  this, but a vertex-snapping pass on near-duplicate crossing points would fix it.
 - BVH build is the single-thread bottleneck (see spike section).
 - ZIP is not compressed; deflate (miniz_oxide) would roughly halve it.
 
@@ -295,6 +293,36 @@ Rust only; the Python reference is not updated.
   itself not seen (screen locked).
 - CLI: --printer NAME (exact preset or model, or a text matching one), --list-printers [text].
   Default stays the generic 256 bed.
+
+## Mesh errors in Orca (2026-12-01)
+
+Checked with OrcaSlicer 2.5.3 CLI (`--info` per part: manifold / open_edges; `--slice 0` on the
+all-plates file with a full config injected) and an edge-topology script. Reference model 1:75 P1S.
+
+- Open edges (Orca: "manifold = no", 4 of 12 parts, 24 open edges each): six beams were closed
+  but each had one edge shared by 4 triangles (two boxes touching along an edge), so the
+  watertight test (every edge used exactly twice) skipped their caps. Caps now use is_closed()
+  (every edge walked as often each way): 118 of 118 cut elements capped, 0 open edges, all 12
+  parts manifold in Orca. Tested.
+- Zero-area triangles (12,934 in the floors + interior run, all on cut planes): vertices within
+  ~1e-9 mm of a cut plane got a crossing point on top of them. Clip now treats |d| < 1e-5 mm as
+  on the plane. 0 degenerate triangles in default, floors, and floors + interior runs; all 40
+  floors + interior parts manifold in Orca. Tested.
+- Scale sweep 1:50/75/100/150/200/300 x (default, every floor, every floor + interior), P1S.
+  Clean (0 open edges, 0 zero-area triangles) everywhere except floor mode at 1:150 (13 parts,
+  470 open edges) and 1:50 (3 parts, 96 open edges; also 36 zero-area triangles at 1:50, 664
+  with interior). Known gap, Tested. Cause at 1:150: faces lying exactly on a floor cut (slab
+  undersides) are kept on both sides of the cut. Two attempted fixes (cap from all open
+  on-plane edges; drop on-plane faces facing into the kept side) fixed 1:150 but broke
+  elements made of two shells touching on a plane (1:100), so they were not kept.
+  `cargo run --release -p r2p-core --example clipdbg DUMP AX VAL` clips one dumped element.
+- Left as is: edges shared by 4 triangles where separate Revit elements touch (about 51k in
+  the default run). Orca accepts them (manifold = yes) and slices them; removing them would
+  need a boolean union of the elements per piece.
+- Slicing warnings (all plates slice; default and floor mode): only "floating regions" and
+  "floating cantilever" (beams, lintels over openings, balconies, eaves). Fix in the slicer:
+  enable supports (tree supports work well). Floor mode does not remove them (beams hang
+  under the next slab). Tested.
 
 ## tools/ caveat (now `_archive/debug_tools` and `python/tools`)
 Debug helpers from this session, not polished: some hardcode the reference model's

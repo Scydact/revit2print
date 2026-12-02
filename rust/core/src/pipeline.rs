@@ -273,9 +273,18 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
     let mut pv: Vec<[f64; 3]> = vec![];
     let mut f: Vec<[u32; 3]> = vec![];
     let mut est: Vec<usize> = vec![0];
+    let mut n_degen = 0usize;
     for &e in &kept {
-        for i in starts[e] as usize..starts[e + 1] as usize {
+        let r = starts[e] as usize..starts[e + 1] as usize;
+        // triangles collapsed by the weld (two corners on one vertex) have no area;
+        // slicers count them as errors, so drop them unless that empties the element
+        let all_degen = m.f[r.clone()].iter().all(|t| t[0] == t[1] || t[1] == t[2] || t[0] == t[2]);
+        for i in r {
             let t = m.f[i];
+            if !all_degen && (t[0] == t[1] || t[1] == t[2] || t[0] == t[2]) {
+                n_degen += 1;
+                continue;
+            }
             let tt = t.map(|v| {
                 let r = &mut vmap[v as usize];
                 if *r == u32::MAX {
@@ -291,7 +300,7 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
     }
     drop(vmap);
     let nk = kept.len();
-    log(&format!("kept {nk} elements, {} / {n0} triangles", f.len()));
+    log(&format!("kept {nk} elements, {} / {n0} triangles{}", f.len(), if n_degen > 0 { format!(" ({n_degen} zero-area triangles dropped)") } else { String::new() }));
     rep.insert("clean".into(), json!({"elements_in": nc, "stairs_kept": stairs.len(), "thin_dropped": thin_dropped,
         "elements_out": nk, "triangles_out": f.len(), "triangles_in": n0}));
 
@@ -467,7 +476,7 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
                 }));
                 sub.t.push(tt);
             }
-            let cap = sub.is_watertight();
+            let cap = sub.is_closed();
             let mut st = ClipStats::default();
             let mut res = vec![];
             let (v0, mut v1, mut nopen) = (if cap { sub.volume() } else { 0.0 }, 0.0, 0);
@@ -487,7 +496,7 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
                         if !mm.t.is_empty() {
                             if cap {
                                 v1 += mm.volume();
-                                nopen += !mm.is_watertight() as usize;
+                                nopen += !mm.is_closed() as usize;
                             }
                             let tris: Vec<Tri> = mm.t.iter().map(|t| t.map(|v| mm.v[v as usize].map(|x| x as f32))).collect();
                             res.push((cell_id(idx), tris));

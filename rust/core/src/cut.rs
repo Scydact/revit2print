@@ -35,6 +35,24 @@ impl Sub {
         !c.is_empty() && c.values().all(|&n| n == 2)
     }
 
+    /// Closed surface: every edge is walked as often in one direction as in the
+    /// other. Unlike is_watertight this accepts closed shapes with edges shared
+    /// by 4 triangles (Revit beams made of boxes touching along an edge); those
+    /// still bound a volume and can be capped.
+    pub fn is_closed(&self) -> bool {
+        let mut c: HashMap<(u32, u32), i32> = HashMap::with_capacity(self.t.len() * 2);
+        for t in &self.t {
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                if a < b {
+                    *c.entry((a, b)).or_insert(0) += 1;
+                } else {
+                    *c.entry((b, a)).or_insert(0) -= 1;
+                }
+            }
+        }
+        !c.is_empty() && c.values().all(|&n| n == 0)
+    }
+
     /// Signed volume (meaningful for closed, consistently oriented meshes).
     pub fn volume(&self) -> f64 {
         self.t.iter().map(|t| {
@@ -60,7 +78,13 @@ impl Sub {
 
     /// Keep the part where sign * (x[ax] - val) >= 0. `cap` closes the cut.
     pub fn clip(&self, ax: usize, val: f64, sign: f64, cap: bool, st: &mut ClipStats) -> Sub {
-        let d: Vec<f64> = self.v.iter().map(|p| sign * (p[ax] - val)).collect();
+        // vertices within 1e-5 mm of the plane count as on it: a crossing point
+        // computed next to such a vertex would land on the same spot and leave
+        // zero-area triangles (slicers report those as errors)
+        let d: Vec<f64> = self.v.iter().map(|p| {
+            let x = sign * (p[ax] - val);
+            if x.abs() < 1e-5 { 0.0 } else { x }
+        }).collect();
         let mut out = Sub::default();
         let mut remap: Vec<u32> = vec![u32::MAX; self.v.len()];
         let mut cross: HashMap<(u32, u32), u32> = HashMap::new();
@@ -318,5 +342,31 @@ mod tests {
         let h = s.clip(2, 0.5, -1.0, true, &mut st);
         assert!(h.is_watertight());
         assert!((volume(&h) - 0.5 * (1.0 - 0.25)).abs() < 1e-9, "{}", volume(&h));
+    }
+
+    #[test]
+    fn closed_non_manifold_is_capped() {
+        // two unit cubes touching along the edge x = 1, y = 1 (shared vertices)
+        let a = cube();
+        let mut s = Sub::default();
+        let mut ids: HashMap<[i64; 3], u32> = HashMap::new();
+        for off in [[0.0, 0.0], [1.0, 1.0]] {
+            for t in &a.t {
+                let tt = t.map(|i| {
+                    let p = a.v[i as usize];
+                    let q = [p[0] + off[0], p[1] + off[1], p[2]];
+                    *ids.entry(q.map(|x| (x * 1e6) as i64)).or_insert_with(|| {
+                        s.v.push(q);
+                        (s.v.len() - 1) as u32
+                    })
+                });
+                s.t.push(tt);
+            }
+        }
+        assert!(!s.is_watertight() && s.is_closed());
+        let mut st = ClipStats::default();
+        let h = s.clip(2, 0.5, -1.0, true, &mut st);
+        assert!(h.is_closed());
+        assert!((volume(&h) - 1.0).abs() < 1e-9, "{}", volume(&h));
     }
 }
