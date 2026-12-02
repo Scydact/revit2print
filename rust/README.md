@@ -47,7 +47,12 @@ cargo test --release -p r2p-core
 ```
 
 CLI options: `--scale --bed --units --margin --threshold --min-feature --keep-interior
---no-rotate --out --dry-run --no-exploded --no-labels`, plus `--threads N`.
+--no-rotate --floors --floor-cut --out --dry-run --no-exploded --no-labels --no-3mf`, plus `--threads N`.
+Split by floor (`--floors`) and real printers (`--printer`, `--list-printers`) are Rust only.
+
+The printer list `core/src/printers.json` comes from OrcaSlicer's printer profiles
+(v2.5.3); `tools/gen_printers.py` has the steps to regenerate it. `build_wasm.sh` copies it
+to `web/printers.json` for the page's picker.
 Run `revit2print --help` for details.
 
 ## Windows

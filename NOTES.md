@@ -223,6 +223,19 @@ Reuse between runs (2026-12-01, asked by the owner). Tested.
 - Skirts: the 5 mm brim margin is smaller than Orca's default skirt for a piece that fills the bed
   (G-code reached -2.2 mm). Bambu X1C system profiles use no skirt. Raise the margin if a skirt
   or brim is used. Tested.
+- Bambu Studio fix (2026-12-01): Bambu applies the plates in model_settings.config only when the
+  file has Metadata/project_settings.config (Plater::load_files: load_config is false when
+  the config is empty, then reload_all_objects() puts everything on the one existing plate). The
+  user saw all pieces overflowing plate 1. The file now carries a small config that only names
+  system presets: 256 mm bed -> "Bambu Lab P1S 0.4 nozzle", "0.20mm Standard @BBL X1C",
+  "Bambu PLA Basic @BBL P1S 0.4 nozzle"; 180 mm -> A1 mini presets. Bambu and Orca both take all
+  unlisted values from the named system preset (ignore_settings_list makes the different-keys
+  set non-empty, so update_non_diff_values_to_base_config runs). Same names exist in Orca.
+  Tested in Bambu Studio 2.9.2 (flatpak) GUI: test house with --printer "Bambu Lab P1S" opened
+  as 8 plates, one piece each, all inside the beds, P1S + PLA Basic + 0.20mm Standard selected,
+  cutter corner left free. The
+  Bambu and Orca CLIs need a full config and cannot check this (Bambu CLI segfaults on missing
+  nozzle_diameter / printable_height). Other beds: no config, Orca still loads the plates.
 - ZIP writer gained deflate (miniz_oxide); 3MF files are about 6x smaller than the STLs.
 
 Known gaps / next
@@ -230,6 +243,58 @@ Known gaps / next
   this, but a vertex-snapping pass on near-duplicate crossing points would fix it.
 - BVH build is the single-thread bottleneck (see spike section).
 - ZIP is not compressed; deflate (miniz_oxide) would roughly halve it.
+
+## Split by floor (2026-12-01)
+
+Option `--floors N` (GUI and web: "Split by floor"), `--floor-cut under|top`, report key `floors`.
+Rust only; the Python reference is not updated.
+
+- Levels: coplanar horizontal faces grouped within 5 cm real; a level needs 15% of the plan
+  footprint (same idea as unit detection). Up levels are slab tops; the underside is the
+  closest down level up to 1.2 m below. Found on the whole model, before cleaning.
+- The exterior-only clean drops floor slabs enclosed by walls (test house: 2 of 4), so in
+  floor mode elements with 5% of the footprint as upward faces on a slab top are kept. Tested.
+- `under` (default): cut at each slab underside except the ground slab, so each piece stands on
+  its own slab (prints without supports) and lifting a floor shows the storey below. The roof
+  slab gets a cut too (the roof lifts off). `top`: cut at slab tops; skipped when less than
+  1.5 m real is above (roof with parapet).
+- Every N: keeps every Nth floor cut from the bottom. A storey stack taller than the bed gets
+  extra fewest-crossing z cuts inside it. X/Y cuts stay one grid for all floors.
+- Clip now skips planes within 0.05 mm of an element's bounds (same tolerance as the cell
+  assignment), so walls ending on a cut plane are not sliced into slivers. Default runs
+  unchanged (reference 1:75: same cuts, 12 pieces).
+- Keep interior + floors = floor-plan cross-sections. Keep interior only skips the exterior
+  visibility test; stairs and the min-feature (too thin) filter still apply. Reference 1:75
+  every floor with interior: 1740 elements kept (4376 too thin dropped), 5.4M triangles,
+  623 capped, 0 cut pieces not closed, 40 pieces on 22 plates, 22 s, 1.1 GB. Tested.
+  GUI and web show the option next to split by floor (was under Advanced).
+- Test house 1:50: cuts z 64/124/184 (under) or 68/128 (top), 8 pieces, all cut pieces closed.
+  Reference model 1:75, every floor: 7 slabs, cuts every 40 mm (3.00 m), 40 pieces on 20 plates,
+  332 capped elements, 0 cut pieces not closed; every 2 floors: 22 pieces on 11 plates. Tested.
+
+## Real printers and saved settings (2026-12-01)
+
+- Printer table from OrcaSlicer v2.5.3 profiles (sparse clone of resources/profiles machine
+  JSONs, inheritance resolved by rust/tools/gen_printers.py): 408 models from 71 vendors, the
+  0.4 mm nozzle variant of each. Stored as rust/core/src/printers.json (91 KB), embedded in
+  the core with include_str!. Tested.
+- Usable bed per printer: printable_area bounding box; round (delta) beds use the inscribed
+  square; a bed_exclude_area removes the edge strip that costs the least area. P1S/X1/P1P:
+  18 x 28 mm cutter corner -> 238 x 256, origin x 18; printable height 250 (not 256). Tested.
+- Pieces are placed at the usable origin (+ margin) in plate STL/3MF and in the project 3MF.
+  The plate grid uses the full printable_area size, as Orca does. Inferred from Orca source.
+- all_plates_orca_bambu.3mf only for a real printer. Its project config names the machine,
+  default process and default filament (fallback "Generic PLA @System"), plus nozzle,
+  printable_area and printable_height in case the slicer lacks the preset. Generic beds
+  (old --bed presets, custom WxDxH) write only plates/plate_NN.3mf.
+- Web: printer picker grouped by vendor (printers.json fetched), all options saved in
+  localStorage (key revit2print-settings-v1), Reset settings button. Tested in the browser
+  pane: run with P1S (bed 238 x 256 x 250, 12 pieces at 1:75), change, reload, reset.
+- Desktop: vendor + model pickers, options saved to ~/.config/revit2print/settings.json
+  (%APPDATA% on Windows) whenever they change, Reset settings button. Unit tested; the window
+  itself not seen (screen locked).
+- CLI: --printer NAME (exact preset or model, or a text matching one), --list-printers [text].
+  Default stays the generic 256 bed.
 
 ## tools/ caveat (now `_archive/debug_tools` and `python/tools`)
 Debug helpers from this session, not polished: some hardcode the reference model's

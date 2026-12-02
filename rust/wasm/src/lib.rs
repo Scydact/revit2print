@@ -79,7 +79,7 @@ impl Session {
 
     /// Run the pipeline. `opts` is JSON with the CLI option names
     /// (scale, bed, units, margin, threshold, min_feature, keep_interior,
-    /// no_rotate, dry_run, exploded, labels). `log(line)` is called per step.
+    /// no_rotate, dry_run, exploded, labels, threemf, floors, floor_cut "under"|"top"). `log(line)` is called per step.
     pub fn run(&mut self, name: &str, opts: &str, log: &js_sys::Function) -> Result<String, JsError> {
         let v: Value = serde_json::from_str(opts).map_err(|e| JsError::new(&e.to_string()))?;
         let d = Opts::default();
@@ -98,6 +98,9 @@ impl Session {
             exploded: b("exploded", true),
             labels: b("labels", true),
             threemf: b("threemf", true),
+            floors: f("floors", 0.0).max(0.0) as usize,
+            floor_cut_top: v.get("floor_cut").and_then(|x| x.as_str()) == Some("top"),
+            printer: v.get("printer").and_then(|x| x.as_str()).filter(|s| !s.is_empty()).map(String::from),
             seed: 0,
         };
         self.out = MemSink::default();

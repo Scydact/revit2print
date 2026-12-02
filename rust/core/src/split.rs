@@ -81,6 +81,123 @@ pub fn plan_cuts(lo: &[f64], hi: &[f64], l: f64, b: f64, w: &[f64]) -> (Vec<f64>
     (cuts, total)
 }
 
+/// One floor slab of the scaled model, in model mm: its top face and, when a
+/// big downward face sits just below it, its underside.
+#[derive(Clone, Copy, Debug)]
+pub struct Slab {
+    pub under: Option<f64>,
+    pub top: f64,
+}
+
+/// Floor slabs from big horizontal faces, like the unit detection: a level is
+/// a group of coplanar faces (within 5 cm real) whose area is at least 15% of
+/// the plan footprint. Each upward level is a slab top; its underside is the
+/// closest big downward level up to 1.2 m real below it. Units are those of
+/// `pt`; `mpm` is units per real metre. `foot` is the plan footprint area.
+pub fn find_slabs(pt: &dyn Fn(u32) -> [f64; 3], f: &[[u32; 3]], foot: f64, mpm: f64) -> Vec<Slab> {
+    use std::collections::HashMap;
+    let mut planes: [HashMap<i64, f64>; 2] = Default::default(); // 0 up, 1 down
+    let q = 1e5 / mpm; // plane key: 0.01 mm real
+    for t in f {
+        let Some((dir, z, area)) = horizontal(pt, t) else { continue };
+        *planes[dir].entry((z * q).round() as i64).or_default() += area;
+    }
+    let min_area = 0.15 * foot;
+    let levels = |m: &HashMap<i64, f64>| -> Vec<f64> {
+        let mut p: Vec<(f64, f64)> = m.iter().map(|(&k, &a)| (k as f64 / q, a)).collect();
+        p.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        let mut out = vec![];
+        let mut i = 0;
+        while i < p.len() {
+            // group planes closer than 5 cm real; the level is the biggest plane of the group
+            let mut j = i + 1;
+            while j < p.len() && p[j].0 - p[j - 1].0 < 0.05 * mpm {
+                j += 1;
+            }
+            let area: f64 = p[i..j].iter().map(|x| x.1).sum();
+            if area >= min_area {
+                out.push(p[i..j].iter().fold(p[i], |m, x| if x.1 > m.1 { *x } else { m }).0);
+            }
+            i = j;
+        }
+        out
+    };
+    let (ups, downs) = (levels(&planes[0]), levels(&planes[1]));
+    let mut prev_top = f64::NEG_INFINITY;
+    ups.iter()
+        .map(|&top| {
+            let under = downs.iter().rev().find(|&&d| d < top && d > prev_top && top - d <= 1.2 * mpm).copied();
+            prev_top = top;
+            Slab { under, top }
+        })
+        .collect()
+}
+
+/// Horizontal triangle: (0 up / 1 down, z, area).
+fn horizontal(pt: &dyn Fn(u32) -> [f64; 3], t: &[u32; 3]) -> Option<(usize, f64, f64)> {
+    let [a, b, c] = t.map(pt);
+    let (u, v) = ([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]);
+    let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    let a2 = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+    if a2 <= 0.0 {
+        return None;
+    }
+    let nz = n[2] / a2;
+    let dir = if nz > 0.99 { 0 } else if nz < -0.99 { 1 } else { return None };
+    Some((dir, (a[2] + b[2] + c[2]) / 3.0, a2 / 2.0))
+}
+
+/// Slab elements: those with at least 5% of the footprint as upward faces
+/// within 5 cm real of a slab top. Kept in floor mode even when hidden from
+/// outside, so each storey has its floor.
+pub fn slab_elements(pt: &dyn Fn(u32) -> [f64; 3], f: &[[u32; 3]], starts: &[u32], slabs: &[Slab], foot: f64, mpm: f64) -> Vec<bool> {
+    (0..starts.len() - 1)
+        .map(|e| {
+            let mut area = 0.0;
+            for t in &f[starts[e] as usize..starts[e + 1] as usize] {
+                if let Some((0, z, a)) = horizontal(pt, t) {
+                    if slabs.iter().any(|s| (s.top - z).abs() < 0.05 * mpm) {
+                        area += a;
+                    }
+                }
+            }
+            area >= 0.05 * foot
+        })
+        .collect()
+}
+
+/// Floor cut heights (model mm) for `every` storeys per piece. `under`: cut at
+/// slab undersides, so each piece carries its floor slab and the storey below
+/// stays open (lift-off model); otherwise cut at slab tops. Cuts less than
+/// 0.5 m real above the base, or with no storey above them, are skipped.
+/// Returns (cuts, notes for the log).
+pub fn floor_cuts(slabs: &[Slab], height: f64, mpm: f64, every: usize, under: bool) -> (Vec<f64>, Vec<String>) {
+    let mut notes = vec![];
+    let mut all: Vec<f64> = vec![];
+    for s in slabs {
+        let z = if under {
+            s.under.unwrap_or_else(|| {
+                notes.push(format!("slab top at {:.1} mm has no underside found: cut at its top", s.top));
+                s.top
+            })
+        } else {
+            s.top
+        };
+        // above the ground slab; in top mode a cut needs a real storey above it (not just a parapet)
+        let above = if under { 0.1 } else { 1.5 } * mpm;
+        if z < 0.5 * mpm || height - z < above {
+            continue;
+        }
+        if all.last().is_some_and(|&l| z - l < 1.0 * mpm) {
+            continue; // split levels or double slabs: one cut per storey
+        }
+        all.push(z);
+    }
+    let every = every.max(1);
+    let cuts = all.iter().enumerate().filter(|(i, _)| (i + 1) % every == 0).map(|(_, &z)| z).collect();
+    (cuts, notes)
+}
+
 /// Placement of one piece on a plate.
 #[derive(Clone, Copy, Debug)]
 pub struct Place {

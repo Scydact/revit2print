@@ -3,7 +3,7 @@
 
 use crate::cut::{ClipStats, Sub};
 use crate::render::{self, g, PieceView};
-use crate::split::{count, pack_plates, plan_cuts};
+use crate::split::{count, find_slabs, floor_cuts, pack_plates, plan_cuts, slab_elements, Slab};
 use crate::*;
 use rayon::prelude::*;
 use serde_json::{json, Map, Value};
@@ -47,6 +47,13 @@ pub struct Opts {
     pub labels: bool,
     /// write plates/plate_NN.3mf and all_plates_orca_bambu.3mf
     pub threemf: bool,
+    /// split by floor: 0 off, N = one piece per N storeys (X/Y bed splitting still applies)
+    pub floors: usize,
+    /// floor cuts at slab tops instead of slab undersides
+    pub floor_cut_top: bool,
+    /// real printer (Orca preset or model name): sets the bed from its profile and
+    /// enables all_plates_orca_bambu.3mf. None: generic `bed`, no all-plates file.
+    pub printer: Option<String>,
     pub seed: u64,
 }
 
@@ -65,6 +72,9 @@ impl Default for Opts {
             exploded: true,
             labels: true,
             threemf: true,
+            floors: 0,
+            floor_cut_top: false,
+            printer: None,
             seed: 0,
         }
     }
@@ -177,7 +187,16 @@ pub fn run(m: Mesh, input_name: &str, o: &Opts, sink: &mut dyn Sink, log: &mut d
 
 /// Run on a cached analysis (updated in place if the units option changed).
 pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sink: &mut dyn Sink, log: &mut dyn FnMut(&str)) -> Result<Value, String> {
-    let (bx, by, bz) = (o.bed[0] - 2.0 * o.margin, o.bed[1] - 2.0 * o.margin, o.bed[2]);
+    let prn = o.printer.as_deref().map(crate::printers::find).transpose()?;
+    let (bed, origin) = match prn {
+        Some(p) => {
+            let (b, org) = p.usable();
+            log(&format!("printer: {} ({}), usable bed {} x {} x {} mm", p.model, p.name, g(b[0]), g(b[1]), g(b[2])));
+            (b, org)
+        }
+        None => (o.bed, [0.0, 0.0]),
+    };
+    let (bx, by, bz) = (bed[0] - 2.0 * o.margin, bed[1] - 2.0 * o.margin, bed[2]);
     if bx <= 10.0 || by <= 10.0 {
         return Err("bed minus margins is too small".into());
     }
@@ -190,7 +209,10 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
     let mut rep = Map::new();
     rep.insert("input".into(), json!(input_name));
     rep.insert("scale".into(), json!(format!("1:{}", g(o.scale))));
-    rep.insert("bed_mm".into(), json!(o.bed.map(num)));
+    if let Some(p) = prn {
+        rep.insert("printer".into(), json!(p.name));
+    }
+    rep.insert("bed_mm".into(), json!(bed.map(num)));
     rep.insert("margin_mm".into(), json!(o.margin));
     rep.insert("engine".into(), json!(format!("rust {}", env!("CARGO_PKG_VERSION"))));
     rep.insert("units".into(), json!({"unit": p.unit, "reason": p.why}));
@@ -210,6 +232,25 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
         keep[s as usize] = true;
     }
     log(&format!("stairs kept: {}", stairs.len()));
+    // floor mode: storey levels from the whole model (metres), and floor slabs kept even when hidden
+    let pt_m = |v: u32| m.p[v as usize].map(|x| x as f64);
+    let slabs_m = if o.floors > 0 {
+        let (lo, hi) = m.bounds();
+        let foot = ((hi[0] - lo[0]) * (hi[1] - lo[1])) as f64;
+        let sl = find_slabs(&pt_m, &m.f, foot, 1.0);
+        let is_slab = slab_elements(&pt_m, &m.f, starts, &sl, foot, 1.0);
+        let mut n = 0;
+        for e in 0..nc {
+            if is_slab[e] && !keep[e] {
+                keep[e] = true;
+                n += 1;
+            }
+        }
+        log(&format!("floors: {} slab level(s) in the model, {n} hidden slab element(s) kept", sl.len()));
+        Some(sl)
+    } else {
+        None
+    };
     let thin = thin_elements(m, starts, o.scale, o.min_feature);
     let mut thin_dropped = 0;
     if o.min_feature > 0.0 {
@@ -280,19 +321,6 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
     rep.insert("model_size_mm".into(), json!(size.map(r1)));
     rep.insert("rotated_90".into(), json!(rot));
 
-    let mut scales = vec![50.0, 75.0, 100.0, 125.0, 150.0, 200.0, 250.0, 300.0];
-    if !scales.contains(&o.scale) {
-        scales.push(o.scale);
-    }
-    scales.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    let mut tbl = Map::new();
-    for sc in &scales {
-        let sz = size.map(|x| x * o.scale / sc);
-        tbl.insert(format!("1:{}", g(*sc)), json!(count(sz, bed3).min(count([sz[1], sz[0], sz[2]], bed3))));
-    }
-    log(&format!("pieces by scale: {}", tbl.iter().map(|(k, v)| format!("{k}: {v}")).collect::<Vec<_>>().join(", ")));
-    rep.insert("pieces_by_scale".into(), Value::Object(tbl));
-
     // ---- 3. split
     let mut mn = vec![[f64::INFINITY; 3]; nk];
     let mut mx = vec![[f64::NEG_INFINITY; 3]; nk];
@@ -308,14 +336,87 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
         }
     }
     let w: Vec<f64> = (0..nk).map(|b| 1.0 + (est[b + 1] - est[b]) as f64 / 5000.0).collect();
+    let mpm = 1000.0 / o.scale;
+    // floor mode: storey cuts in z (each storey stack taller than the bed gets extra z cuts)
+    let fl = if let Some(sl) = &slabs_m {
+        // metres -> model mm, relative to the base of the kept model
+        let slabs: Vec<Slab> = sl.iter().map(|x| Slab { under: x.under.map(|z| (z - base[2]) * s), top: (x.top - base[2]) * s }).collect();
+        let (fc, notes) = floor_cuts(&slabs, size[2], mpm, o.floors, !o.floor_cut_top);
+        for n in &notes {
+            log(n);
+        }
+        log(&format!("floors: {} slab(s) found (tops at [{}] mm); {} floor cut(s) {} slab {}, every {} storey(s)",
+            slabs.len(), slabs.iter().map(|s| format!("{:.1}", s.top)).collect::<Vec<_>>().join(", "), fc.len(),
+            if o.floor_cut_top { "on" } else { "under" }, if o.floor_cut_top { "tops" } else { "undersides" }, o.floors));
+        if fc.is_empty() {
+            log("floors: no floor levels found, splitting by bed size only");
+        }
+        rep.insert("floors".into(), json!({"every": o.floors, "cut_at": if o.floor_cut_top { "slab top" } else { "slab underside" },
+            "slabs_mm": slabs.iter().map(|s| json!({"underside": s.under.map(r1), "top": r1(s.top)})).collect::<Vec<_>>(),
+            "floor_cuts_mm": fc.iter().map(|&z| r1(z)).collect::<Vec<_>>()}));
+        Some(fc)
+    } else {
+        None
+    };
+
+    let mut scales = vec![50.0, 75.0, 100.0, 125.0, 150.0, 200.0, 250.0, 300.0];
+    if !scales.contains(&o.scale) {
+        scales.push(o.scale);
+    }
+    scales.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let mut tbl = Map::new();
+    for sc in &scales {
+        let r = o.scale / sc;
+        let sz = size.map(|x| x * r);
+        let n = match &fl {
+            // storey stacks scale with the model; each needs ceil(height / bed) layers
+            Some(fc) => {
+                let mut e = vec![0.0];
+                e.extend(fc);
+                e.push(size[2]);
+                let nz: usize = e.windows(2).map(|w| ((w[1] - w[0]) * r / bz - 1e-9).ceil().max(1.0) as usize).sum();
+                count([sz[0], sz[1], 1.0], bed3).min(count([sz[1], sz[0], 1.0], bed3)) * nz
+            }
+            None => count(sz, bed3).min(count([sz[1], sz[0], sz[2]], bed3)),
+        };
+        tbl.insert(format!("1:{}", g(*sc)), json!(n));
+    }
+    log(&format!("pieces by scale: {}", tbl.iter().map(|(k, v)| format!("{k}: {v}")).collect::<Vec<_>>().join(", ")));
+    rep.insert("pieces_by_scale".into(), Value::Object(tbl));
+
     let mut cuts: Vec<Vec<f64>> = vec![];
     let mut cuts_j = Map::new();
     for (ax, bm, name) in [(0, bx, "x"), (1, by, "y"), (2, bz, "z")] {
         let lo: Vec<f64> = mn.iter().map(|v| v[ax]).collect();
         let hi: Vec<f64> = mx.iter().map(|v| v[ax]).collect();
-        let (c, cost) = plan_cuts(&lo, &hi, size[ax], bm, &w);
+        let (c, cost) = match (&fl, ax) {
+            (Some(fc), 2) => {
+                // floor cuts, plus the fewest-crossing cuts inside any stack taller than the bed
+                let mut e = vec![0.0];
+                e.extend(fc);
+                e.push(size[2]);
+                let (mut c, mut cost) = (vec![], 0.0);
+                for (i, wz) in e.windows(2).enumerate() {
+                    if i > 0 {
+                        c.push(wz[0]);
+                    }
+                    let (a, l) = (wz[0], wz[1] - wz[0]);
+                    if l > bm {
+                        let lo2: Vec<f64> = lo.iter().map(|&v| (v - a).clamp(0.0, l)).collect();
+                        let hi2: Vec<f64> = hi.iter().map(|&v| (v - a).clamp(0.0, l)).collect();
+                        let (c2, k2) = plan_cuts(&lo2, &hi2, l, bm, &w);
+                        log(&format!("floors: storey stack {:.1}..{:.1} mm is taller than the bed, extra z cuts at [{}] mm",
+                            wz[0], wz[1], c2.iter().map(|x| format!("{:.1}", x + a)).collect::<Vec<_>>().join(", ")));
+                        c.extend(c2.iter().map(|x| x + a));
+                        cost += k2;
+                    }
+                }
+                (c, cost)
+            }
+            _ => plan_cuts(&lo, &hi, size[ax], bm, &w),
+        };
         log(&format!("{name}: {} piece(s), cuts at [{}] mm, crossing cost {cost:.1}", c.len() + 1, c.iter().map(|x| format!("{x:.1}")).collect::<Vec<_>>().join(", ")));
-        cuts_j.insert(name.into(), json!(c));
+        cuts_j.insert(name.into(), json!(c.iter().map(|x| (x * 100.0).round() / 100.0).collect::<Vec<_>>()));
         cuts.push(c);
     }
     rep.insert("cuts_mm".into(), Value::Object(cuts_j));
@@ -378,7 +479,7 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
                         for ax in 0..3 {
                             let e = &edges[ax];
                             for (val, sign) in [(e[idx[ax]], 1.0), (e[idx[ax] + 1], -1.0)] {
-                                if mn[b][ax] < val && val < mx[b][ax] && !mm.t.is_empty() {
+                                if mn[b][ax] + tol < val && val < mx[b][ax] - tol && !mm.t.is_empty() {
                                     mm = mm.clip(ax, val, sign, cap, &mut st);
                                 }
                             }
@@ -460,7 +561,7 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
     let plate_objs = |parts: &[Part], pl: &[crate::split::Place], plate: usize| -> Vec<crate::threemf::Obj> {
         pl.iter().map(|pc| {
             let p = &parts[pc.piece];
-            crate::threemf::Obj { name: p.name.clone(), tris: &piece_tris[p.id], min: p.min, size: p.size, x: pc.x + o.margin, y: pc.y + o.margin, rot: pc.rot, plate }
+            crate::threemf::Obj { name: p.name.clone(), tris: &piece_tris[p.id], min: p.min, size: p.size, x: pc.x + o.margin + origin[0], y: pc.y + o.margin + origin[1], rot: pc.rot, plate }
         }).collect()
     };
     let plates = pack_plates(&parts.iter().map(|p| (p.size[0], p.size[1])).collect::<Vec<_>>(), bx, by);
@@ -468,7 +569,7 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
         let mut tris: Vec<Tri> = vec![];
         for pc in pl {
             let p = &parts[pc.piece];
-            let (ox, oy) = (pc.x + o.margin, pc.y + o.margin);
+            let (ox, oy) = (pc.x + o.margin + origin[0], pc.y + o.margin + origin[1]);
             for t in &piece_tris[p.id] {
                 tris.push(t.map(|v| {
                     let q = [v[0] as f64 - p.min[0], v[1] as f64 - p.min[1], v[2] as f64 - p.min[2]];
@@ -486,10 +587,12 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
             parts[pc.piece].plate = pi + 1;
         }
     }
-    if o.threemf {
+    if let (true, Some(p)) = (o.threemf, prn) {
         let all: Vec<crate::threemf::Obj> = plates.iter().enumerate().flat_map(|(pi, pl)| plate_objs(&parts, pl, pi + 1)).collect();
-        sink.put("all_plates_orca_bambu.3mf", crate::threemf::project_3mf(&all, plates.len(), o.bed, input_name))?;
-        log(&format!("3MF: plates/plate_NN.3mf (any slicer) and all_plates_orca_bambu.3mf ({} plates, OrcaSlicer / Bambu Studio)", plates.len()));
+        sink.put("all_plates_orca_bambu.3mf", crate::threemf::project_3mf(&all, plates.len(), p, input_name))?;
+        log(&format!("3MF: plates/plate_NN.3mf (any slicer) and all_plates_orca_bambu.3mf ({} plates, {} in OrcaSlicer / Bambu Studio)", plates.len(), p.model));
+    } else if o.threemf {
+        log("3MF: plates/plate_NN.3mf (any slicer); no all-plates project for a generic bed (choose a real printer for it)");
     }
     rep.insert("plates".into(), json!(plates.len()));
     log(&format!("{} pieces on {} plate(s)", parts.len(), plates.len()));
@@ -508,7 +611,7 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
     }).collect();
     sink.put("assembly.png", render::assembly_map(&views, size, o.scale).png())?;
     if o.exploded {
-        sink.put("exploded.png", render::exploded_view(&views, o.labels).png())?;
+        sink.put("exploded.png", render::exploded_view(&views, o.labels, o.floors > 0).png())?;
         log("exploded view: exploded.png");
     }
     let rep = Value::Object(rep);

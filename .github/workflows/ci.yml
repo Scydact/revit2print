@@ -40,7 +40,7 @@ jobs:
         run: |
           mkdir -p ../out
           cp target/release/revit2print${{ matrix.ext }} target/release/revit2print-gui${{ matrix.ext }} ../out/
-          cp ../README.md ../out/
+          cp ../README.md ../LICENSE ../out/
       - uses: actions/upload-artifact@v4
         with:
           name: revit2print-${{ matrix.name }}

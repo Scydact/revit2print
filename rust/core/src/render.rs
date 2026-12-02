@@ -130,13 +130,15 @@ fn unit(a: [f64; 3]) -> [f64; 3] {
 }
 
 /// Two iso views of the pieces pulled apart along their cut grid.
-pub fn exploded_view(pieces: &[PieceView], labels: bool) -> Img {
+pub fn exploded_view(pieces: &[PieceView], labels: bool, floors: bool) -> Img {
     let (w, h) = (900usize, 640usize);
     let mut sizes: Vec<f64> = pieces.iter().map(|p| p.size.iter().cloned().fold(0.0, f64::max)).collect();
     sizes.sort_by(|a, b| a.partial_cmp(b).unwrap());
     let med = if sizes.is_empty() { 0.0 } else if sizes.len() % 2 == 1 { sizes[sizes.len() / 2] } else { 0.5 * (sizes[sizes.len() / 2 - 1] + sizes[sizes.len() / 2]) };
     let gap = (0.12 * med).max(10.0);
-    let off: Vec<[f64; 3]> = pieces.iter().map(|p| [p.cell[0] as f64 * gap, p.cell[1] as f64 * gap, p.cell[2] as f64 * gap]).collect();
+    // floor mode: storeys lifted well apart so each floor is visible
+    let zgap = if floors { 3.0 * gap } else { gap };
+    let off: Vec<[f64; 3]> = pieces.iter().map(|p| [p.cell[0] as f64 * gap, p.cell[1] as f64 * gap, p.cell[2] as f64 * zgap]).collect();
     let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
     let mut cen = vec![];
     for (p, o) in pieces.iter().zip(&off) {

@@ -15,6 +15,7 @@ rust/target/
 rust/dist/
 rust/web/pkg-st/
 rust/web/pkg-mt/
+rust/web/printers.json
 
 # tool output next to models
 *_print/

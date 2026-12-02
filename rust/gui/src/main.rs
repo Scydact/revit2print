@@ -4,6 +4,8 @@
 
 use eframe::egui;
 use r2p_core::pipeline::{self, Opts, Sink, BEDS};
+use r2p_core::printers;
+use r2p_core::render::g;
 use serde_json::Value;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -19,17 +21,20 @@ const UNITS: [&str; 6] = ["auto", "m", "mm", "cm", "ft", "in"];
 const H_STL: &str = "Binary or ASCII STL exported from a Revit 3D view. Do not merge or simplify on export: the tool relies on Revit writing each element as its own block of triangles.";
 const H_OUT: &str = "Folder for the print files. Empty: a new folder next to the STL, named after the scale and bed.";
 const H_SCALE: &str = "Architectural scale denominator: 75 means 1:75. A bigger number gives a smaller model and fewer pieces.";
-const H_BED: &str = "Usable build volume. Pieces are cut to fit it, minus the brim margin on each side.";
+const H_BED: &str = "A real printer (from OrcaSlicer's profiles) sets the bed size, minus no-go zones such as the Bambu cutter corner, and adds all_plates_orca_bambu.3mf, which opens with that printer's settings in OrcaSlicer or Bambu Studio. A generic bed only sets the size. Pieces are cut to fit, minus the brim margin on each side.";
+const GENERIC: &str = "Generic";
 const H_CUSTOM: &str = "Custom bed: usable width, depth and height in mm.";
 const H_UNITS: &str = "Units of the Revit export. Auto detects them from the floor-to-floor height; set them if the log shows a wrong guess.";
 const H_MARGIN: &str = "Free space kept in X and Y on each side of a piece for brim or skirt. Default 5.";
 const H_THR: &str = "How much of the open sky an element must see to stay (0 to 1). Raise if interior walls survive; lower if exterior walls in light wells or courtyards disappear. Default 0.04.";
 const H_MINF: &str = "Elements thinner than this at print scale are dropped (glass, railings, mullions). Use your nozzle width; 0 keeps everything.";
-const H_KEEP: &str = "Skips the exterior-only cleanup, so interior walls and furniture stay. For section or cutaway models.";
+const H_KEEP: &str = "Keeps interior walls, rooms and furniture, not only what is visible from outside. With split by floor this makes floor-plan cross-sections. Parts too thin to print (min feature) are still removed.";
 const H_ROT: &str = "By default the model turns 90 degrees in plan when that needs fewer pieces.";
 const H_EXPL: &str = "Adds exploded.png: the pieces pulled apart, one colour each.";
-const H_3MF: &str = "Also writes 3MF files: plates/plate_NN.3mf (one per plate, any slicer) and all_plates_orca_bambu.3mf (every plate in one project for OrcaSlicer and Bambu Studio; pick the same printer there first).";
+const H_3MF: &str = "Also writes 3MF files: plates/plate_NN.3mf (one per plate, any slicer) and, with a real printer, all_plates_orca_bambu.3mf (every plate in one project that opens with that printer's settings in OrcaSlicer or Bambu Studio).";
 const H_LBL: &str = "Writes piece names (P01, P02...) on the exploded view.";
+const H_FLOORS: &str = "Cuts between storeys so each floor lifts off: one piece per floor, or per 2 or 3 floors. Floors are found from large horizontal slab faces. Cuts for the bed size in X and Y still apply, and a stack taller than the bed gets an extra cut.";
+const H_FLOORCUT: &str = "Under slab: each piece carries its own floor slab and the storey below stays open on top, so lifting a floor shows the rooms below; pieces stand on their slab and print without supports. Slab top: the slab stays with the storey below as its ceiling.";
 const H_CHECK: &str = "Cleans the model and plans the cuts, then reports size, cut positions and pieces per scale. Writes only report.json. The slow part (reading and exterior analysis) is kept, so Run afterwards and changes of scale, bed, threshold or min feature are fast.";
 const H_RUN: &str = "Cleans, scales and cuts the model, packs the plates and writes all print files.";
 
@@ -60,6 +65,10 @@ struct App {
     input: String,
     output: String,
     scale: String,
+    /// printer vendor in the picker; "Generic" means a plain bed size
+    vendor: String,
+    /// Orca machine preset name of the chosen printer (vendor != Generic)
+    printer: String,
     bed: String,
     custom: [String; 3],
     units: String,
@@ -71,6 +80,8 @@ struct App {
     exploded: bool,
     labels: bool,
     threemf: bool,
+    floors: usize,
+    floor_cut_top: bool,
     log: String,
     rx: Option<Receiver<Msg>>,
     cache: Cache,
@@ -81,6 +92,8 @@ struct App {
     // automated screenshots for docs/tests (R2P_AUTORUN, R2P_SCREENSHOT, R2P_SHOW)
     auto: Option<(String, String)>,
     shot_after: Option<u32>,
+    /// last settings written to disk
+    saved: String,
 }
 
 impl Default for App {
@@ -89,6 +102,8 @@ impl Default for App {
             input: String::new(),
             output: String::new(),
             scale: "100".into(),
+            vendor: "BBL".into(),
+            printer: "Bambu Lab P1S 0.4 nozzle".into(),
             bed: "bambu".into(),
             custom: ["256".into(), "256".into(), "256".into()],
             units: "auto".into(),
@@ -100,6 +115,8 @@ impl Default for App {
             exploded: true,
             labels: true,
             threemf: true,
+            floors: 0,
+            floor_cut_top: false,
             log: "Pick a Revit STL (or drop it on this window), choose scale and bed, then run Check first to see piece counts per scale.\n".into(),
             rx: None,
             cache: Arc::new(Mutex::new(None)),
@@ -109,6 +126,7 @@ impl Default for App {
             viewers: vec![],
             auto: None,
             shot_after: None,
+            saved: String::new(),
         }
     }
 }
@@ -117,7 +135,71 @@ fn num(label: &str, s: &str) -> Result<f64, String> {
     s.trim().parse::<f64>().map_err(|_| format!("{label}: '{s}' is not a number"))
 }
 
+/// Saved options: ~/.config/revit2print/settings.json (Linux, XDG_CONFIG_HOME
+/// honoured) or %APPDATA%\\revit2print\\settings.json (Windows).
+fn settings_path() -> Option<PathBuf> {
+    let base = std::env::var_os("APPDATA").map(PathBuf::from)
+        .or_else(|| std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from))
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+    Some(base.join("revit2print").join("settings.json"))
+}
+
 impl App {
+    fn settings(&self) -> Value {
+        serde_json::json!({
+            "scale": self.scale, "vendor": self.vendor, "printer": self.printer, "bed": self.bed, "custom": self.custom,
+            "units": self.units, "margin": self.margin, "threshold": self.threshold, "min_feature": self.min_feature,
+            "keep_interior": self.keep_interior, "no_rotate": self.no_rotate, "exploded": self.exploded, "labels": self.labels,
+            "threemf": self.threemf, "floors": self.floors, "floor_cut_top": self.floor_cut_top,
+        })
+    }
+
+    fn apply_settings(&mut self, v: &Value) {
+        let s = |k: &str, f: &mut String| if let Some(x) = v.get(k).and_then(|x| x.as_str()) { *f = x.to_string() };
+        let b = |k: &str, f: &mut bool| if let Some(x) = v.get(k).and_then(|x| x.as_bool()) { *f = x };
+        s("scale", &mut self.scale);
+        s("vendor", &mut self.vendor);
+        s("printer", &mut self.printer);
+        s("bed", &mut self.bed);
+        if let Some(c) = v.get("custom").and_then(|x| x.as_array()) {
+            for (i, x) in c.iter().take(3).enumerate() {
+                if let Some(x) = x.as_str() {
+                    self.custom[i] = x.to_string();
+                }
+            }
+        }
+        s("units", &mut self.units);
+        s("margin", &mut self.margin);
+        s("threshold", &mut self.threshold);
+        s("min_feature", &mut self.min_feature);
+        b("keep_interior", &mut self.keep_interior);
+        b("no_rotate", &mut self.no_rotate);
+        b("exploded", &mut self.exploded);
+        b("labels", &mut self.labels);
+        b("threemf", &mut self.threemf);
+        b("floor_cut_top", &mut self.floor_cut_top);
+        if let Some(n) = v.get("floors").and_then(|x| x.as_u64()) {
+            self.floors = (n as usize).min(3);
+        }
+        // a printer that is no longer in the list falls back to the default
+        if self.vendor != GENERIC && !printers::all().iter().any(|p| p.name == self.printer && p.vendor == self.vendor) {
+            let d = App::default();
+            (self.vendor, self.printer) = (d.vendor, d.printer);
+        }
+    }
+
+    /// Write the options when they changed since the last save.
+    fn save_settings(&mut self) {
+        let s = self.settings().to_string();
+        if s != self.saved {
+            if let Some(p) = settings_path() {
+                let _ = p.parent().map(std::fs::create_dir_all);
+                let _ = std::fs::write(&p, &s);
+            }
+            self.saved = s;
+        }
+    }
+
     fn opts(&self, dry: bool) -> Result<(Opts, PathBuf, PathBuf), String> {
         let stl = PathBuf::from(self.input.trim());
         if !stl.is_file() {
@@ -127,14 +209,18 @@ impl App {
         if scale <= 0.0 {
             return Err("Scale must be positive.".into());
         }
-        let bed_name = if self.bed == "custom" {
+        let printer = (self.vendor != GENERIC).then(|| self.printer.clone());
+        let bed_name = if let Some(p) = &printer {
+            p.trim_end_matches(" 0.4 nozzle").replace(|c: char| !c.is_ascii_alphanumeric() && c != '.' && c != '-', "-")
+        } else if self.bed == "custom" {
             format!("{}x{}x{}", r2p_core::render::g(num("W", &self.custom[0])?), r2p_core::render::g(num("D", &self.custom[1])?), r2p_core::render::g(num("H", &self.custom[2])?))
         } else {
             self.bed.clone()
         };
         let o = Opts {
             scale,
-            bed: pipeline::parse_bed(&bed_name)?,
+            // a printer brings its own bed; the generic one is then unused
+            bed: if printer.is_some() { BEDS[0].1 } else { pipeline::parse_bed(&bed_name)? },
             units: self.units.clone(),
             margin: num("Brim margin", &self.margin)?,
             threshold: num("Exterior threshold", &self.threshold)? as f32,
@@ -145,6 +231,9 @@ impl App {
             exploded: self.exploded,
             labels: self.labels,
             threemf: self.threemf,
+            floors: self.floors,
+            floor_cut_top: self.floor_cut_top,
+            printer,
             seed: 0,
         };
         let out = if self.output.trim().is_empty() {
@@ -321,6 +410,9 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         let ctx = &ctx;
         self.poll(ctx);
+        if self.auto.is_none() {
+            self.save_settings();
+        }
         // drag and drop
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
         if let Some(p) = dropped.into_iter().find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("stl"))) {
@@ -393,20 +485,47 @@ impl eframe::App for App {
                     }
                 }).response.on_hover_text(H_SCALE);
                 ui.add_space(12.0);
-                ui.label("Printer bed").on_hover_text(H_BED);
-                egui::ComboBox::from_id_salt("bed").selected_text(&self.bed).show_ui(ui, |ui| {
-                    for (b, d) in BEDS {
-                        ui.selectable_value(&mut self.bed, b.to_string(), format!("{b}  ({}x{}x{})", d[0], d[1], d[2]));
+                ui.label("Printer").on_hover_text(H_BED);
+                let vname = |v: &str| if v == "BBL" { "Bambu Lab".to_string() } else { v.to_string() };
+                let before = self.vendor.clone();
+                egui::ComboBox::from_id_salt("vendor").selected_text(vname(&self.vendor)).width(120.0).height(500.0).show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.vendor, GENERIC.to_string(), "Generic bed (no all-plates 3MF)");
+                    let mut last = "";
+                    for p in printers::all() {
+                        if p.vendor != last {
+                            ui.selectable_value(&mut self.vendor, p.vendor.clone(), vname(&p.vendor));
+                            last = &p.vendor;
+                        }
                     }
-                    ui.selectable_value(&mut self.bed, "custom".to_string(), "custom");
                 }).response.on_hover_text(H_BED);
-                ui.add_enabled_ui(self.bed == "custom", |ui| {
-                    for (l, v) in ["W", "D", "H"].iter().zip(self.custom.iter_mut()) {
-                        ui.label(*l).on_hover_text(H_CUSTOM);
-                        ui.add(egui::TextEdit::singleline(v).desired_width(36.0)).on_hover_text(H_CUSTOM);
+                if self.vendor != before && self.vendor != GENERIC {
+                    if let Some(p) = printers::all().iter().find(|p| p.vendor == self.vendor) {
+                        self.printer = p.name.clone();
                     }
-                    ui.label("mm");
-                });
+                }
+                if self.vendor == GENERIC {
+                    egui::ComboBox::from_id_salt("bed").selected_text(&self.bed).show_ui(ui, |ui| {
+                        for (b, d) in BEDS {
+                            ui.selectable_value(&mut self.bed, b.to_string(), format!("{}x{}x{}", d[0], d[1], d[2]));
+                        }
+                        ui.selectable_value(&mut self.bed, "custom".to_string(), "custom");
+                    }).response.on_hover_text(H_BED);
+                    ui.add_enabled_ui(self.bed == "custom", |ui| {
+                        for (l, v) in ["W", "D", "H"].iter().zip(self.custom.iter_mut()) {
+                            ui.label(*l).on_hover_text(H_CUSTOM);
+                            ui.add(egui::TextEdit::singleline(v).desired_width(36.0)).on_hover_text(H_CUSTOM);
+                        }
+                        ui.label("mm");
+                    });
+                } else {
+                    let cur = printers::all().iter().find(|p| p.name == self.printer).map(|p| p.model.clone()).unwrap_or_default();
+                    egui::ComboBox::from_id_salt("printer").selected_text(cur).width(180.0).height(500.0).show_ui(ui, |ui| {
+                        for p in printers::all().iter().filter(|p| p.vendor == self.vendor) {
+                            let (b, _) = p.usable();
+                            ui.selectable_value(&mut self.printer, p.name.clone(), format!("{}  ({}x{}x{})", p.model, g(b[0]), g(b[1]), g(b[2])));
+                        }
+                    }).response.on_hover_text(H_BED);
+                }
                 ui.add_space(12.0);
                 ui.label("Export units").on_hover_text(H_UNITS);
                 egui::ComboBox::from_id_salt("units").selected_text(&self.units).width(60.0).show_ui(ui, |ui| {
@@ -414,6 +533,22 @@ impl eframe::App for App {
                         ui.selectable_value(&mut self.units, u.to_string(), u);
                     }
                 }).response.on_hover_text(H_UNITS);
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Split by floor").on_hover_text(H_FLOORS);
+                let fl = |n: usize| match n { 0 => "off".to_string(), 1 => "every floor".to_string(), n => format!("every {n} floors") };
+                egui::ComboBox::from_id_salt("floors").selected_text(fl(self.floors)).width(110.0).show_ui(ui, |ui| {
+                    for n in 0..=3 {
+                        ui.selectable_value(&mut self.floors, n, fl(n));
+                    }
+                }).response.on_hover_text(H_FLOORS);
+                ui.add_enabled_ui(self.floors > 0, |ui| {
+                    ui.label("cut").on_hover_text(H_FLOORCUT).on_disabled_hover_text(H_FLOORCUT);
+                    ui.radio_value(&mut self.floor_cut_top, false, "under slab").on_hover_text(H_FLOORCUT).on_disabled_hover_text(H_FLOORCUT);
+                    ui.radio_value(&mut self.floor_cut_top, true, "on slab top").on_hover_text(H_FLOORCUT).on_disabled_hover_text(H_FLOORCUT);
+                });
+                ui.add_space(12.0);
+                ui.checkbox(&mut self.keep_interior, "Keep interior geometry (cross-sections)").on_hover_text(H_KEEP);
             });
             egui::CollapsingHeader::new("Advanced").default_open(false).show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
@@ -425,7 +560,6 @@ impl eframe::App for App {
                     ui.add(egui::TextEdit::singleline(&mut self.min_feature).desired_width(40.0)).on_hover_text(H_MINF);
                 });
                 ui.horizontal_wrapped(|ui| {
-                    ui.checkbox(&mut self.keep_interior, "Keep interior (cutaway models)").on_hover_text(H_KEEP);
                     ui.checkbox(&mut self.no_rotate, "Do not rotate in plan").on_hover_text(H_ROT);
                     ui.checkbox(&mut self.exploded, "Render exploded view").on_hover_text(H_EXPL);
                     ui.add_enabled(self.exploded, egui::Checkbox::new(&mut self.labels, "Label pieces in exploded view")).on_hover_text(H_LBL).on_disabled_hover_text(H_LBL);
@@ -439,6 +573,10 @@ impl eframe::App for App {
                 }
                 if ui.add_enabled(!running, egui::Button::new("2. Clean, scale and split")).on_hover_text(H_RUN).clicked() {
                     self.start(false, ctx);
+                }
+                if ui.add_enabled(!running, egui::Button::new("Reset settings")).on_hover_text("Forget the saved options and go back to the defaults (the STL path stays).").clicked() {
+                    let d = App::default();
+                    self.apply_settings(&d.settings());
                 }
                 let has_out = self.last_out.as_ref().is_some_and(|p| p.is_dir());
                 if ui.add_enabled(has_out, egui::Button::new("Open output folder")).on_hover_text("Opens the folder with the print files.").clicked() {
@@ -496,10 +634,37 @@ fn main() -> eframe::Result {
         opts,
         Box::new(|_cc| {
             let mut app = App::default();
+            // saved options (not for the automated screenshot runs, which need the defaults)
+            if std::env::var("R2P_AUTORUN").is_err() {
+                if let Some(v) = settings_path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|s| serde_json::from_str::<Value>(&s).ok()) {
+                    app.apply_settings(&v);
+                }
+                app.saved = app.settings().to_string();
+            }
             if let Ok(stl) = std::env::var("R2P_AUTORUN") {
                 app.auto = Some((stl, std::env::var("R2P_SHOW").unwrap_or_default()));
             }
             Ok(Box::new(app))
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn settings_round_trip_and_unknown_printer() {
+        let mut a = App::default();
+        (a.vendor, a.printer, a.scale, a.floors, a.keep_interior) = ("Prusa".into(), "Prusa CORE One 0.4 nozzle".into(), "75".into(), 2, true);
+        let mut b = App::default();
+        b.apply_settings(&a.settings());
+        assert_eq!(b.settings(), a.settings());
+        // a printer missing from the list falls back to the default printer
+        let mut c = App::default();
+        c.apply_settings(&serde_json::json!({"vendor": "Nope", "printer": "Nope 9000"}));
+        assert_eq!((c.vendor.as_str(), c.printer.as_str()), ("BBL", "Bambu Lab P1S 0.4 nozzle"));
+        let o = { let mut d = App::default(); d.input = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/models/test_house_3storey_mm.stl").into(); d.opts(true).unwrap() };
+        assert_eq!(o.0.printer.as_deref(), Some("Bambu Lab P1S 0.4 nozzle"));
+        assert!(o.2.to_string_lossy().ends_with("_print_1-100_Bambu-Lab-P1S"));
+    }
 }

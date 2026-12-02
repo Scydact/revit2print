@@ -19,7 +19,7 @@ Bambu Studio, separate parts, an assembly map, an exploded view and a JSON repor
 |---|---|
 | **In the browser** | Open the GitHub Pages site of this repository. It runs fully offline in WebAssembly, and the model never leaves your computer. |
 | **Desktop app** | Windows: download `revit2print-gui.exe` from Releases. Linux: build from source (below). |
-| **Command line** | `revit2print MODEL.stl --scale 75 --bed bambu` (Releases, or build from source) |
+| **Command line** | `revit2print MODEL.stl --scale 75 --printer "Bambu Lab P1S"` (Releases, or build from source) |
 
 Windows and Linux builds of the CLI and the desktop app come from GitHub Actions: tagged
 versions on the Releases page, and a build of every commit under Actions > CI > the run >
@@ -27,7 +27,8 @@ Artifacts (kept 30 days).
 
 Workflow: choose the STL and it is analysed right away. Change scale, bed or options and
 the piece counts update live. Then press **2. Clean, scale and split** and collect the files.
-Hover over or read the hint under any option for help.
+Hover over or read the hint under any option for help. The web page and the desktop app
+remember your options (Reset settings brings back the defaults).
 
 ![Desktop app](docs/images/gui_rust.png)
 
@@ -44,7 +45,7 @@ Hover over or read the hint under any option for help.
 | File | Use |
 |---|---|
 | `plates/plate_NN.stl`, `plates/plate_NN.3mf` | One bed each, pieces already laid out. The 3MF opens in any slicer |
-| `all_plates_orca_bambu.3mf` | Every plate in one project for OrcaSlicer / Bambu Studio. Select the same printer before opening |
+| `all_plates_orca_bambu.3mf` | Only with a real printer: every plate in one project that opens with that printer's settings in OrcaSlicer or Bambu Studio |
 | `parts/PNN_xXyYzZ.stl` | Single pieces in assembled position (reprints, custom layouts) |
 | `assembly.png` | Plan and elevation: which piece goes where and on which plate |
 | `exploded.png` | The pieces pulled apart, one colour each |
@@ -59,13 +60,16 @@ and keep the brim margin at least as wide as any skirt or brim your slicer adds.
 | Option | Default | When to change |
 |---|---|---|
 | `--scale` | (required) | Scale denominator: 75 means 1:75 |
-| `--bed` | `bambu` (256 cube) | `a1mini`, `mk4`, `core-one`, `xl`, `ender3`, `k1`, or `WxDxH` in mm |
+| `--printer` | none | A real printer from OrcaSlicer's profiles (408 models, `--list-printers [text]`), e.g. `"Bambu Lab P1S"`. Sets the bed (minus no-go zones such as the Bambu cutter corner) and enables the all-plates 3MF |
+| `--bed` | `bambu` (256 cube) | Generic bed instead of a printer: `a1mini`, `mk4`, `core-one`, `xl`, `ender3`, `k1`, or `WxDxH` in mm. No all-plates 3MF |
 | `--units` | auto | When the detected units are wrong (`m mm cm ft in`) |
 | `--margin` | 5 mm | XY space kept free per side for brim or skirt |
 | `--threshold` | 0.04 | Raise if interior walls survive; lower if exterior walls in light wells disappear |
 | `--min-feature` | 0.4 mm | Your nozzle width; `0` keeps everything |
-| `--keep-interior` | off | Section or cutaway models |
+| `--keep-interior` | off | Keep interior walls and furniture: cutaways, and with `--floors` floor-plan cross-sections. Too-thin parts are still removed |
 | `--no-rotate` | off | Do not turn the model 90 degrees in plan |
+| `--floors N` | off | Split by floor: one piece per N storeys, for a lift-off model. X/Y cuts for the bed still apply |
+| `--floor-cut` | `under` | `under`: cut under each slab, so a piece carries its floor and the storey below is open on top. `top`: cut on slab tops |
 | `--no-exploded`, `--no-labels`, `--no-3mf` | off | Skip outputs |
 | `--dry-run` | off | Report only |
 
@@ -83,6 +87,9 @@ test results are in [NOTES.md](NOTES.md).
 
 ## Known limits
 
+- Split by floor finds storeys from large flat slab faces (at least 15% of the plan area).
+  Split-level or sloped floors are not detected. Floor mode is only in the Rust version.
+
 - An STL welded into one shell cannot be split into elements. Clean it in Revit
   instead (view filters) and use `--keep-interior`.
 - Stairs are found by evenly spaced treads; ramps are not treated as stairs.
@@ -98,3 +105,9 @@ test results are in [NOTES.md](NOTES.md).
 | `docs/images/` | Screenshots |
 | `skill/` | Claude skill describing the workflow |
 | `.github/workflows/` | `ci.yml` tests + Windows/Linux builds per push, `pages.yml` web app, `release.yml` binaries on `v*` tags or by hand |
+
+## License
+
+[GNU Affero General Public License v3.0 or later](LICENSE) (AGPL-3.0-or-later).
+The printer list (`rust/core/src/printers.json`) is derived from the printer profiles of
+[OrcaSlicer](https://github.com/OrcaSlicer/OrcaSlicer), which are also AGPL-3.0.

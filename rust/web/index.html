@@ -59,7 +59,7 @@ if (!self.crossOriginIsolated && "serviceWorker" in navigator && self.isSecureCo
 <body>
 <main>
   <h1>revit2print</h1>
-  <p class="sub">Revit STL export to cleaned, scaled, bed-sized print parts. Runs in this browser (Rust compiled to WebAssembly); the model never leaves this computer.</p>
+  <p class="sub">Revit STL export to cleaned, scaled, bed-sized print parts. Runs in this browser (Rust compiled to WebAssembly); the model never leaves this computer. Free software under the <a href="https://github.com/Scydact/revit2print">AGPL-3.0</a> (source on GitHub).</p>
 
   <div class="card">
     <div class="drop" id="drop">Drop a Revit STL here or <u>choose a file</u><br><span id="fname"></span></div>
@@ -69,14 +69,23 @@ if (!self.crossOriginIsolated && "serviceWorker" in navigator && self.isSecureCo
       <label>Scale 1:<input id="scale" type="number" value="100" min="1" list="scales">
         <span class="hint">Architectural scale denominator: 75 means 1:75. A bigger number gives a smaller model and fewer pieces.</span></label>
       <datalist id="scales"><option>50</option><option>75</option><option>100</option><option>125</option><option>150</option><option>200</option><option>250</option><option>300</option></datalist>
-      <label>Printer bed<select id="bed">
-        <option value="bambu">Bambu X1/P1/A1 (256)</option><option value="a1mini">A1 mini (180)</option>
-        <option value="mk4">Prusa MK4 (250x210x220)</option><option value="core-one">Prusa Core One (250x220x270)</option>
-        <option value="xl">Prusa XL (360)</option><option value="ender3">Ender 3 (220x220x250)</option>
-        <option value="k1">Creality K1 (220x220x250)</option><option value="custom">custom...</option></select>
-        <span class="hint">Usable build volume. Pieces are cut to fit it, minus the brim margin on each side.</span></label>
+      <label>Printer<select id="bed">
+        <optgroup label="Generic bed (no all-plates 3MF)" id="generic">
+        <option value="bambu">Generic 256 x 256 x 256</option><option value="a1mini">Generic 180 x 180 x 180</option>
+        <option value="mk4">Generic 250 x 210 x 220</option><option value="core-one">Generic 250 x 220 x 270</option>
+        <option value="xl">Generic 360 x 360 x 360</option><option value="ender3">Generic 220 x 220 x 250</option>
+        <option value="custom">Custom size...</option></optgroup></select>
+        <span class="hint">A real printer (from OrcaSlicer's profiles) sets the bed size, minus no-go zones such as the Bambu cutter corner, and adds all_plates_orca_bambu.3mf, which opens with that printer's settings in OrcaSlicer or Bambu Studio. A generic bed only sets the size. Pieces are cut to fit, minus the brim margin on each side.</span></label>
       <label>Export units<select id="units"><option>auto</option><option>m</option><option>mm</option><option>cm</option><option>ft</option><option>in</option></select>
         <span class="hint">Units of the Revit export. Auto detects them from the floor-to-floor height; set them if the log shows a wrong guess.</span></label>
+    </div>
+    <div class="grid" style="margin-top:10px">
+      <label>Split by floor<select id="floors"><option value="0">off</option><option value="1">every floor</option><option value="2">every 2 floors</option><option value="3">every 3 floors</option></select>
+        <span class="hint">Cuts between storeys so each floor lifts off. Floors are found from large horizontal slab faces. Cuts for the bed size in X and Y still apply, and a stack taller than the bed gets an extra cut.</span></label>
+      <label>Floor cut<select id="fcut" disabled><option value="under">under each slab</option><option value="top">on slab tops</option></select>
+        <span class="hint">Under: each piece carries its own floor slab and the storey below stays open on top, so lifting a floor shows the rooms below; pieces stand on their slab and print without supports. Top: the slab stays with the storey below as its ceiling.</span></label>
+      <div><label class="chk"><input type="checkbox" id="keepint"> Keep interior geometry</label>
+        <span class="hint">Keeps interior walls, rooms and furniture, not only what is visible from outside. With split by floor this makes floor-plan cross-sections. Parts too thin to print (min feature) are still removed.</span></div>
     </div>
     <div id="custom" class="row"><span class="mode">Bed W x D x H mm</span><input id="bw" type="number" value="256" aria-label="bed width"><input id="bd" type="number" value="256" aria-label="bed depth"><input id="bh" type="number" value="256" aria-label="bed height"></div>
     <details><summary>Advanced</summary>
@@ -89,8 +98,6 @@ if (!self.crossOriginIsolated && "serviceWorker" in navigator && self.isSecureCo
           <span class="hint">Elements thinner than this at print scale are dropped (glass, railings, mullions). Use your nozzle width; 0 keeps everything.</span></label>
       </div>
       <div class="grid" style="margin-top:10px">
-        <div><label class="chk"><input type="checkbox" id="keepint"> Keep interior (cutaway)</label>
-          <span class="hint">Skips the exterior-only cleanup, so interior walls and furniture stay. For section or cutaway models.</span></div>
         <div><label class="chk"><input type="checkbox" id="norot"> Do not rotate in plan</label>
           <span class="hint">By default the model turns 90 degrees in plan when that needs fewer pieces.</span></div>
         <div><label class="chk"><input type="checkbox" id="expl" checked> Exploded view</label>
@@ -98,12 +105,13 @@ if (!self.crossOriginIsolated && "serviceWorker" in navigator && self.isSecureCo
         <div><label class="chk"><input type="checkbox" id="lbl" checked> Label pieces</label>
           <span class="hint">Writes piece names (P01, P02...) on the exploded view.</span></div>
         <div><label class="chk"><input type="checkbox" id="tmf" checked> 3MF files</label>
-          <span class="hint">Adds plates/plate_NN.3mf (one per plate, any slicer) and all_plates_orca_bambu.3mf: every plate in one project for OrcaSlicer and Bambu Studio (pick the same printer there first).</span></div>
+          <span class="hint">Adds plates/plate_NN.3mf (one per plate, any slicer). With a real printer also all_plates_orca_bambu.3mf: every plate in one project that opens with that printer's settings in OrcaSlicer or Bambu Studio.</span></div>
       </div>
     </details>
     <div class="row">
       <button id="check">1. Check (dry run)</button>
       <button id="go" class="pri">2. Clean, scale and split</button>
+      <button id="reset" title="Forget the saved settings and go back to the defaults">Reset settings</button>
       <span class="mode" id="mode"></span>
     </div>
     <p class="hint"><b>1. Check</b> cleans the model and plans the cuts, then reports size, cut positions and pieces per scale; no print files.
@@ -148,10 +156,12 @@ $("bed").addEventListener("change", () => { $("custom").style.display = $("bed")
 $("expl").addEventListener("change", () => { $("lbl").disabled = !$("expl").checked; });
 
 function opts(dry) {
-  const bed = $("bed").value === "custom" ? `${$("bw").value}x${$("bd").value}x${$("bh").value}` : $("bed").value;
-  return { scale: +$("scale").value, bed, units: $("units").value, margin: +$("margin").value, threshold: +$("thr").value,
+  const v = $("bed").value, printer = v.startsWith("p:") ? v.slice(2) : "";
+  const bed = v === "custom" ? `${$("bw").value}x${$("bd").value}x${$("bh").value}` : printer ? "bambu" : v;
+  return { scale: +$("scale").value, bed, printer, units: $("units").value, margin: +$("margin").value, threshold: +$("thr").value,
            min_feature: +$("minf").value, keep_interior: $("keepint").checked, no_rotate: $("norot").checked,
-           dry_run: dry, exploded: $("expl").checked, labels: $("lbl").checked, threemf: $("tmf").checked };
+           dry_run: dry, exploded: $("expl").checked, labels: $("lbl").checked, threemf: $("tmf").checked,
+           floors: +$("floors").value, floor_cut: $("fcut").value };
 }
 const sameOutput = (a, b) => a && b && JSON.stringify({ ...a, dry_run: 0 }) === JSON.stringify({ ...b, dry_run: 0 });
 
@@ -170,8 +180,9 @@ function onOptionChange() {
   $("live").textContent = "updating...";
   timer = setTimeout(() => run(true, src, true), 250);
 }
-for (const id of ["scale", "bed", "bw", "bd", "bh", "margin", "thr", "minf", "keepint", "norot", "units"])
-  $(id).addEventListener(["keepint", "norot", "bed", "units"].includes(id) ? "change" : "input", onOptionChange);
+for (const id of ["scale", "bed", "bw", "bd", "bh", "margin", "thr", "minf", "keepint", "norot", "units", "floors", "fcut"])
+  $(id).addEventListener(["keepint", "norot", "bed", "units", "floors", "fcut"].includes(id) ? "change" : "input", onOptionChange);
+$("floors").addEventListener("change", () => { $("fcut").disabled = $("floors").value === "0"; });
 for (const id of ["expl", "lbl", "tmf"]) $(id).addEventListener("change", markStale);
 
 function markStale() {
@@ -186,7 +197,8 @@ function run(dry, src, preview = false) {
   const name = src.file ? src.file.name : src.url.split("/").pop();
   const o = opts(dry);
   if (!(o.scale > 0)) { $("log").textContent = "Scale must be a positive number."; return; }
-  const root = `${name.replace(/\.stl$/i, "")}_print_1-${o.scale}_${o.bed}`;
+  const bedName = o.printer ? o.printer.replace(/ 0\.\d+ nozzle$/, "").replace(/[^A-Za-z0-9.-]+/g, "-") : o.bed;
+  const root = `${name.replace(/\.stl$/i, "")}_print_1-${o.scale}_${bedName}`;
   busy = true; pending = false;
   for (const b of ["check", "go"]) $(b).disabled = true;
   if (!preview) {
@@ -227,9 +239,11 @@ function show(r, dry, root, preview, o) {
   const cuts = rep.cuts_mm ? ["x", "y", "z"].map((a) => `${a}: ${rep.cuts_mm[a].length ? rep.cuts_mm[a].join(", ") : "none"}`).join("; ") : "";
   $("summary").innerHTML = `<table>
     <tr><th>Model at ${cur}</th><td>${(rep.model_size_mm || []).join(" x ")} mm${rep.rotated_90 ? " (rotated 90 deg)" : ""}</td></tr>
+    <tr><th>Bed</th><td>${rep.printer ? esc(rep.printer) + ", usable " : "generic "}${(rep.bed_mm || []).join(" x ")} mm</td></tr>
     <tr><th>Elements kept</th><td>${rep.clean.elements_out} of ${rep.clean.elements_in} (${rep.clean.stairs_kept} stairs, ${rep.clean.thin_dropped} too thin)</td></tr>
     <tr><th>Pieces</th><td><b>${dry ? rep.pieces : `${rep.parts.length} on ${rep.plates} plate(s)`}</b></td></tr>
-    <tr><th>Cuts, mm</th><td>${cuts}</td></tr></table>
+    <tr><th>Cuts, mm</th><td>${cuts}</td></tr>${rep.floors ? `
+    <tr><th>Floors</th><td>${rep.floors.slabs_mm.length} slab(s) found; floor cuts at ${rep.floors.floor_cuts_mm.length ? rep.floors.floor_cuts_mm.join(", ") : "none"} mm (${rep.floors.cut_at})</td></tr>` : ""}</table>
     <p class="mode" style="margin:12px 0 4px">Pieces needed per scale (on this bed)</p><div class="scroll"><table><tr>${pbs}</tr></table></div>`;
   $("live").textContent = `Live: change scale, bed or the advanced options and this updates in about ${Math.max(0.1, r.total).toFixed(1)} s. Press 2 to make the print files.`;
   if (preview && !dry) return;
@@ -252,11 +266,67 @@ function show(r, dry, root, preview, o) {
 
 $("check").onclick = () => run(true);
 $("go").onclick = () => run(false);
-if (q.get("url")) {
-  if (q.get("scale")) $("scale").value = q.get("scale");
-  window.testSrc = { url: q.get("url") };
-  run(q.has("dry"), window.testSrc);
+
+// ---- settings: every option is saved in this browser and restored on the next visit
+const SAVED = ["scale", "bed", "bw", "bd", "bh", "units", "margin", "thr", "minf", "keepint", "norot", "expl", "lbl", "tmf", "floors", "fcut"];
+const SKEY = "revit2print-settings-v1";
+let defaults = null;
+const readForm = () => Object.fromEntries(SAVED.map((id) => [id, $(id).type === "checkbox" ? $(id).checked : $(id).value]));
+function applyForm(s) {
+  for (const id of SAVED) {
+    if (!(id in s)) continue;
+    if ($(id).type === "checkbox") $(id).checked = !!s[id];
+    else if ($(id).tagName !== "SELECT" || [...$(id).options].some((o) => o.value === s[id])) $(id).value = s[id];
+  }
+  $("custom").style.display = $("bed").value === "custom" ? "flex" : "none";
+  $("lbl").disabled = !$("expl").checked;
+  $("fcut").disabled = $("floors").value === "0";
 }
+function saveForm() { try { localStorage.setItem(SKEY, JSON.stringify(readForm())); } catch (e) {} }
+for (const id of SAVED) $(id).addEventListener("change", saveForm);
+for (const id of SAVED) $(id).addEventListener("input", saveForm);
+$("reset").onclick = () => {
+  try { localStorage.removeItem(SKEY); } catch (e) {}
+  applyForm(defaults);
+  onOptionChange();
+};
+
+async function init() {
+  // real printers from OrcaSlicer's profiles, grouped by vendor
+  try {
+    const list = await (await fetch("printers.json")).json();
+    const groups = new Map();
+    for (const p of list) {
+      if (!groups.has(p.v)) groups.set(p.v, []);
+      groups.get(p.v).push(p);
+    }
+    const gen = $("generic");
+    for (const [v, ps] of groups) {
+      const g = document.createElement("optgroup");
+      g.label = v === "BBL" ? "Bambu Lab" : v;
+      for (const p of ps) {
+        const o = document.createElement("option");
+        o.value = "p:" + p.n;
+        o.textContent = `${p.m} (${p.area[2] - p.area[0]} x ${p.area[3] - p.area[1]} x ${p.h})`;
+        g.appendChild(o);
+      }
+      $("bed").insertBefore(g, gen);
+    }
+    $("bed").value = "p:Bambu Lab P1S 0.4 nozzle";
+  } catch (e) {
+    console.warn("printer list not loaded", e);
+  }
+  defaults = readForm();
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(SKEY) || "null"); } catch (e) {}
+  if (saved) applyForm(saved);
+  if (q.get("url")) {
+    if (q.get("scale")) $("scale").value = q.get("scale");
+    window.testSrc = { url: q.get("url") };
+    run(q.has("dry"), window.testSrc);
+  }
+}
+init();
 </script>
 </body>
 </html>

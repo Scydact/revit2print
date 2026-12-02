@@ -13,4 +13,6 @@ RUSTFLAGS='-C target-feature=+atomics,+bulk-memory,+mutable-globals
 cargo +nightly build --release -p r2p-wasm --features threads --target wasm32-unknown-unknown \
   -Z build-std=panic_abort,std --target-dir target/mt
 wasm-bindgen --target web --out-dir web/pkg-mt target/mt/wasm32-unknown-unknown/release/r2p_wasm.wasm
+# printer list for the page's picker (same table as the Rust core)
+cp core/src/printers.json web/printers.json
 ls -la web/pkg-st/*.wasm web/pkg-mt/*.wasm

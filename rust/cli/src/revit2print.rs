@@ -19,13 +19,21 @@ Usage
 
 Options
   --scale N          scale denominator, e.g. 75 for 1:75 (required)
-  --bed B            bambu a1mini mk4 core-one xl ender3 k1, or WxDxH in mm (default bambu)
+  --printer P        real printer from OrcaSlicer's profiles, e.g. 'Bambu Lab P1S' or
+                     'Prusa CORE One': bed size from its profile (minus no-go zones), and
+                     all_plates_orca_bambu.3mf opens with its presets
+  --list-printers [T]  list printers (optionally only those containing T) and exit
+  --bed B            generic bed instead of a printer: bambu a1mini mk4 core-one xl
+                     ender3 k1, or WxDxH in mm (default bambu); no all-plates 3MF
   --units U          auto m mm cm ft in (default auto)
   --margin MM        XY margin per side for brim/skirt (default 5)
   --threshold T      exterior visibility cut-off (default 0.04)
   --min-feature MM   drop elements thinner than this at print scale (default 0.4, 0 = off)
   --keep-interior    skip exterior-only cleanup
   --no-rotate        do not try 90 deg rotation in plan
+  --floors N         split by floor: one piece per N storeys (X/Y bed cuts still apply)
+  --floor-cut C      under (default): cut under each slab, so a piece carries its floor
+                     and the storey below is open on top (lift-off model); top: on slab tops
   --out DIR          output folder (default <stl>_print)
   --dry-run          report only, write no meshes
   --no-exploded      skip the exploded view image
@@ -34,7 +42,7 @@ Options
   --threads N        worker threads (default all cores)
 
 Output folder: clean_full.stl, parts/*.stl, plates/plate_NN.stl + .3mf,
-all_plates_orca_bambu.3mf, assembly.png, exploded.png, report.json";
+all_plates_orca_bambu.3mf (printer only), assembly.png, exploded.png, report.json";
 
 pub struct DirSink(pub PathBuf);
 
@@ -59,6 +67,14 @@ fn main() {
         println!("{HELP}");
         return;
     }
+    if let Some(i) = args.iter().position(|a| a == "--list-printers") {
+        let t = args.get(i + 1).filter(|s| !s.starts_with("--")).map(|s| s.to_lowercase()).unwrap_or_default();
+        for p in r2p_core::printers::all().iter().filter(|p| p.name.to_lowercase().contains(&t) || p.vendor.to_lowercase().contains(&t)) {
+            let (b, _) = p.usable();
+            println!("{:<44} {:>4} x {:>4} x {:>4} mm   {}", p.model, r2p_core::render::g(b[0]), r2p_core::render::g(b[1]), r2p_core::render::g(b[2]), p.name);
+        }
+        return;
+    }
     let mut o = Opts::default();
     let (mut stl, mut out, mut scale, mut threads) = (None, None, None, 0usize);
     let mut i = 0;
@@ -72,6 +88,10 @@ fn main() {
         match a {
             "--scale" => scale = Some(num(val())),
             "--bed" => o.bed = pipeline::parse_bed(&val()).unwrap_or_else(|e| fail(&e)),
+            "--printer" => {
+                let p = r2p_core::printers::find(&val()).unwrap_or_else(|e| fail(&e));
+                o.printer = Some(p.name.clone())
+            }
             "--units" => {
                 let u = val();
                 if u != "auto" && r2p_core::unit_factor(&u).is_none() {
@@ -84,6 +104,12 @@ fn main() {
             "--min-feature" => o.min_feature = num(val()),
             "--keep-interior" => o.keep_interior = true,
             "--no-rotate" => o.no_rotate = true,
+            "--floors" => o.floors = num(val()).max(0.0) as usize,
+            "--floor-cut" => match val().as_str() {
+                "under" => o.floor_cut_top = false,
+                "top" => o.floor_cut_top = true,
+                _ => fail("--floor-cut must be under or top"),
+            },
             "--out" => out = Some(val()),
             "--dry-run" => o.dry_run = true,
             "--no-exploded" => o.exploded = false,

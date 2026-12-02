@@ -34,8 +34,62 @@ fn test_house_1_to_50_bambu() {
     assert_eq!(rep["pieces"], 2);
     assert_eq!(rep["plates"], 2);
     assert_eq!(rep["cut_check"]["open_pieces"], 0);
-    for f in ["report.json", "clean_full.stl", "assembly.png", "exploded.png", "all_plates_orca_bambu.3mf",
+    for f in ["report.json", "clean_full.stl", "assembly.png", "exploded.png",
               "plates/plate_01.stl", "plates/plate_01.3mf", "plates/plate_02.3mf", "parts/P01_x0y0z0.stl"] {
         assert!(out.0.contains_key(f), "missing {f}");
     }
+    // generic bed: no all-plates project
+    assert!(!out.0.contains_key("all_plates_orca_bambu.3mf"));
+}
+
+#[test]
+fn test_house_on_p1s() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/models/test_house_3storey_mm.stl");
+    let bytes = std::fs::read(path).expect("test model");
+    let mesh = pipeline::load(bytes.len() as u64, &mut |f| {
+        f(&bytes);
+        Ok(())
+    })
+    .unwrap();
+    let o = Opts { scale: 50.0, printer: Some("Bambu Lab P1S".into()), ..Default::default() };
+    let mut out = Mem::default();
+    let rep = pipeline::run(mesh, "house.stl", &o, &mut out, &mut |_| {}).unwrap();
+    assert_eq!(rep["printer"], "Bambu Lab P1S 0.4 nozzle");
+    // cutter corner strip removed: 238 x 256 usable, 250 high
+    assert_eq!(rep["bed_mm"], serde_json::json!([238, 256, 250]));
+    assert_eq!(rep["pieces"], 2);
+    assert!(out.0.contains_key("all_plates_orca_bambu.3mf"));
+    // plate STL starts right of the excluded strip (18 mm + 5 mm margin)
+    let stl = &out.0["plates/plate_01.stl"];
+    let n = u32::from_le_bytes(stl[80..84].try_into().unwrap()) as usize;
+    let minx = (0..n).flat_map(|i| (0..3).map(move |v| 84 + 50 * i + 12 + 12 * v))
+        .map(|o| f32::from_le_bytes(stl[o..o + 4].try_into().unwrap())).fold(f32::INFINITY, f32::min);
+    assert!((minx - 23.0).abs() < 0.01, "{minx}");
+}
+
+#[test]
+fn test_house_split_by_floor() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/models/test_house_3storey_mm.stl");
+    let bytes = std::fs::read(path).expect("test model");
+    let load = || pipeline::load(bytes.len() as u64, &mut |f| {
+        f(&bytes);
+        Ok(())
+    })
+    .unwrap();
+    // under each slab: 3 storeys + roof, the 2 hidden floor slabs kept
+    let o = Opts { scale: 50.0, floors: 1, ..Default::default() };
+    let rep = pipeline::run(load(), "house.stl", &o, &mut Mem::default(), &mut |_| {}).unwrap();
+    assert_eq!(rep["clean"]["elements_out"], 19);
+    assert_eq!(rep["floors"]["floor_cuts_mm"], serde_json::json!([64.0, 124.0, 184.0]));
+    assert_eq!(rep["cuts_mm"]["z"], serde_json::json!([64.0, 124.0, 184.0]));
+    assert_eq!(rep["pieces"], 8);
+    assert_eq!(rep["cut_check"]["open_pieces"], 0);
+    // on slab tops: no cut on the roof
+    let o = Opts { scale: 50.0, floors: 1, floor_cut_top: true, ..Default::default() };
+    let rep = pipeline::run(load(), "house.stl", &o, &mut Mem::default(), &mut |_| {}).unwrap();
+    assert_eq!(rep["cuts_mm"]["z"], serde_json::json!([68.0, 128.0]));
+    // every 2 storeys
+    let o = Opts { scale: 50.0, floors: 2, dry_run: true, ..Default::default() };
+    let rep = pipeline::run(load(), "house.stl", &o, &mut Mem::default(), &mut |_| {}).unwrap();
+    assert_eq!(rep["cuts_mm"]["z"], serde_json::json!([124.0]));
 }

@@ -6,7 +6,13 @@
 //!   project layout (production extension object files + Metadata/model_settings.config
 //!   with one <plate> per bed). Plates sit on Orca's plate grid: pitch 1.2 x bed size,
 //!   ceil(sqrt(n)) columns, rows towards -Y. Other slicers load it as one plate.
+//!   Bambu Studio only applies the plates when the file has a project config
+//!   (Metadata/project_settings.config); without one it loads every object onto
+//!   plate 1. The config written here names the chosen printer's system presets:
+//!   Orca and Bambu fill every other value from them. Only written for a real
+//!   printer (printers.rs), never for a generic bed.
 
+use crate::printers::Printer;
 use crate::zip::ZipWriter;
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -120,8 +126,37 @@ pub fn plate_offset(p: usize, n: usize, bed: [f64; 3]) -> (f64, f64) {
     (c as f64 * bed[0] * 1.2, -(r as f64) * bed[1] * 1.2)
 }
 
+fn jstr(s: &str) -> String {
+    serde_json::to_string(s).unwrap()
+}
+
+/// Project config naming the printer's system presets. Orca and Bambu take every
+/// value not listed in different_settings_to_system from those presets; the bed
+/// keys are there for a slicer that lacks the preset.
+fn project_config(p: &Printer) -> String {
+    let fil = if p.filament.is_empty() { "Generic PLA @System" } else { &p.filament };
+    let list = |v: &[String]| v.iter().map(|x| format!("\n        {}", jstr(x))).collect::<Vec<_>>().join(",");
+    let [x0, y0, x1, y1] = p.area;
+    let area: Vec<String> = if p.round { vec![] } else { [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].iter().map(|(x, y)| format!("{}x{}", crate::render::g(*x), crate::render::g(*y))).collect() };
+    let mut s = String::from("{\n    \"from\": \"project\",\n    \"name\": \"project_settings\",\n    \"printer_technology\": \"FFF\",\n");
+    let _ = writeln!(s, "    \"printer_settings_id\": {},\n    \"printer_model\": {},\n    \"printer_variant\": {},", jstr(&p.name), jstr(&p.model), jstr(&p.variant));
+    if !p.process.is_empty() {
+        let _ = writeln!(s, "    \"print_settings_id\": {},", jstr(&p.process));
+    }
+    let _ = writeln!(s, "    \"filament_settings_id\": [{}\n    ],", list(&[fil.to_string()]));
+    let _ = writeln!(s, "    \"nozzle_diameter\": [{}\n    ],", list(&p.nozzle));
+    if !area.is_empty() {
+        let _ = writeln!(s, "    \"printable_area\": [{}\n    ],", list(&area));
+    }
+    let _ = writeln!(s, "    \"printable_height\": {},", jstr(&crate::render::g(p.height)));
+    s.push_str("    \"inherits_group\": [\n        \"\",\n        \"\",\n        \"\"\n    ],\n    \"different_settings_to_system\": [\n        \"\",\n        \"\",\n        \"\"\n    ]\n}\n");
+    s
+}
+
 /// Every plate in one Bambu Studio / OrcaSlicer project file.
-pub fn project_3mf(objs: &[Obj], n_plates: usize, bed: [f64; 3], title: &str) -> Vec<u8> {
+pub fn project_3mf(objs: &[Obj], n_plates: usize, printer: &Printer, title: &str) -> Vec<u8> {
+    let g = printer.grid();
+    let bed = [g[0], g[1], printer.height];
     let mut z = ZipWriter::default();
     z.add("[Content_Types].xml", CONTENT_TYPES.as_bytes());
     z.add("_rels/.rels", ROOT_RELS.as_bytes());
@@ -165,6 +200,7 @@ pub fn project_3mf(objs: &[Obj], n_plates: usize, bed: [f64; 3], title: &str) ->
     z.add("3D/_rels/3dmodel.model.rels", rels.as_bytes());
     z.add_deflated("3D/3dmodel.model", main.as_bytes(), LEVEL);
     z.add_deflated("Metadata/model_settings.config", cfg.as_bytes(), LEVEL);
+    z.add_deflated("Metadata/project_settings.config", project_config(printer).as_bytes(), LEVEL);
     z.finish()
 }
 
@@ -177,5 +213,18 @@ mod tests {
         assert_eq!(super::plate_offset(1, 3, b), (0.0, 0.0));
         assert_eq!(super::plate_offset(2, 3, b), (240.0, 0.0));
         assert_eq!(super::plate_offset(3, 3, b), (0.0, -240.0));
+    }
+    #[test]
+    fn project_config_names_printer_presets() {
+        let tris = [[[0f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]];
+        let o = super::Obj { name: "P01".into(), tris: &tris, min: [0.0; 3], size: [1.0, 1.0, 0.0], x: 5.0, y: 5.0, rot: false, plate: 1 };
+        let p = crate::printers::find("Bambu Lab P1S").unwrap();
+        let c: serde_json::Value = serde_json::from_str(&super::project_config(p)).unwrap();
+        assert_eq!(c["printer_settings_id"], "Bambu Lab P1S 0.4 nozzle");
+        assert_eq!(c["print_settings_id"], "0.20mm Standard @BBL X1C");
+        assert_eq!(c["printable_area"][2], "256x256");
+        let z = super::project_3mf(std::slice::from_ref(&o), 1, p, "t");
+        let n = b"Metadata/project_settings.config";
+        assert!(z.windows(n.len()).any(|w| w == n));
     }
 }

@@ -43,6 +43,11 @@ Web app: the GitHub Pages site of this repo runs the same pipeline in the browse
 - Thin features under `--min-feature` mm (nozzle width) at print scale are dropped.
 - Cut planes: dynamic programming over candidate positions, minimising elements
   crossed; cut elements are capped with trimesh slice_plane.
+- Real printers: `--printer "Bambu Lab P1S"` (OrcaSlicer profiles, `--list-printers`) sets
+  the bed and enables all_plates_orca_bambu.3mf; generic `--bed` beds do not get that file.
+- Split by floor (Rust `revit2print --floors N [--floor-cut under|top]`): one piece per N
+  storeys for lift-off models; default cut under each slab so pieces stand on their floor.
+  Hidden floor slabs are kept in this mode.
 - Peak memory around 2.4 GB for a 12M-triangle export.
 
 ## User preferences for output text
