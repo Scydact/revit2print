@@ -344,6 +344,35 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
             }
         }
     }
+    // closed elements exported inside out (negative volume) are turned the right way:
+    // slicers report reversed faces, and their cut outlines would read as holes
+    let flip: Vec<bool> = (0..nk).into_par_iter().map(|b| {
+        let fb = &f[est[b]..est[b + 1]];
+        let mut c: std::collections::HashMap<(u32, u32), i32> = Default::default();
+        let mut vol = 0.0;
+        for t in fb {
+            for (x, y) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                if x < y {
+                    *c.entry((x, y)).or_insert(0) += 1;
+                } else {
+                    *c.entry((y, x)).or_insert(0) -= 1;
+                }
+            }
+            let (p, q, r) = (pv[t[0] as usize], pv[t[1] as usize], pv[t[2] as usize]);
+            vol += p[0] * (q[1] * r[2] - q[2] * r[1]) - p[1] * (q[0] * r[2] - q[2] * r[0]) + p[2] * (q[0] * r[1] - q[1] * r[0]);
+        }
+        vol < 0.0 && !c.is_empty() && c.values().all(|&n| n == 0)
+    }).collect();
+    let n_flip = flip.iter().filter(|&&x| x).count();
+    for b in (0..nk).filter(|&b| flip[b]) {
+        for t in &mut f[est[b]..est[b + 1]] {
+            t.swap(1, 2);
+        }
+    }
+    if n_flip > 0 {
+        log(&format!("inside-out elements turned the right way: {n_flip}"));
+    }
+    rep.insert("inside_out_fixed".into(), json!(n_flip));
     let w: Vec<f64> = (0..nk).map(|b| 1.0 + (est[b + 1] - est[b]) as f64 / 5000.0).collect();
     let mpm = 1000.0 / o.scale;
     // floor mode: storey cuts in z (each storey stack taller than the bed gets extra z cuts)
@@ -480,16 +509,24 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
             let mut st = ClipStats::default();
             let mut res = vec![];
             let (v0, mut v1, mut nopen) = (if cap { sub.volume() } else { 0.0 }, 0.0, 0);
+            let corpus = std::env::var("R2P_CORPUS").ok();
+            let mut seq = String::new();
             for iz in r[2].0..=r[2].1 {
                 for iy in r[1].0..=r[1].1 {
                     for ix in r[0].0..=r[0].1 {
                         let idx = [ix, iy, iz];
                         let mut mm = sub.clone();
+                        if corpus.is_some() {
+                            seq.push_str("p\n");
+                        }
                         for ax in 0..3 {
                             let e = &edges[ax];
                             for (val, sign) in [(e[idx[ax]], 1.0), (e[idx[ax] + 1], -1.0)] {
                                 if mn[b][ax] + tol < val && val < mx[b][ax] - tol && !mm.t.is_empty() {
                                     mm = mm.clip(ax, val, sign, cap, &mut st);
+                                    if corpus.is_some() {
+                                        seq.push_str(&format!("c {ax} {val:.17} {sign}\n"));
+                                    }
                                 }
                             }
                         }
@@ -503,6 +540,13 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
                         }
                     }
                 }
+            }
+            // debug: R2P_CORPUS=DIR dumps every capped element with its cuts, for
+            // core/examples/corpus.rs (replays them with the current clip code)
+            if let (true, Some(dir)) = (cap, &corpus) {
+                let body = sub.v.iter().map(|p| format!("{:.17} {:.17} {:.17}\n", p[0], p[1], p[2])).collect::<String>()
+                    + &sub.t.iter().map(|t| format!("t {} {} {}\n", t[0], t[1], t[2])).collect::<String>() + &seq;
+                let _ = std::fs::write(format!("{dir}/e{b:05}_{}.txt", if nopen > 0 { "bad" } else { "ok" }), body);
             }
             (true, st.open_loops, cap.then_some((v0, v1, nopen)), res)
         })

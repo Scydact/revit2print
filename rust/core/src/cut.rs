@@ -78,12 +78,13 @@ impl Sub {
 
     /// Keep the part where sign * (x[ax] - val) >= 0. `cap` closes the cut.
     pub fn clip(&self, ax: usize, val: f64, sign: f64, cap: bool, st: &mut ClipStats) -> Sub {
-        // vertices within 1e-5 mm of the plane count as on it: a crossing point
-        // computed next to such a vertex would land on the same spot and leave
-        // zero-area triangles (slicers report those as errors)
+        // vertices within 0.001 mm of the plane count as on it: a crossing point
+        // computed next to such a vertex would land (almost) on the same spot and
+        // leave zero-area slivers. Revit coordinates are f32 metres, so their noise
+        // reaches ~1e-4 mm at 1:20; 0.001 mm is far below print resolution.
         let d: Vec<f64> = self.v.iter().map(|p| {
             let x = sign * (p[ax] - val);
-            if x.abs() < 1e-5 { 0.0 } else { x }
+            if x.abs() < 1e-3 { 0.0 } else { x }
         }).collect();
         let mut out = Sub::default();
         let mut remap: Vec<u32> = vec![u32::MAX; self.v.len()];
@@ -114,7 +115,21 @@ impl Sub {
             })
         };
 
-        for t in &self.t {
+        // faces lying on the plane bound the kept part only when they face out of the
+        // kept side (the material behind them is kept); the others are dropped, or they
+        // would stay as a sheet over empty space. Their neighbours need to know.
+        let flat = |t: &[u32; 3]| d[t[0] as usize] == 0.0 && d[t[1] as usize] == 0.0 && d[t[2] as usize] == 0.0;
+        let faces_out = |t: &[u32; 3]| {
+            let (a, b, c) = (self.v[t[0] as usize], self.v[t[1] as usize], self.v[t[2] as usize]);
+            let (u, w) = ((ax + 1) % 3, (ax + 2) % 3);
+            let n = (b[u] - a[u]) * (c[w] - a[w]) - (b[w] - a[w]) * (c[u] - a[u]);
+            n * sign < 0.0
+        };
+        let flat_drop: Vec<bool> = self.t.iter().map(|t| flat(t) && !faces_out(t)).collect();
+        for (ti, t) in self.t.iter().enumerate() {
+            if flat_drop[ti] {
+                continue;
+            }
             let inside = [d[t[0] as usize] >= 0.0, d[t[1] as usize] >= 0.0, d[t[2] as usize] >= 0.0];
             let n_in = inside.iter().filter(|&&x| x).count();
             match n_in {
@@ -145,9 +160,42 @@ impl Sub {
                     let xca = xpt(a, c, &mut out, &mut remap, &mut cross);
                     push_tri(&mut out, [ia, ib, xbc]);
                     push_tri(&mut out, [ia, xbc, xca]);
-                    if xca != xbc {
+                    // a and b both on the plane: handled below with the other edges
+                    // between original vertices on the plane
+                    let on_plane_edge = d[a as usize] == 0.0 && d[b as usize] == 0.0;
+                    if xca != xbc && !on_plane_edge {
                         seg.push((xca, xbc));
                     }
+                }
+            }
+        }
+        if cap {
+            // edges between original vertices lying on the plane: a cap edge wherever
+            // the kept faces leave such an edge open (faces on the plane were dropped,
+            // or the face across it went to the other side)
+            let mut on = vec![false; out.v.len()];
+            for (i, &r) in remap.iter().enumerate() {
+                if r != u32::MAX && d[i] == 0.0 {
+                    on[r as usize] = true;
+                }
+            }
+            let mut cnt: HashMap<(u32, u32), i32> = HashMap::new();
+            for t in &out.t {
+                for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                    if on[a as usize] && on[b as usize] {
+                        if a < b {
+                            *cnt.entry((a, b)).or_insert(0) += 1;
+                        } else {
+                            *cnt.entry((b, a)).or_insert(0) -= 1;
+                        }
+                    }
+                }
+            }
+            let mut ks: Vec<_> = cnt.into_iter().filter(|(_, n)| *n != 0).collect();
+            ks.sort_unstable();
+            for ((a, b), n) in ks {
+                for _ in 0..n.unsigned_abs() {
+                    seg.push(if n > 0 { (b, a) } else { (a, b) });
                 }
             }
         }
@@ -203,6 +251,8 @@ fn inside(p: [f64; 2], poly: &[[f64; 2]]) -> bool {
 
 /// Chain cap edges into loops and triangulate them. Returns open chains dropped.
 fn add_caps(out: &mut Sub, seg: &[(u32, u32)], ax: usize, dir: f64) -> usize {
+    let (pu, pv) = plane_uv(ax, dir);
+    let uv = |i: u32, out: &Sub| [out.v[i as usize][pu], out.v[i as usize][pv]];
     let mut from: HashMap<u32, Vec<usize>> = HashMap::new();
     for (i, s) in seg.iter().enumerate() {
         from.entry(s.0).or_default().push(i);
@@ -225,7 +275,24 @@ fn add_caps(out: &mut Sub, seg: &[(u32, u32)], ax: usize, dir: f64) -> usize {
                 break;
             }
             lp.push(cur);
-            let nx = from.get(&cur).and_then(|v| v.iter().copied().find(|&i| !used[i]));
+            // where several outline edges leave one point (parts touching there),
+            // take the sharpest left turn so each loop stays around one region
+            let prev = lp[lp.len() - 2];
+            let nx = from.get(&cur).and_then(|v| {
+                let c = uv(cur, out);
+                let p = uv(prev, out);
+                let din = [c[0] - p[0], c[1] - p[1]];
+                v.iter().copied().filter(|&i| !used[i]).max_by(|&i, &j| {
+                    let ang = |k: usize| {
+                        let q = uv(seg[k].1, out);
+                        let dout = [q[0] - c[0], q[1] - c[1]];
+                        let a = (din[0] * dout[1] - din[1] * dout[0]).atan2(din[0] * dout[0] + din[1] * dout[1]);
+                        // going straight back is the last choice
+                        if a >= std::f64::consts::PI - 1e-12 { -std::f64::consts::PI } else { a }
+                    };
+                    ang(i).partial_cmp(&ang(j)).unwrap()
+                })
+            });
             match nx {
                 Some(i) => {
                     used[i] = true;
@@ -368,5 +435,58 @@ mod tests {
         let h = s.clip(2, 0.5, -1.0, true, &mut st);
         assert!(h.is_closed());
         assert!((volume(&h) - 1.0).abs() < 1e-9, "{}", volume(&h));
+    }
+
+    /// Welded union of unit cubes at the given integer offsets (shared corners merged).
+    fn cubes(offs: &[[f64; 3]]) -> Sub {
+        let a = cube();
+        let mut s = Sub::default();
+        let mut ids: HashMap<[i64; 3], u32> = HashMap::new();
+        for o in offs {
+            for t in &a.t {
+                let tt = t.map(|i| {
+                    let p = a.v[i as usize];
+                    let q = [p[0] + o[0], p[1] + o[1], p[2] + o[2]];
+                    *ids.entry(q.map(|x| (x * 1e6).round() as i64)).or_insert_with(|| {
+                        s.v.push(q);
+                        (s.v.len() - 1) as u32
+                    })
+                });
+                s.t.push(tt);
+            }
+        }
+        s
+    }
+
+    #[test]
+    fn cut_exactly_between_stacked_blocks() {
+        // two cubes stacked face to face (a Revit element made of two blocks), cut at
+        // the plane where they touch: each side keeps one closed cube, no extra caps
+        let s = cubes(&[[0.0, 0.0, 0.0], [0.0, 0.0, 1.0]]);
+        assert!(s.is_closed());
+        let mut st = ClipStats::default();
+        for sign in [1.0, -1.0] {
+            let h = s.clip(2, 1.0, sign, true, &mut st);
+            assert!(h.is_closed(), "sign {sign}");
+            assert!((volume(&h) - 1.0).abs() < 1e-9, "sign {sign} vol {}", volume(&h));
+        }
+        assert_eq!(st.open_loops, 0);
+    }
+
+    #[test]
+    fn cut_through_a_step_face() {
+        // L-shaped block: 2 x 1 x 1 bottom plus a cube on the left half on top; the
+        // step's top face lies on the cut plane z = 1
+        let s = cubes(&[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]);
+        let mut st = ClipStats::default();
+        let lo = s.clip(2, 1.0, -1.0, true, &mut st);
+        let hi = s.clip(2, 1.0, 1.0, true, &mut st);
+        assert!(lo.is_closed() && hi.is_closed());
+        assert!((volume(&lo) - 2.0).abs() < 1e-9, "{}", volume(&lo));
+        assert!((volume(&hi) - 1.0).abs() < 1e-9, "{}", volume(&hi));
+        // the upper piece is cut again across, through its cap and the step
+        let q = hi.clip(0, 0.5, 1.0, true, &mut st);
+        assert!(q.is_closed() && (volume(&q) - 0.5).abs() < 1e-9);
+        assert_eq!(st.open_loops, 0);
     }
 }

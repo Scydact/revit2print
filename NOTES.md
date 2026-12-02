@@ -308,14 +308,23 @@ all-plates file with a full config injected) and an edge-topology script. Refere
   ~1e-9 mm of a cut plane got a crossing point on top of them. Clip now treats |d| < 1e-5 mm as
   on the plane. 0 degenerate triangles in default, floors, and floors + interior runs; all 40
   floors + interior parts manifold in Orca. Tested.
-- Scale sweep 1:50/75/100/150/200/300 x (default, every floor, every floor + interior), P1S.
-  Clean (0 open edges, 0 zero-area triangles) everywhere except floor mode at 1:150 (13 parts,
-  470 open edges) and 1:50 (3 parts, 96 open edges; also 36 zero-area triangles at 1:50, 664
-  with interior). Known gap, Tested. Cause at 1:150: faces lying exactly on a floor cut (slab
-  undersides) are kept on both sides of the cut. Two attempted fixes (cap from all open
-  on-plane edges; drop on-plane faces facing into the kept side) fixed 1:150 but broke
-  elements made of two shells touching on a plane (1:100), so they were not kept.
-  `cargo run --release -p r2p-core --example clipdbg DUMP AX VAL` clips one dumped element.
+- Scale sweep, first pass: clean except floor mode at 1:150 (13 parts, 470 open edges) and
+  1:50 (3 parts). Fixed (2026-12-02) with four changes in cut.rs / pipeline.rs:
+  1. Faces lying exactly on a cut plane (slab undersides at floor cuts, step faces) were kept
+     on both sides; on the side without material they formed a double sheet with the cap,
+     which the next cut tore open. Now kept only when they face out of the kept side.
+  2. Cap outline = per-triangle crossing segments (as before; keeps two shells that share
+     cut points apart) + edges between original on-plane vertices that the kept faces leave
+     open (net count). A pure net count over all edges merged touching shells (broke 1:100);
+     a neighbour rule broke stacked blocks touching on the plane.
+  3. Loops are chained by the sharpest left turn where several outline edges meet.
+  4. Closed elements with negative volume (exported inside out: 19 at 1:50, 48 with interior)
+     are flipped before cutting; their outlines read as holes, so they got no cap. Slicers
+     also report such elements as reversed faces. report.json: inside_out_fixed.
+  Snap tolerance for on-plane vertices raised from 1e-5 to 1e-3 mm (f32 noise reached
+  1.5e-5 mm at 1:50). Corpus check: 12,066 cut pieces from 18 scale/mode combinations, all
+  closed (was 74 open). Debug tools: core/examples/corpus.rs replays R2P_CORPUS dumps,
+  corpus1.rs one element step by step, clipdbg.rs one plane. Tested.
 - Left as is: edges shared by 4 triangles where separate Revit elements touch (about 51k in
   the default run). Orca accepts them (manifold = yes) and slices them; removing them would
   need a boolean union of the elements per piece.
