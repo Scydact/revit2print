@@ -621,6 +621,13 @@ Design (core/src/plates.rs), option --optimise-plates (off by default):
 - Not the default (Tested): on the reference model (masonry) lintels and window heads read
   as beams: top overhangs 2,027 to 11,668 mm2, all lifted overhangs 143k to 798k mm2. d8:
   tops better (20.6k to 12.7k), total worse (82.8k to 96.1k).
+- Auto (default since the same day, user request): per slab, cost of each cut from the
+  downward faces find_slabs already groups by plane: under the slab leaves the faces from
+  the beam bottoms up to just under the slab at the top of the storey below; under the
+  beams leaves those from just above the beam bottoms up to the underside lifted above the
+  bed. Beams when that cost is under 0.75 of the other. Tested: 1:200 frame model 12 of 12
+  floors under the beams; d8, reference 1:75 and 1:150, test house: none (unchanged output,
+  matching the overhang measurements above). Orca slices all 13 plates of the 1:200 run.
 - Cut audit: a piece counts as not closed only when its open edges enclose 0.01 mm2 or
   more. The 1:200 beams cuts left 4 pieces with hair-thin gaps (a ramp meeting the cut
   almost tangentially; 0.0007 mm wide slivers) that Orca reads as manifold.

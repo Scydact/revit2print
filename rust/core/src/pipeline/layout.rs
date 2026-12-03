@@ -317,14 +317,18 @@ pub(super) fn floor_levels(slabs_m: &Option<Vec<Slab>>, placed: &Placed, o: &Opt
             FloorCut::Top => "on slab tops".to_string(),
             FloorCut::Under => "under slab undersides".to_string(),
             FloorCut::Beams => format!("under the beams ({nb} slab(s) with beams under them; the others at their underside)"),
+            FloorCut::Auto => {
+                let n = slabs.iter().filter(|s| s.beams.is_some() && s.beams_better).count();
+                if n == 0 { "under slab undersides (auto: no frame beams to cut under)".to_string() } else { format!("auto: under the beams at {n} slab(s) where that leaves less overhang (a frame), under the slab elsewhere") }
+            }
         };
         log(&format!("floors: {} slab(s) found (tops at [{}] mm); {} floor cut(s) {at}, every {} storey(s)",
             slabs.len(), slabs.iter().map(|s| format!("{:.1}", s.top)).collect::<Vec<_>>().join(", "), fc.len(), o.floors));
         if fc.is_empty() {
             warn(rep, log, "no_floors", "floors: no floor levels found, splitting by bed size only");
         }
-        rep.insert("floors".into(), json!({"every": o.floors, "cut_at": match o.floor_cut { FloorCut::Top => "slab top", FloorCut::Under => "slab underside", FloorCut::Beams => "under the beams" },
-            "slabs_mm": slabs.iter().map(|s| json!({"underside": s.under.map(r1), "beams": s.beams.map(r1), "top": r1(s.top)})).collect::<Vec<_>>(),
+        rep.insert("floors".into(), json!({"every": o.floors, "cut_at": match o.floor_cut { FloorCut::Top => "slab top", FloorCut::Under => "slab underside", FloorCut::Beams => "under the beams", FloorCut::Auto => "auto" },
+            "slabs_mm": slabs.iter().map(|s| json!({"underside": s.under.map(r1), "beams": s.beams.map(r1), "beams_better": s.beams_better, "top": r1(s.top)})).collect::<Vec<_>>(),
             "floor_cuts_mm": fc.iter().map(|&z| r1(z)).collect::<Vec<_>>()}));
         Some(fc)
     } else {

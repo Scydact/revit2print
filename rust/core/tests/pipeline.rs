@@ -438,4 +438,48 @@ fn floor_cut_under_the_beams() {
     // beam bottoms 3 mm lower, cut a hair below them
     let b = cuts(FloorCut::Beams);
     assert!(near(&b, &[27.0, 57.0, 87.0]), "{b:?}");
+    // auto: a full slab over three beams is mostly slab underside, not a frame: under the slab
+    let a = cuts(FloorCut::Auto);
+    assert!(near(&a, &u), "{a:?}");
+}
+
+/// Auto floor cut on a frame: deep beams with only a strip of slab between them. The beam
+/// bottoms outweigh the slab underside, so the cut goes under the beams.
+#[test]
+fn floor_cut_auto_finds_a_frame() {
+    use r2p_core::split::FloorCut;
+    use r2p_core::Mesh;
+    let mut m = Mesh { p: vec![], f: vec![] };
+    let mut boxm = |lo: [f32; 3], s: [f32; 3]| {
+        let n = m.p.len() as u32;
+        for i in 0..8u32 {
+            m.p.push([lo[0] + (i & 1) as f32 * s[0], lo[1] + ((i >> 1) & 1) as f32 * s[1], lo[2] + ((i >> 2) & 1) as f32 * s[2]]);
+        }
+        for q in [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]] {
+            m.f.push([n + q[0], n + q[1], n + q[2]]);
+            m.f.push([n + q[0], n + q[2], n + q[3]]);
+        }
+    };
+    for k in 0..4 {
+        let z = k as f32 * 3000.0;
+        // six 600 wide beams up to the slab top, 400 deeper than it, and a 2 m strip of
+        // slab between two of them
+        boxm([0.0, 3000.0, z], [12000.0, 2000.0, 200.0]);
+        for i in 0..6 {
+            boxm([0.0, i as f32 * 1480.0, z - 400.0], [12000.0, 600.0, 600.0]);
+        }
+        if k < 3 {
+            for (x, y) in [(0.0, 0.0), (11700.0, 0.0), (0.0, 7400.0), (11700.0, 7400.0)] {
+                boxm([x, y, z + 200.0], [300.0, 300.0, 2400.0]);
+            }
+        }
+    }
+    let o = Opts { scale: 100.0, floors: 1, keep_interior: true, dry_run: true, ..Default::default() };
+    assert_eq!(o.floor_cut, FloorCut::Auto);
+    let rep = pipeline::run(m, "frame.stl", &o, &mut Mem::default(), &mut |_| {}).unwrap();
+    let c: Vec<f64> = rep["floors"]["floor_cuts_mm"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
+    // the model starts at the ground beams' bottom: slab undersides at 34, 64, 94 mm (1:100),
+    // beam bottoms 4 mm lower; cut just under them
+    assert!(c.len() == 3 && c.iter().zip([30.0, 60.0, 90.0]).all(|(x, y)| (x - y).abs() < 0.11), "{c:?} {}", rep["floors"]);
+    assert!(rep["floors"]["slabs_mm"][1]["beams_better"].as_bool().unwrap());
 }

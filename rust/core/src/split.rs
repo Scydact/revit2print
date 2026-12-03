@@ -89,20 +89,25 @@ pub struct Slab {
     pub under: Option<f64>,
     pub beams: Option<f64>,
     pub top: f64,
+    /// with beams: the cut under the beams leaves less overhang than the cut under the
+    /// slab (`find_slabs`), so auto mode uses it
+    pub beams_better: bool,
 }
 
 impl Slab {
     /// The same slab with every height mapped by `f`.
     pub fn map(&self, f: impl Fn(f64) -> f64) -> Slab {
-        Slab { under: self.under.map(&f), beams: self.beams.map(&f), top: f(self.top) }
+        Slab { under: self.under.map(&f), beams: self.beams.map(&f), top: f(self.top), beams_better: self.beams_better }
     }
 }
 
 /// Where floor cuts go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum FloorCut {
-    /// at slab undersides: beams under a slab stay with the storey below
+    /// per slab, under the beams when that leaves less overhang (frames), else under the slab
     #[default]
+    Auto,
+    /// at slab undersides: beams under a slab stay with the storey below
     Under,
     /// under the beams below each slab (else its underside): a piece carries its floor
     /// with its beams; the storey below ends in columns, nothing across its top. For frame
@@ -116,14 +121,16 @@ pub enum FloorCut {
 impl FloorCut {
     pub fn parse(s: &str) -> Result<FloorCut, String> {
         match s {
+            "auto" => Ok(FloorCut::Auto),
             "beams" => Ok(FloorCut::Beams),
             "under" => Ok(FloorCut::Under),
             "top" => Ok(FloorCut::Top),
-            _ => Err("floor_cut: beams, under or top".into()),
+            _ => Err("floor_cut: auto, under, beams or top".into()),
         }
     }
     pub fn name(self) -> &'static str {
         match self {
+            FloorCut::Auto => "auto",
             FloorCut::Beams => "beams",
             FloorCut::Under => "under",
             FloorCut::Top => "top",
@@ -172,8 +179,21 @@ pub fn find_slabs(pt: &dyn Fn(u32) -> [f64; 3], f: &[[u32; 3]], foot: f64, mpm: 
             let under = downs.iter().rev().find(|&&d| d < top && d > prev_top && top - d <= 1.2 * mpm).copied();
             // the lowest beam bottom below the underside, within the same 1.2 m of the top
             let beams = under.and_then(|u| beam_levels.iter().find(|&&d| d < u - 0.02 * mpm && d > prev_top && top - d <= 1.2 * mpm).copied());
+            // overhang each cut leaves: under the slab, the downward faces from the beam
+            // bottoms up to just under the slab end up at the top of the storey below, over
+            // air; under the beams, those from just above the beam bottoms up to the slab
+            // underside end up lifted above the bed. In a frame the beam bottoms outweigh the
+            // slab between them; in masonry the slab underside is most of the floor.
+            let beams_better = match (beams, under) {
+                (Some(b), Some(u)) => {
+                    let e = 0.01 * mpm;
+                    let band = |lo: f64, hi: f64| planes[1].iter().filter(|(&k, _)| { let z = k as f64 / q; z >= lo && z <= hi }).map(|(_, &a)| a).sum::<f64>();
+                    band(b + e, u) < 0.75 * band(b - e, u - e)
+                }
+                _ => false,
+            };
             prev_top = top;
-            Slab { under, beams, top }
+            Slab { under, beams, top, beams_better }
         })
         .collect()
 }
@@ -221,7 +241,8 @@ pub fn floor_cuts(slabs: &[Slab], height: f64, mpm: f64, every: usize, mode: Flo
     let mut all: Vec<f64> = vec![];
     let under = mode != FloorCut::Top;
     for s in slabs {
-        let z = if let (FloorCut::Beams, Some(b)) = (mode, s.beams) {
+        let beams = mode == FloorCut::Beams || (mode == FloorCut::Auto && s.beams_better);
+        let z = if let (true, Some(b)) = (beams, s.beams) {
             // a hair below the beam bottoms: a cut plane on their faces could not be capped,
             // and 0.05 mm of column under the beams is less than a layer
             b - 0.05
