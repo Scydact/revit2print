@@ -764,9 +764,41 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
         e.push(size[k]);
         e
     }).collect();
-    let (ncx, ncy, ncz) = (edges[0].len() - 1, edges[1].len() - 1, edges[2].len() - 1);
-    let cells: Vec<[usize; 3]> = (0..ncz).flat_map(|iz| (0..ncy).flat_map(move |iy| (0..ncx).map(move |ix| [ix, iy, iz]))).collect();
-    let cell_id = |c: [usize; 3]| c[0] + ncx * (c[1] + ncy * c[2]);
+    let ncz = edges[2].len() - 1;
+    // floor mode: a storey layer whose footprint fits the bed whole, turned in plan if need
+    // be, gets no X/Y cuts: one piece per level, split only where a level does not fit
+    let mut whole: Vec<Option<f64>> = vec![None; ncz];
+    if fl.is_some() && (edges[0].len() > 2 || edges[1].len() > 2) {
+        for (iz, wl) in whole.iter_mut().enumerate() {
+            let (z0, z1) = (edges[2][iz], edges[2][iz + 1]);
+            let pts: Vec<[f64; 2]> = f.iter().filter(|t| {
+                let z = t.map(|v| pv[v as usize][2]);
+                z[0].min(z[1]).min(z[2]) < z1 - 0.05 && z[0].max(z[1]).max(z[2]) > z0 + 0.05
+            }).flat_map(|t| t.map(|v| [pv[v as usize][0], pv[v as usize][1]])).collect();
+            *wl = crate::plates::fit_angle(&pts, bx, by_cut);
+        }
+        let n = whole.iter().filter(|w| w.is_some()).count();
+        log(&format!("floors: {n} of {ncz} level(s) fit the bed whole{}: no plan cuts there{}", if whole.iter().flatten().any(|&a| a != 0.0) { " (some turned on the plate)" } else { "" },
+            if n < ncz { "; the others keep the plan cuts" } else { "" }));
+        for (iz, wl) in whole.iter().enumerate() {
+            if let Some(a) = wl.filter(|a| *a != 0.0) {
+                log(&format!("floors: level {:.1}..{:.1} mm prints whole turned {} deg", edges[2][iz], edges[2][iz + 1], g(a)));
+            }
+        }
+        rep.insert("whole_levels".into(), json!(whole.iter().enumerate().filter_map(|(iz, w)| w.map(|a| json!({"z_mm": [r1(edges[2][iz]), r1(edges[2][iz + 1])], "turn_deg": a}))).collect::<Vec<_>>()));
+    }
+    // X/Y edges per layer (whole layers span the model), cells numbered layer by layer
+    let lay: Vec<[Vec<f64>; 2]> = whole.iter().map(|w| if w.is_some() { [vec![0.0, size[0]], vec![0.0, size[1]]] } else { [edges[0].clone(), edges[1].clone()] }).collect();
+    let nxy: Vec<(usize, usize)> = lay.iter().map(|l| (l[0].len() - 1, l[1].len() - 1)).collect();
+    let mut base = vec![0usize; ncz + 1];
+    for iz in 0..ncz {
+        base[iz + 1] = base[iz] + nxy[iz].0 * nxy[iz].1;
+    }
+    let cells: Vec<[usize; 3]> = (0..ncz).flat_map(|iz| {
+        let (nx, ny) = nxy[iz];
+        (0..ny).flat_map(move |iy| (0..nx).map(move |ix| [ix, iy, iz]))
+    }).collect();
+    let cell_id = |c: [usize; 3]| base[c[2]] + c[0] + nxy[c[2]].0 * c[1];
     rep.insert("pieces".into(), json!(cells.len()));
     if o.dry_run {
         sink.put("report.json", report_bytes(&Value::Object(rep.clone())))?;
@@ -775,8 +807,7 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
     }
 
     let tol = 0.05;
-    let cell_range = |ax: usize, lo: f64, hi: f64| -> (usize, usize) {
-        let e = &edges[ax];
+    let cell_range = |e: &Vec<f64>, lo: f64, hi: f64| -> (usize, usize) {
         let ss = |x: f64| e.partition_point(|&v| v <= x); // searchsorted right
         let i0 = ss(lo + tol).saturating_sub(1).min(e.len() - 2);
         let i1 = (ss(hi - tol) as i64 - 1).clamp(0, e.len() as i64 - 2) as usize;
@@ -789,10 +820,12 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
     let per: Vec<(bool, usize, Option<(f64, f64, usize)>, Vec<(usize, Vec<Tri>)>)> = (0..nk)
         .into_par_iter()
         .map(|b| {
-            let r: Vec<(usize, usize)> = (0..3).map(|k| cell_range(k, mn[b][k], mx[b][k])).collect();
+            let rz = cell_range(&edges[2], mn[b][2], mx[b][2]);
+            let rs: Vec<(usize, (usize, usize), (usize, usize))> = (rz.0..=rz.1)
+                .map(|iz| (iz, cell_range(&lay[iz][0], mn[b][0], mx[b][0]), cell_range(&lay[iz][1], mn[b][1], mx[b][1]))).collect();
             let fb = &f[est[b]..est[b + 1]];
-            if r.iter().all(|x| x.0 == x.1) {
-                return (false, 0, None, vec![(cell_id([r[0].0, r[1].0, r[2].0]), fb.iter().map(tri_of).collect())]);
+            if rs.len() == 1 && rs[0].1 .0 == rs[0].1 .1 && rs[0].2 .0 == rs[0].2 .1 {
+                return (false, 0, None, vec![(cell_id([rs[0].1 .0, rs[0].2 .0, rs[0].0]), fb.iter().map(tri_of).collect())]);
             }
             // local indexed mesh of this element
             let mut lm: std::collections::HashMap<u32, u32> = Default::default();
@@ -810,16 +843,16 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
             let (v0, mut v1, mut nopen) = (if cap { sub.volume() } else { 0.0 }, 0.0, 0);
             let corpus = std::env::var("R2P_CORPUS").ok();
             let mut seq = String::new();
-            for iz in r[2].0..=r[2].1 {
-                for iy in r[1].0..=r[1].1 {
-                    for ix in r[0].0..=r[0].1 {
+            for &(iz, rx, ry) in &rs {
+                for iy in ry.0..=ry.1 {
+                    for ix in rx.0..=rx.1 {
                         let idx = [ix, iy, iz];
                         let mut mm = sub.clone();
                         if corpus.is_some() {
                             seq.push_str("p\n");
                         }
                         for ax in 0..3 {
-                            let e = &edges[ax];
+                            let e = if ax == 2 { &edges[2] } else { &lay[iz][ax] };
                             for (val, sign) in [(e[idx[ax]], 1.0), (e[idx[ax] + 1], -1.0)] {
                                 if mn[b][ax] + tol < val && val < mx[b][ax] - tol && !mm.t.is_empty() {
                                     mm = mm.clip(ax, val, sign, cap, &mut st);
@@ -916,10 +949,25 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
     // ---- plates: print triangles (posed when optimising), their min corner and size
     let mut print_tris: Vec<Vec<Tri>> = vec![];
     let mut print_box: Vec<([f64; 3], [f64; 3])> = vec![];
+    // whole levels that only fit turned in plan are turned before posing and packing
+    let base_tris: Vec<Vec<Tri>> = parts.iter().map(|p| match whole[p.cell[2]] {
+        Some(a) if a != 0.0 => crate::plates::turned(&piece_tris[p.id], a),
+        _ => piece_tris[p.id].clone(),
+    }).collect();
+    let base_size: Vec<[f64; 3]> = base_tris.iter().map(|t| {
+        let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+        for v in t.iter().flatten() {
+            for k in 0..3 {
+                lo[k] = lo[k].min(v[k] as f64);
+                hi[k] = hi[k].max(v[k] as f64);
+            }
+        }
+        [0, 1, 2].map(|k| hi[k] - lo[k])
+    }).collect();
     if o.optimise_plates {
-        let picks: Vec<_> = parts.par_iter().map(|p| {
-            let up = crate::plates::pose_stats(&piece_tris[p.id], crate::plates::Pose::Upright, o.overhang_deg);
-            if o.lay_down { crate::plates::choose_pose(&piece_tris[p.id], [bx, by_cut, bz], o.overhang_deg) } else { (up, up) }
+        let picks: Vec<_> = base_tris.par_iter().map(|t| {
+            let up = crate::plates::pose_stats(t, crate::plates::Pose::Upright, o.overhang_deg);
+            if o.lay_down { crate::plates::choose_pose(t, [bx, by_cut, bz], o.overhang_deg) } else { (up, up) }
         }).collect();
         let (mut n_turned, mut s_up, mut s_best) = (0, 0.0, 0.0);
         for (p, (best, up)) in parts.iter_mut().zip(&picks) {
@@ -929,17 +977,15 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
             s_up += up.support;
             s_best += best.support;
         }
-        for p in &parts {
-            print_tris.push(crate::plates::posed(&piece_tris[p.id], p.pose));
+        for (p, t) in parts.iter().zip(&base_tris) {
+            print_tris.push(crate::plates::posed(t, p.pose));
         }
         log(&format!("plate optimisation: {n_turned} of {} pieces turned to need less support; overhangs over {} deg: {:.0} cm2 upright, {:.0} cm2 as printed",
             parts.len(), g(o.overhang_deg), s_up / 100.0, s_best / 100.0));
         rep.insert("plate_optimisation".into(), json!({"overhang_deg": o.overhang_deg, "lay_down": o.lay_down, "pieces_turned": n_turned,
             "support_cm2_upright": (s_up / 10.0).round() / 10.0, "support_cm2_printed": (s_best / 10.0).round() / 10.0}));
     } else {
-        for p in &parts {
-            print_tris.push(piece_tris[p.id].clone());
-        }
+        print_tris = base_tris;
     }
     // exact bounds (not the rounded report sizes): a turned piece is placed by its size
     for t in &print_tris {
@@ -1008,9 +1054,9 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
     let plates = if o.optimise_plates {
         let pl = crate::plates::pack_by_height(&item, bx, by, 5.0);
         // the same packer with every piece upright, so the support / plates trade-off is visible
-        let up = crate::plates::pack_by_height(&parts.iter().zip(&labels).map(|(p, l)| match l {
-            Some((_, ls)) => (p.size[0].max(ls[0]), p.size[1] + LABEL_STRIP, p.size[2]),
-            None => (p.size[0], p.size[1], p.size[2]),
+        let up = crate::plates::pack_by_height(&base_size.iter().zip(&labels).map(|(p, l)| match l {
+            Some((_, ls)) => (p[0].max(ls[0]), p[1] + LABEL_STRIP, p[2]),
+            None => (p[0], p[1], p[2]),
         }).collect::<Vec<_>>(), bx, by, 5.0).len();
         if let Some(j) = rep.get_mut("plate_optimisation") {
             j["plates"] = json!(pl.len());
@@ -1071,7 +1117,7 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
     log(&format!("{} pieces on {} plate(s)", parts.len(), plates.len()));
     rep.insert("parts".into(), json!(parts.iter().map(|p| json!({
         "name": p.name, "cell": p.cell, "tris": piece_tris[p.id].len(), "min": p.min, "size": p.size, "plate": p.plate,
-        "print_pose": p.pose.name(), "support_mm2": if o.optimise_plates { json!({"printed": p.support.0.round(), "upright": p.support.1.round()}) } else { Value::Null },
+        "print_pose": p.pose.name(), "plate_turn_deg": whole[p.cell[2]].unwrap_or(0.0), "support_mm2": if o.optimise_plates { json!({"printed": p.support.0.round(), "upright": p.support.1.round()}) } else { Value::Null },
     })).collect::<Vec<_>>()));
 
     // ---- images

@@ -461,6 +461,20 @@ Design (core/src/plates.rs), option --optimise-plates (off by default):
   two towers; 13 levels x 2 towers = 26 pieces, now on 20 plates (was 26). Reference model:
   same pieces and plates in 6 runs, 0 open pieces.
 
+## Whole levels in floor mode (2026-12-03)
+- Client request (P1S): one piece per level; split a level only when it does not fit.
+- Floor mode now tests each storey layer's footprint (vertices of triangles in the layer,
+  convex hull) against the usable bed: as it is, else turned in 0.25 deg steps (most room).
+  A layer that fits gets no X/Y cuts (per-layer X/Y edges, cells numbered layer by layer);
+  on the plate it is turned by that angle before posing and packing. parts/ stay in assembly
+  position. report.json whole_levels, parts[].plate_turn_deg.
+- Tested, 1:200 two-tower scale model, P1S: margin 5 mm: 7 of 13 levels whole, 19 pieces on 16
+  plates (was 26 on 20); margin 2.5 mm: 13 of 13 whole, 13 pieces on 13 plates; with plate
+  labels the 8 mm strip takes the room back (7 whole). Plates manifold in Orca, inside the bed.
+  Reference model floors: unchanged except 1:150 (one level whole, 13 pieces instead of 14).
+- Possible next step: put the label in a free corner of a turned piece's box instead of a
+  strip in front, so labels do not cost whole levels.
+
 ## Queue (user requests, 2026-12-03)
 1. Plate optimisation: done (see "Plate optimisation" above). Possible next steps: score poses
    by support volume (area x height) instead of area; check against a slicer; part strength

@@ -189,6 +189,43 @@ pub fn posed(tris: &[Tri], pose: Pose) -> Vec<Tri> {
     out
 }
 
+/// Plan turn (degrees, counterclockwise about Z) that lets a footprint fit a bed of
+/// bx x by (either way round): 0 when it fits as it is, else the angle with the most room,
+/// searched in 0.25 degree steps on the convex hull. None when it fits at no angle.
+pub fn fit_angle(pts: &[[f64; 2]], bx: f64, by: f64) -> Option<f64> {
+    let h = crate::orient::hull_2d(pts);
+    if h.is_empty() {
+        return Some(0.0);
+    }
+    let ratio = |deg: f64| {
+        let (s, c) = deg.to_radians().sin_cos();
+        let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for p in &h {
+            let q = [p[0] * c - p[1] * s, p[0] * s + p[1] * c];
+            for k in 0..2 {
+                lo[k] = lo[k].min(q[k]);
+                hi[k] = hi[k].max(q[k]);
+            }
+        }
+        let (w, d) = (hi[0] - lo[0], hi[1] - lo[1]);
+        (w / bx).max(d / by).min((w / by).max(d / bx))
+    };
+    if ratio(0.0) <= 1.0 {
+        return Some(0.0);
+    }
+    let (r, a) = (1..720).map(|i| i as f64 * 0.25).map(|a| (ratio(a), a)).min_by(|x, y| x.0.partial_cmp(&y.0).unwrap()).unwrap();
+    (r <= 1.0).then_some(a)
+}
+
+/// Triangles turned by `deg` counterclockwise about Z (plan only; floors stay level).
+pub fn turned(tris: &[Tri], deg: f64) -> Vec<Tri> {
+    let (s, c) = deg.to_radians().sin_cos();
+    tris.iter().map(|t| t.map(|v| {
+        let (x, y) = (v[0] as f64, v[1] as f64);
+        [(x * c - y * s) as f32, (x * s + y * c) as f32, v[2]]
+    })).collect()
+}
+
 /// Label font pixel (mm): two extrusion lines of a 0.4 mm nozzle.
 pub const LABEL_PX: f64 = 0.8;
 /// Label height (mm): one layer at the usual 0.2 mm first layer.
@@ -358,6 +395,22 @@ mod tests {
         let v = |i: usize| [lo[0] + (i & 1) as f32 * s[0], lo[1] + ((i >> 1) & 1) as f32 * s[1], lo[2] + ((i >> 2) & 1) as f32 * s[2]];
         let q = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
         q.iter().flat_map(|f| [[v(f[0]), v(f[1]), v(f[2])], [v(f[0]), v(f[2]), v(f[3])]]).collect()
+    }
+
+    #[test]
+    fn long_footprint_fits_diagonally() {
+        // a 270 x 40 bar does not fit 228 x 246 straight, but does on the diagonal
+        let bar = [[0.0, 0.0], [270.0, 0.0], [270.0, 40.0], [0.0, 40.0]];
+        let a = fit_angle(&bar, 228.0, 246.0).expect("fits turned");
+        assert!(a > 0.0 && a < 180.0);
+        let (s, c) = a.to_radians().sin_cos();
+        let xs: Vec<f64> = bar.iter().map(|p| p[0] * c - p[1] * s).collect();
+        let ys: Vec<f64> = bar.iter().map(|p| p[0] * s + p[1] * c).collect();
+        let (w, d) = (xs.iter().cloned().fold(f64::MIN, f64::max) - xs.iter().cloned().fold(f64::MAX, f64::min), ys.iter().cloned().fold(f64::MIN, f64::max) - ys.iter().cloned().fold(f64::MAX, f64::min));
+        assert!((w <= 228.0 && d <= 246.0) || (w <= 246.0 && d <= 228.0), "{w} x {d}");
+        // a square that fits as it is is not turned; a 300 x 300 one fits at no angle
+        assert_eq!(fit_angle(&[[0.0, 0.0], [100.0, 0.0], [100.0, 100.0], [0.0, 100.0]], 228.0, 246.0), Some(0.0));
+        assert_eq!(fit_angle(&[[0.0, 0.0], [300.0, 0.0], [300.0, 300.0], [0.0, 300.0]], 228.0, 246.0), None);
     }
 
     #[test]

@@ -30,6 +30,9 @@ Plate labels (`--plate-labels`, "Label pieces on the plate"): each piece's name 
 (0.2 mm) high on the plate in front of the piece, 0.8 mm font pixels, in the 3MF files only. The
 packer keeps an 8 mm strip in front of each piece, and cuts are planned for a bed 8 mm shallower
 so every piece has room; that can mean more pieces when pieces filled the whole bed.
+Split by floor keeps each level whole when it fits the bed, turned in plan on the plate when it
+only fits at an angle; only levels that fit at no angle get plan cuts (report.json
+`whole_levels`). A smaller `--margin` lets more levels fit; plate labels take 8 mm of the bed.
 Every run (CLI, GUI, web) also writes `preview.png`: the cleaned model at print size in an
 iso view, the usable bed beside it and a map-style scale bar (real metres and printed mm).
 The web page checks automatically on file load and on every option change, shows that

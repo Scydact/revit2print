@@ -258,3 +258,50 @@ fn optimised_plates_fit_the_bed() {
         }
     }
 }
+
+/// Floor mode, one piece per level: a long narrow block of four storeys (28 x 4 m, 1:100,
+/// so 280 x 40 mm) fits the P1S only on the diagonal, so each level prints whole, turned
+/// on the plate, and every plate stays inside the bed.
+#[test]
+fn whole_levels_turn_to_fit() {
+    use r2p_core::Mesh;
+    let mut m = Mesh { p: vec![], f: vec![] };
+    let mut boxm = |lo: [f32; 3], s: [f32; 3]| {
+        let n = m.p.len() as u32;
+        for i in 0..8u32 {
+            m.p.push([lo[0] + (i & 1) as f32 * s[0], lo[1] + ((i >> 1) & 1) as f32 * s[1], lo[2] + ((i >> 2) & 1) as f32 * s[2]]);
+        }
+        for q in [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]] {
+            m.f.push([n + q[0], n + q[1], n + q[2]]);
+            m.f.push([n + q[0], n + q[2], n + q[3]]);
+        }
+    };
+    // slabs every 3 m (mm units), walls along both long sides between them
+    for k in 0..4 {
+        let z = k as f32 * 3000.0;
+        boxm([0.0, 0.0, z], [28000.0, 4000.0, 200.0]);
+        if k < 3 {
+            boxm([0.0, 0.0, z + 200.0], [28000.0, 200.0, 2800.0]);
+            boxm([0.0, 3800.0, z + 200.0], [28000.0, 200.0, 2800.0]);
+        }
+    }
+    let o = Opts { scale: 100.0, floors: 1, keep_interior: true, printer: Some("Bambu Lab P1S".into()), exploded: false, threemf: false, ..Default::default() };
+    let mut out = Mem::default();
+    let rep = pipeline::run(m, "block.stl", &o, &mut out, &mut |_| {}).unwrap();
+    let wl = rep["whole_levels"].as_array().expect("whole levels");
+    assert_eq!(wl.len(), rep["floors"]["floor_cuts_mm"].as_array().unwrap().len() + 1, "{}", rep["floors"]);
+    assert!(wl.iter().all(|w| w["turn_deg"].as_f64().unwrap() != 0.0), "{wl:?}");
+    assert_eq!(rep["parts"].as_array().unwrap().len(), wl.len());
+    assert_eq!(rep["cut_check"]["open_pieces"], 0);
+    // P1S usable area: x 18..256, y 0..256, minus the 5 mm margin
+    for (name, data) in out.0.iter().filter(|(k, _)| k.starts_with("plates/") && k.ends_with(".stl")) {
+        let n = u32::from_le_bytes(data[80..84].try_into().unwrap()) as usize;
+        for i in 0..n {
+            for k in 0..3 {
+                let at = 84 + 50 * i + 12 + 12 * k;
+                let p: Vec<f32> = (0..2).map(|j| f32::from_le_bytes(data[at + 4 * j..at + 4 * j + 4].try_into().unwrap())).collect();
+                assert!(p[0] >= 22.99 && p[0] <= 251.01 && p[1] >= 4.99 && p[1] <= 251.01, "{name}: {p:?}");
+            }
+        }
+    }
+}
