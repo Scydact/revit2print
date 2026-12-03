@@ -36,7 +36,7 @@ only fits at an angle; only levels that fit at no angle get plan cuts (report.js
 `whole_levels`). A smaller `--margin` lets more levels fit; the default is 2.5 mm. Each plate's
 pieces are centred on the bed, and report.json `edge_warning` names plates whose pieces still come
 within 5 mm of the edge, where a normal slicer brim may not fit.
-Plates are also packed by outline (`core/src/nest.rs`): each piece's shadow from above, label
+Plates are also packed by outline (`core/src/pack/outline.rs`): each piece's shadow from above, label
 included, as a 1 mm bitmap, placed lowest-leftmost with quarter turns on plate bitmaps that keep
 the 5 mm gap, so pieces use the empty parts of L shapes, courtyards and turned levels. The
 result is used when it needs fewer plates than packing by boxes (report.json `packing`).
@@ -55,7 +55,8 @@ every option change. Option help is behind (?) icons, and an STL can be dropped 
 | `core/src/stl.rs` | Streaming STL reader (binary and ASCII) |
 | `core/src/mesh.rs` | Weld, Revit element split, units, stairs, thin filter |
 | `core/src/bvh.rs`, `visibility.rs` | BVH and exterior visibility (the clean step) |
-| `core/src/split.rs` | Cut planning and plate packing |
+| `core/src/split.rs` | Cut planning, floor slabs and floor cuts |
+| `core/src/pack/` | Plate packing: `shelf` (boxes in rows), `by_height` (max-rects, tallest first), `outline` (1 mm shadows); one `Place` type, `GAP` |
 | `core/src/cut.rs` | Axis-aligned plane cut with caps (earcut), watertight check |
 | `core/src/render.rs` | assembly.png and exploded.png |
 | `core/src/pipeline/` | Orchestration (`mod.rs`: options, `run_prepared` calling the stages in order), one file per stage: `prepare` (cached analysis), `clean`, `layout` (plan rotation, scale, floors, cut grid), `cutting` (pieces, slivers), `plating` (pose, labels, packing), `output` (files, images, report parts) |

@@ -122,7 +122,7 @@ fn layout_estimate(pv: &[[f64; 3]], f: &[[u32; 3]], est: &[usize], zcuts: Option
     }
     let sizes: Vec<(f64, f64)> = boxes.iter().filter(|b| b.0[0].is_finite()).map(|b| ((b.1[0] - b.0[0]).max(0.0), (b.1[1] - b.0[1]).max(0.0))).collect();
     let area: f64 = sizes.iter().map(|s| s.0 * s.1).sum();
-    Some((sizes.len(), pack_plates(&sizes, bed[0], bed[1]).len(), area))
+    Some((sizes.len(), crate::pack::shelf(&sizes, bed[0], bed[1]).len(), area))
 }
 
 /// Plan rotation to apply (degrees, counterclockwise about Z) and its report entry.

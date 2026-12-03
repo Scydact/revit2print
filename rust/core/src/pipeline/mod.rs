@@ -13,7 +13,7 @@ pub use prepare::Prepared;
 use layout::Grid;
 
 use crate::render::{self, g, PieceView};
-use crate::split::{count, find_slabs, floor_cuts, pack_plates, plan_cuts, slab_elements, Slab};
+use crate::split::{count, find_slabs, floor_cuts, plan_cuts, slab_elements, Slab};
 use crate::*;
 use rayon::prelude::*;
 use serde_json::{json, Map, Value};
@@ -134,7 +134,6 @@ pub trait Sink {
     fn put(&mut self, path: &str, data: Vec<u8>) -> Result<(), String>;
 }
 
-pub(crate) type Tri = [[f32; 3]; 3];
 
 pub fn stl_bytes(tris: &[Tri]) -> Vec<u8> {
     let mut out = Vec::with_capacity(84 + 50 * tris.len());

@@ -17,7 +17,7 @@ use crate::zip::ZipWriter;
 use std::collections::HashMap;
 use std::fmt::Write;
 
-pub type Tri = [[f32; 3]; 3];
+pub use crate::Tri;
 
 /// One piece placed on a plate. `tris` are in assembled model coordinates.
 pub struct Obj<'a> {

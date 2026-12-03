@@ -3,7 +3,7 @@
 //! Pieces turn in quarter turns. An L-shaped piece, a courtyard or the empty corners of a
 //! level turned on the plate leave room for other pieces, which bounding boxes do not.
 
-use crate::plates::Tri;
+use crate::Tri;
 
 /// Bitmap cell, mm.
 pub const CELL: f64 = 1.0;
@@ -136,7 +136,7 @@ impl Plate {
 /// first, each on the first plate where one of its quarter turns has room, lowest then
 /// leftmost. Returns per plate (item, x mm, y mm, quarter turns); positions are for the
 /// item turned by `quarter`. `gap` mm between items.
-pub fn nest(items: &[(Vec<Tri>, f64)], bx: f64, by: f64, gap: f64) -> Vec<Vec<(usize, f64, f64, u8)>> {
+pub fn outline(items: &[(Vec<Tri>, f64)], bx: f64, by: f64, gap: f64) -> Vec<Vec<(usize, f64, f64, u8)>> {
     let (w, h) = ((bx / CELL).floor() as usize, (by / CELL).floor() as usize);
     let g = (gap / CELL).ceil() as usize;
     use rayon::prelude::*;
@@ -199,7 +199,7 @@ mod tests {
         let mut l = rect(0.0, 0.0, 200.0, 20.0);
         l.extend(rect(0.0, 0.0, 20.0, 200.0));
         let block = rect(0.0, 0.0, 120.0, 120.0);
-        let p = nest(&[(l, 10.0), (block, 10.0)], 228.0, 246.0, 5.0);
+        let p = outline(&[(l, 10.0), (block, 10.0)], 228.0, 246.0, 5.0);
         // (the bigger block goes first; the L wraps round it, turned)
         assert_eq!(p.len(), 1, "{p:?}");
         assert_eq!(p[0].len(), 2);
@@ -207,21 +207,21 @@ mod tests {
 
     #[test]
     fn oversize_piece_keeps_its_plate() {
-        let p = nest(&[(rect(0.0, 0.0, 300.0, 300.0), 10.0), (rect(0.0, 0.0, 20.0, 20.0), 5.0)], 228.0, 246.0, 5.0);
+        let p = outline(&[(rect(0.0, 0.0, 300.0, 300.0), 10.0), (rect(0.0, 0.0, 20.0, 20.0), 5.0)], 228.0, 246.0, 5.0);
         assert_eq!(p.len(), 2);
     }
 
     #[test]
     fn exact_bed_depth_fits() {
         // 246.00003 mm deep on a 246 mm bed: float noise, it fits
-        let p = nest(&[(rect(0.0, 0.0, 200.0, 246.00003), 10.0)], 228.0, 246.0, 5.0);
+        let p = outline(&[(rect(0.0, 0.0, 200.0, 246.00003), 10.0)], 228.0, 246.0, 5.0);
         assert_eq!(p[0][0].3, 0);
     }
 
     #[test]
     fn full_pieces_do_not_share() {
         let big = rect(0.0, 0.0, 200.0, 200.0);
-        let p = nest(&[(big.clone(), 10.0), (big, 10.0)], 228.0, 246.0, 5.0);
+        let p = outline(&[(big.clone(), 10.0), (big, 10.0)], 228.0, 246.0, 5.0);
         assert_eq!(p.len(), 2);
     }
 }

@@ -21,7 +21,7 @@ pub(super) struct Layout {
     pub labels: Vec<Option<Lab>>,
     /// footprint and height the packer reserved: the piece, plus a label strip when used
     pub item: Vec<(f64, f64, f64)>,
-    pub plates: Vec<Vec<crate::split::Place>>,
+    pub plates: Vec<Vec<crate::pack::Place>>,
 }
 
 pub(super) fn plates(parts: &mut [Part], piece_tris: &[Vec<Tri>], grid: &Grid, o: &Opts, b: &Bed, rep: &mut Map<String, Value>, log: &mut dyn FnMut(&str)) -> Layout {
@@ -114,12 +114,12 @@ pub(super) fn plates(parts: &mut [Part], piece_tris: &[Vec<Tri>], grid: &Grid, o
         _ => (b.1[0], b.1[1], b.1[2]),
     }).collect();
     let mut plates = if o.optimise_plates {
-        let pl = crate::plates::pack_by_height(&item, bx, by, 5.0);
+        let pl = crate::pack::by_height(&item, bx, by, crate::pack::GAP);
         // the same packer with every piece upright, so the support / plates trade-off is visible
-        let up = crate::plates::pack_by_height(&base_size.iter().zip(&labels).map(|(p, l)| match l {
+        let up = crate::pack::by_height(&base_size.iter().zip(&labels).map(|(p, l)| match l {
             Some(Lab { spot: None, size, .. }) => (p[0].max(size[0]), p[1] + LABEL_STRIP, p[2]),
             _ => (p[0], p[1], p[2]),
-        }).collect::<Vec<_>>(), bx, by, 5.0).len();
+        }).collect::<Vec<_>>(), bx, by, crate::pack::GAP).len();
         if let Some(j) = rep.get_mut("plate_optimisation") {
             j["plates"] = json!(pl.len());
             j["plates_all_upright"] = json!(up);
@@ -129,7 +129,7 @@ pub(super) fn plates(parts: &mut [Part], piece_tris: &[Vec<Tri>], grid: &Grid, o
         }
         pl
     } else {
-        pack_plates(&item.iter().map(|i| (i.0, i.1)).collect::<Vec<_>>(), bx, by)
+        crate::pack::shelf(&item.iter().map(|i| (i.0, i.1)).collect::<Vec<_>>(), bx, by)
     };
     // outline packing: each piece's shadow from above (label included) packed on plate
     // bitmaps, quarter turns allowed; used when it needs fewer plates than the boxes
@@ -148,7 +148,7 @@ pub(super) fn plates(parts: &mut [Part], piece_tris: &[Vec<Tri>], grid: &Grid, o
             }
             (it, b.1[2])
         }).collect();
-        let nested = crate::nest::nest(&items, bx, by, 5.0);
+        let nested = crate::pack::outline(&items, bx, by, crate::pack::GAP);
         log(&format!("plate packing: {} plates by outline, {} by boxes", nested.len(), plates.len()));
         rep.insert("packing".into(), json!({"by_outline": nested.len(), "by_boxes": plates.len(),
             "used": if nested.len() < plates.len() { "outline" } else { "boxes" }}));
@@ -159,7 +159,7 @@ pub(super) fn plates(parts: &mut [Part], piece_tris: &[Vec<Tri>], grid: &Grid, o
                 for &(i, x, y, k) in pl {
                     // turn piece and label together, then split them again
                     let n = print_tris[i].len();
-                    let all = crate::nest::quarter(&items[i].0, k);
+                    let all = crate::pack::quarter(&items[i].0, k);
                     let (pt, lt) = (all[..n].to_vec(), all[n..].to_vec());
                     let mut hi = [0f64; 3];
                     for q in all.iter().flatten() {
@@ -173,7 +173,7 @@ pub(super) fn plates(parts: &mut [Part], piece_tris: &[Vec<Tri>], grid: &Grid, o
                         l.tris = lt;
                         l.spot = Some((0.0, 0.0));
                     }
-                    v.push(crate::split::Place { piece: i, x, y, rot: false });
+                    v.push(crate::pack::Place { piece: i, x, y, rot: false });
                 }
                 new_plates.push(v);
             }

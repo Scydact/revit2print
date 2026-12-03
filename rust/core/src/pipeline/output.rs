@@ -57,7 +57,7 @@ pub(super) fn write_plates(layout: Layout, parts: &mut [Part], piece_tris: &[Vec
     let whole = &grid.whole;
     // bed position of the piece and of its label for a placement (a turned item turns its
     // label with it)
-    let place = |pc: &crate::split::Place| -> ((f64, f64), Option<(f64, f64)>) {
+    let place = |pc: &crate::pack::Place| -> ((f64, f64), Option<(f64, f64)>) {
         let (x, y) = (pc.x + o.margin + origin[0], pc.y + o.margin + origin[1]);
         let w = print_box[pc.piece].1[0];
         match &labels[pc.piece] {
@@ -79,7 +79,7 @@ pub(super) fn write_plates(layout: Layout, parts: &mut [Part], piece_tris: &[Vec
             }
         }
     };
-    let plate_objs = |parts: &[Part], pl: &[crate::split::Place], plate: usize, sh: (f64, f64)| -> Vec<crate::threemf::Obj> {
+    let plate_objs = |parts: &[Part], pl: &[crate::pack::Place], plate: usize, sh: (f64, f64)| -> Vec<crate::threemf::Obj> {
         pl.iter().flat_map(|pc| {
             let p = &parts[pc.piece];
             let (mn, sz) = print_box[pc.piece];

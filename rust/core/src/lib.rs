@@ -5,8 +5,8 @@
 pub mod bvh;
 pub mod cut;
 pub mod mesh;
-pub mod nest;
 pub mod orient;
+pub mod pack;
 pub mod pipeline;
 pub mod plates;
 pub mod printers;
@@ -22,6 +22,9 @@ pub use bvh::Bvh;
 pub use mesh::{detect_units, guess_units, Guess, find_stairs, split_elements, thin_elements, Mesh, Welder};
 pub use stl::{Bounds, StlReader, StlStream};
 pub use visibility::visibility_scores;
+
+/// A triangle: three corners, x y z.
+pub type Tri = [[f32; 3]; 3];
 
 pub const UNITS: [(&str, f64); 5] = [("m", 1.0), ("mm", 0.001), ("cm", 0.01), ("ft", 0.3048), ("in", 0.0254)];
 

@@ -508,7 +508,7 @@ Design (core/src/plates.rs), option --optimise-plates (off by default):
 - Question: reuse OrcaSlicer code? Its Arrange packs outlines (AGPL-3.0, C++). Considered
   jagua-rs (MPL-2.0, Rust, exact polygons, WASM) and sparrow (MIT, strip packing only).
   Chosen: own raster nesting, no new dependency and no polygon unions of thousands of
-  triangles: core/src/nest.rs. 1 mm shadow bitmaps (label included), quarter turns,
+  triangles: core/src/nest.rs (now core/src/pack/outline.rs). 1 mm shadow bitmaps (label included), quarter turns,
   tallest first, first plate with room, lowest then leftmost; plate bitmaps grown by the
   5 mm gap. Used only when it needs fewer plates than the box packers.
 - Tested (shadows checked at 0.5 mm with 2 mm growth each, so >= 4 mm apart; all on the
