@@ -166,7 +166,6 @@ fn unit(a: [f64; 3]) -> [f64; 3] {
 
 /// Two iso views of the pieces pulled apart along their cut grid.
 pub fn exploded_view(pieces: &[PieceView], labels: bool, floors: bool) -> Img {
-    let (w, h) = (900usize, 640usize);
     let mut sizes: Vec<f64> = pieces.iter().map(|p| p.size.iter().cloned().fold(0.0, f64::max)).collect();
     sizes.sort_by(|a, b| a.partial_cmp(b).unwrap());
     let med = if sizes.is_empty() { 0.0 } else if sizes.len() % 2 == 1 { sizes[sizes.len() / 2] } else { 0.5 * (sizes[sizes.len() / 2 - 1] + sizes[sizes.len() / 2]) };
@@ -194,8 +193,8 @@ pub fn exploded_view(pieces: &[PieceView], labels: bool, floors: bool) -> Img {
     }
     let c = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0];
     let light = unit([0.4, -0.5, 0.75]);
-
-    let shot = |dirv: [f64; 3]| -> Img {
+    // view axes and the projected extent of the content (right, up)
+    let axes = |dirv: [f64; 3]| {
         let d = unit(dirv);
         let r = unit(cross(d, [0.0, 0.0, 1.0]));
         let u = cross(r, d);
@@ -211,6 +210,21 @@ pub fn exploded_view(pieces: &[PieceView], labels: bool, floors: bool) -> Img {
                 }
             }
         }
+        (d, r, u, pr, pu)
+    };
+    let views = [[-1.0, 1.3, -0.8], [1.0, -1.3, -0.8]];
+    // canvas shaped like the content (a tall stack of storeys gets a tall image), about
+    // the pixels of a 900 x 640 view
+    let aspect = views.iter().map(|&v| {
+        let (_, _, _, pr, pu) = axes(v);
+        (pr.1 - pr.0) / (pu.1 - pu.0).max(1e-9)
+    }).fold(0.0, f64::max).clamp(0.2, 5.0);
+    let area = 900.0 * 640.0;
+    let w = ((area * aspect).sqrt().round() as usize).clamp(360, 1400);
+    let h = ((area / w as f64).round() as usize).clamp(400, 1800);
+
+    let shot = |dirv: [f64; 3]| -> Img {
+        let (d, r, u, pr, pu) = axes(dirv);
         let span = ((pr.1 - pr.0) / w as f64).max((pu.1 - pu.0) / h as f64).max(1e-9) * 1.06;
         let mut img = Img::new(w, h, [255; 3]);
         let mut zb = vec![f32::INFINITY; w * h];
@@ -238,8 +252,8 @@ pub fn exploded_view(pieces: &[PieceView], labels: bool, floors: bool) -> Img {
         }
         img
     };
-    let a = shot([-1.0, 1.3, -0.8]);
-    let b = shot([1.0, -1.3, -0.8]);
+    let a = shot(views[0]);
+    let b = shot(views[1]);
     let mut out = Img::new(2 * w, h + 22, [255; 3]);
     out.paste(&a, 0, 22);
     out.paste(&b, w, 22);
