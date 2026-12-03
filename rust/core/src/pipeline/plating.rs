@@ -106,6 +106,9 @@ pub(super) fn plates(parts: &mut [Part], piece_tris: &[Vec<Tri>], grid: &Grid, o
         let inside = labels.iter().flatten().filter(|l| l.spot.is_some()).count();
         log(&format!("plate labels: {n} of {} pieces labelled on the plate (3MF), {inside} inside the piece's own box, {} in a strip in front{}", parts.len(), n - inside,
             if n < parts.len() { "; the others leave no room for a label" } else { "" }));
+        if n < parts.len() {
+            warn(rep, log, "labels", &format!("{} of {} pieces get no plate label: no free spot in their box and no room for a strip in front", parts.len() - n, parts.len()));
+        }
         rep.insert("plate_labels".into(), json!({"labelled": n, "pieces": parts.len(), "inside": inside}));
     }
     // footprint the packer reserves: the piece, plus the label strip in front when used

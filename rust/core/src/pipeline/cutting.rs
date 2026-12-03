@@ -108,6 +108,9 @@ pub(super) fn cut_pieces(model: Model, mn: &[[f64; 3]], mx: &[[f64; 3]], grid: &
         }
     }
     log(&format!("elements cut across pieces: {n_cut}{}", if open > 0 { format!(" ({open} cap outlines could not be closed)") } else { String::new() }));
+    if open_pieces > 0 || open > 0 {
+        warn(rep, log, "open_cuts", &format!("{open_pieces} cut piece(s) are not closed and {open} cut outline(s) could not be capped: check those pieces in the slicer (it usually repairs them)"));
+    }
     log(&format!("cut check: {n_capped} closed elements capped, volume kept within {:.4}%, {open_pieces} cut pieces not closed; {} open elements cut without caps", 100.0 * max_dv, n_cut - n_capped));
     rep.insert("elements_cut".into(), json!(n_cut));
     rep.insert("cut_check".into(), json!({"capped": n_capped, "max_volume_error_pct": 100.0 * max_dv, "open_pieces": open_pieces, "uncapped": n_cut - n_capped, "open_cap_loops": open}));
@@ -187,7 +190,7 @@ pub(super) fn slivers(piece_tris: &mut [Vec<Tri>], grid: &Grid, o: &Opts, b: &Be
                 SliverMode::Drop => format!("all {n} dropped"),
                 SliverMode::Keep => format!("all {n} kept loose: printed upright they start in mid-air"),
             };
-            log(&format!("warning: {n} floating sliver(s) under the cuts (up to {:.1} mm tall, {:.1} mm long; beam drops or soffits below a slab): {what}. \
+            warn(rep, log, "slivers", &format!("{n} floating sliver(s) under the cuts (up to {:.1} mm tall, {:.1} mm long; beam drops or soffits below a slab): {what}. \
                 Setting: Floating slivers (CLI --slivers attach|drop|keep)", max_h, max_w));
             rep.insert("slivers".into(), json!({"found": n, "mode": o.slivers.name(), "attached": attached,
                 "dropped": if o.slivers == SliverMode::Drop { n } else { dropped }, "kept": if o.slivers == SliverMode::Keep { n } else { 0 },

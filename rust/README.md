@@ -70,6 +70,8 @@ every option change. Option help is behind (?) icons, and an STL can be dropped 
 | `build_wasm.sh` | Builds both WASM variants |
 | `compare_outputs.py`, `compare_dumps.py` | Python vs Rust checks (run with `../.venv/bin/python`) |
 
+Warnings: stages call `warn(rep, log, code, message)`; it logs the line and adds {code, message} to report.json `warnings` (always present, last). The web summary and desktop app list them as they are, so a new warning needs no front-end code. Codes so far: too_many_pieces, no_floors, open_cuts, slivers, labels, brim.
+
 ## Build and run (Linux)
 
 ```

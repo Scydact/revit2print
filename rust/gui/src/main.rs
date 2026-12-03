@@ -359,6 +359,10 @@ impl App {
                         self.has_run = true;
                         self.say(&format!("\nDONE: {} pieces on {} plate(s). Print the files in plates{}.\n", rep["parts"].as_array().map(|a| a.len()).unwrap_or(0), rep["plates"], std::path::MAIN_SEPARATOR));
                     }
+                    // warnings again at the end, where they are seen
+                    for w in rep["warnings"].as_array().into_iter().flatten() {
+                        self.say(&format!("WARNING: {}\n", w["message"].as_str().unwrap_or("")));
+                    }
                 }
                 Err(e) => self.say(&format!("\nERROR: {e}\n")),
             }

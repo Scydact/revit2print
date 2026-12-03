@@ -152,7 +152,7 @@ pub(super) fn write_plates(layout: Layout, parts: &mut [Part], piece_tris: &[Vec
         let m = format!("pieces on {} of {} plates (plate {}) come within {:.1} mm of the bed edge: in the slicer use a brim \
             of at most {:.1} mm, or none, or set the brim margin to {} mm (CLI --margin {}), which may split more pieces",
             edge.len(), plates.len(), list.join(", "), min, min, g(EDGE_SAFE), g(EDGE_SAFE));
-        log(&format!("warning: {m}"));
+        warn(rep, log, "brim", &m);
         rep.insert("edge_warning".into(), json!({"plates": edge.iter().map(|e| e.0).collect::<Vec<_>>(), "min_edge_mm": r1(min), "message": m}));
     }
     if let (true, Some(p)) = (o.threemf, prn) {

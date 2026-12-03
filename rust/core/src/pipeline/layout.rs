@@ -315,7 +315,7 @@ pub(super) fn floor_levels(slabs_m: &Option<Vec<Slab>>, placed: &Placed, o: &Opt
             slabs.len(), slabs.iter().map(|s| format!("{:.1}", s.top)).collect::<Vec<_>>().join(", "), fc.len(),
             if o.floor_cut_top { "on" } else { "under" }, if o.floor_cut_top { "tops" } else { "undersides" }, o.floors));
         if fc.is_empty() {
-            log("floors: no floor levels found, splitting by bed size only");
+            warn(rep, log, "no_floors", "floors: no floor levels found, splitting by bed size only");
         }
         rep.insert("floors".into(), json!({"every": o.floors, "cut_at": if o.floor_cut_top { "slab top" } else { "slab underside" },
             "slabs_mm": slabs.iter().map(|s| json!({"underside": s.under.map(r1), "top": r1(s.top)})).collect::<Vec<_>>(),
@@ -372,8 +372,8 @@ pub(super) fn estimate_pieces(placed: &Placed, fl: &Option<Vec<f64>>, o: &Opts, 
         if !o.dry_run {
             return Err(m);
         }
-        log(&format!("warning: {m}"));
-        sink.put("report.json", report_bytes(&Value::Object(rep.clone())))?;
+        warn(rep, log, "too_many_pieces", &m);
+        sink.put("report.json", report_bytes(&finish(rep.clone())))?;
         log("dry run, report written (cuts not planned)");
         return Ok(true);
     }

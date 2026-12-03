@@ -256,14 +256,15 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
     let (mn, mx) = layout::fix_inside_out(&mut model, &mut rep, log);
     let fl = layout::floor_levels(&slabs_m, &placed, o, &mut rep, log);
     if layout::estimate_pieces(&placed, &fl, o, &b, &mut rep, sink, log)? {
-        return Ok(Value::Object(rep));
+        return Ok(finish(rep));
     }
     let grid = layout::plan_grid(&model, &mn, &mx, &placed, &fl, &b, &mut rep, log);
     rep.insert("pieces".into(), json!(grid.cells.len()));
     if o.dry_run {
-        sink.put("report.json", report_bytes(&Value::Object(rep.clone())))?;
+        let rep = finish(rep);
+        sink.put("report.json", report_bytes(&rep))?;
         log("dry run, report written");
-        return Ok(Value::Object(rep));
+        return Ok(rep);
     }
     let mut piece_tris = cutting::cut_pieces(model, &mn, &mx, &grid, &mut rep, log);
     cutting::slivers(&mut piece_tris, &grid, o, &b, &mut rep, log);
@@ -271,7 +272,7 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
     let lay = plating::plates(&mut parts, &piece_tris, &grid, o, &b, &mut rep, log);
     output::write_plates(lay, &mut parts, &piece_tris, &grid, o, &b, prn, input_name, &mut rep, sink, log)?;
     output::write_images(&parts, &piece_tris, placed.size, o, sink, log)?;
-    let rep = Value::Object(rep);
+    let rep = finish(rep);
     sink.put("report.json", report_bytes(&rep))?;
     Ok(rep)
 }
@@ -282,6 +283,24 @@ pub const DEFAULT_MARGIN: f64 = 2.5;
 /// Pieces closer than this to the bed edge get a warning: a typical 5 mm brim or skirt
 /// could run off the bed.
 pub const EDGE_SAFE: f64 = 5.0;
+
+/// A warning for the user: logged as "warning: ..." and listed in report.json `warnings`
+/// as {code, message}. Front ends show that list as it is, so a new warning needs no
+/// front-end code.
+fn warn(rep: &mut Map<String, Value>, log: &mut dyn FnMut(&str), code: &str, message: &str) {
+    log(&format!("warning: {message}"));
+    let w = rep.entry("warnings").or_insert_with(|| json!([]));
+    if let Some(a) = w.as_array_mut() {
+        a.push(json!({"code": code, "message": message}));
+    }
+}
+
+/// The report as written and returned: `warnings` always present, last.
+fn finish(mut rep: Map<String, Value>) -> Value {
+    let w = rep.shift_remove("warnings").unwrap_or_else(|| json!([]));
+    rep.insert("warnings".into(), w);
+    Value::Object(rep)
+}
 
 pub fn report_bytes(v: &Value) -> Vec<u8> {
     use serde::Serialize;

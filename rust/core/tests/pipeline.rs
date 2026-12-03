@@ -330,10 +330,12 @@ fn brim_warning_when_tight() {
     let rep = pipeline::run(load(), "house.stl", &o, &mut Mem::default(), &mut |_| {}).unwrap();
     assert_eq!(rep["pieces"], 1);
     let e = rep["edge_warning"]["min_edge_mm"].as_f64().expect("brim warning");
+    assert_eq!(rep["warnings"][0]["code"], "brim", "{}", rep["warnings"]);
     assert!((2.5..3.0).contains(&e), "{e}");
     let rep = pipeline::run(load(), "house.stl", &Opts { margin: 5.0, ..o }, &mut Mem::default(), &mut |_| {}).unwrap();
     assert!(rep["pieces"].as_u64().unwrap() > 1);
     assert!(rep.get("edge_warning").is_none());
+    assert_eq!(rep["warnings"], serde_json::json!([]));
 }
 
 /// A beam hanging under a slab, not touching the walls, ends up under the floor cut in
@@ -373,6 +375,7 @@ fn floating_slivers() {
     let size_z = |r: &serde_json::Value, i: usize| r["parts"][i]["size"][2].as_f64().unwrap();
     let keep = run(SliverMode::Keep);
     assert_eq!(keep["slivers"]["found"], 1, "{}", keep["floors"]);
+    assert!(keep["warnings"].as_array().unwrap().iter().any(|w| w["code"] == "slivers"), "{}", keep["warnings"]);
     let att = run(SliverMode::Attach);
     assert_eq!(att["slivers"]["attached"], 1);
     // the piece above reaches 4 mm lower; the piece below is no taller than before
