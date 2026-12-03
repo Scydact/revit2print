@@ -53,7 +53,19 @@ if (!self.crossOriginIsolated && "serviceWorker" in navigator && self.isSecureCo
   .scroll { overflow-x:auto; }
   .hint.err { color:var(--err); font-weight:600; }
   .hint { display:block; font-size:12px; line-height:1.35; color:var(--mut); margin:4px 0 0; font-weight:normal; }
-  .drop + .hint { margin-top:8px; }
+  .lt { display:inline-flex; align-items:center; gap:2px; }
+  .help { display:inline-flex; align-items:center; justify-content:center; width:16px; height:16px; margin-left:5px; border:1px solid var(--mut);
+          border-radius:50%; font-size:11px; line-height:1; color:var(--mut); cursor:help; position:relative; vertical-align:middle; flex:none; font-weight:600; }
+  .help:hover, .help:focus, .help.open { border-color:var(--acc); color:var(--acc); outline:none; }
+  .help .tip { display:none; position:absolute; z-index:20; top:21px; left:-10px; width:min(320px, 84vw); padding:8px 10px; border:1px solid var(--line);
+               border-radius:6px; background:var(--card); color:var(--fg); font-size:12.5px; line-height:1.4; font-weight:normal; text-align:left;
+               box-shadow:0 4px 14px rgba(0,0,0,.18); cursor:auto; }
+  .help:hover .tip, .help:focus .tip, .help.open .tip { display:block; }
+  #pv { margin-top:12px; }
+  #pv img { max-width:100%; max-height:min(340px, 50vh); object-fit:contain; display:block; margin:0 auto; border:1px solid var(--line); border-radius:6px; background:#fff; }
+  body.dragging::after { content:"Drop the STL to load it"; position:fixed; inset:8px; z-index:100; display:flex; align-items:center; justify-content:center;
+                         border:3px dashed var(--acc); border-radius:12px; background:color-mix(in srgb, var(--bg) 80%, transparent); color:var(--fg);
+                         font-size:22px; pointer-events:none; }
 </style>
 </head>
 <body>
@@ -61,9 +73,10 @@ if (!self.crossOriginIsolated && "serviceWorker" in navigator && self.isSecureCo
   <h1>revit2print</h1>
   <p class="sub">Revit STL export to cleaned, scaled, bed-sized print parts. Runs in this browser (Rust compiled to WebAssembly); the model never leaves this computer. Free software under the <a href="https://github.com/Scydact/revit2print">AGPL-3.0</a> (source on GitHub).</p>
 
-  <div class="card">
-    <div class="drop" id="drop">Drop a Revit STL here or <u>choose a file</u><br><span id="fname"></span></div>
-    <p class="hint">Binary or ASCII STL exported from a Revit 3D view. Do not merge or simplify on export: the tool relies on Revit writing each element as its own block of triangles.</p>
+  <div class="card" id="setup">
+    <div class="drop" id="drop"><span id="dq">Drop a Revit STL anywhere on this page or <u>choose a file</u></span><br><span id="fname"></span></div>
+    <div id="pv" style="display:none"><img id="pvimg" alt="The cleaned model at print size, next to the printer bed, with a scale bar"></div>
+    <p class="hint" id="drophint">Binary or ASCII STL exported from a Revit 3D view. Do not merge or simplify on export: the tool relies on Revit writing each element as its own block of triangles.</p>
     <input type="file" id="file" accept=".stl,.STL" hidden>
     <div class="grid" style="margin-top:14px">
       <label>Scale 1:<input id="scale" type="number" value="100" min="0" step="any" list="scales">
@@ -111,18 +124,15 @@ if (!self.crossOriginIsolated && "serviceWorker" in navigator && self.isSecureCo
       </div>
     </details>
     <div class="row">
-      <button id="check">1. Check (dry run)</button>
-      <button id="go" class="pri">2. Clean, scale and split</button>
+      <button id="go" class="pri">Clean, scale and split</button>
       <button id="stop" style="display:none" title="Cancel the running step; the model is read again on the next run">Stop</button>
       <button id="reset" title="Forget the saved settings and go back to the defaults">Reset settings</button>
       <span class="mode" id="mode"></span>
+    <span class="hint" id="runhint">Checking is automatic: picking a file and every change of an option cleans the model and plans the cuts, and the preview and summary update. This button also cuts the pieces, packs the plates and gives you a ZIP. The slow part (reading and the exterior analysis) runs once per file; changing the export units or the file scale redoes it.</span>
     </div>
-    <p class="hint"><b>1. Check</b> cleans the model and plans the cuts, then reports size, cut positions and pieces per scale; no print files.
-      <b>2. Clean, scale and split</b> does the same and then cuts the pieces, packs the plates and gives you a ZIP to download.
-      The slow part (reading and the exterior analysis) runs once per file and is reused, so after a Check, Run and any change of scale, bed, threshold or min feature take a few seconds at most. Changing the export units redoes the analysis.</p>
   </div>
 
-  <pre id="log">Pick a Revit STL: it is analysed right away (Check). Then change scale, bed or options and the piece counts update live.</pre>
+  <pre id="log">Pick a Revit STL: it is analysed right away, then every change of scale, bed or options updates the preview and piece counts.</pre>
 
   <div class="card" id="results" style="margin-top:14px">
     <div id="summary"></div>
@@ -154,9 +164,60 @@ const pick = (f) => {
 };
 $("drop").onclick = () => $("file").click();
 $("file").onchange = (e) => pick(e.target.files[0]);
-$("drop").ondragover = (e) => { e.preventDefault(); $("drop").classList.add("over"); };
-$("drop").ondragleave = () => $("drop").classList.remove("over");
-$("drop").ondrop = (e) => { e.preventDefault(); $("drop").classList.remove("over"); pick(e.dataTransfer.files[0]); };
+// a file can be dropped anywhere on the page
+const hasFiles = (e) => [...((e.dataTransfer && e.dataTransfer.types) || [])].includes("Files");
+let dragDepth = 0;
+addEventListener("dragenter", (e) => { if (hasFiles(e)) { dragDepth++; document.body.classList.add("dragging"); } });
+addEventListener("dragleave", (e) => { if (hasFiles(e) && --dragDepth <= 0) { dragDepth = 0; document.body.classList.remove("dragging"); } });
+addEventListener("dragover", (e) => { if (hasFiles(e)) e.preventDefault(); });
+addEventListener("drop", (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  dragDepth = 0; document.body.classList.remove("dragging");
+  pick(e.dataTransfer.files[0]);
+});
+
+// help texts: each hint becomes a (?) next to its option; hover, focus or tap shows it
+function placeTip(h) {
+  const t = h.querySelector(".tip");
+  // keep the tip inside the window: start near the icon, shifted left as needed
+  const vw = document.documentElement.clientWidth;   // innerWidth grows while a tip overflows
+  const hl = h.getBoundingClientRect().left, tw = Math.min(320, vw * 0.84);
+  const left = Math.max(8, Math.min(hl - 10, vw - tw - 8));
+  t.style.left = `${left - hl}px`; t.style.right = "auto";
+}
+function helpIcon(html) {
+  const h = document.createElement("span");
+  h.className = "help"; h.tabIndex = 0; h.setAttribute("role", "button"); h.setAttribute("aria-label", "Help");
+  h.textContent = "?";
+  const t = document.createElement("span");
+  t.className = "tip"; t.setAttribute("role", "tooltip"); t.innerHTML = html;
+  h.appendChild(t);
+  // inside a label or the drop zone a click would toggle the option or open the file picker
+  h.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); placeTip(h); h.classList.toggle("open"); });
+  h.addEventListener("mouseenter", () => placeTip(h));
+  h.addEventListener("focus", () => placeTip(h));
+  return h;
+}
+document.addEventListener("click", () => document.querySelectorAll(".help.open").forEach((h) => h.classList.remove("open")));
+for (const s of [...document.querySelectorAll("#setup .hint")]) {
+  const icon = helpIcon(s.innerHTML);
+  if (s.id === "drophint") $("dq").after(icon);
+  else if (s.id === "runhint") $("go").after(icon);
+  else {
+    const host = s.parentElement;
+    const lab = host.tagName === "LABEL" ? host : host.querySelector("label");
+    if (lab && !lab.classList.contains("chk") && lab.firstChild && lab.firstChild.nodeType === 3) {
+      // "Scale 1:" text node -> "Scale 1: (?)" on one line above the input
+      const lt = document.createElement("span");
+      lt.className = "lt";
+      lab.insertBefore(lt, lab.firstChild);
+      lt.appendChild(lt.nextSibling);
+      lt.appendChild(icon);
+    } else (lab || host).appendChild(icon);
+  }
+  s.remove();
+}
 $("bed").addEventListener("change", () => { $("custom").style.display = $("bed").value === "custom" ? "flex" : "none"; });
 $("expl").addEventListener("change", () => { $("lbl").disabled = !$("expl").checked; });
 
@@ -174,16 +235,14 @@ const sameOutput = (a, b) => a && b && JSON.stringify({ ...a, dry_run: 0 }) === 
 function onOptionChange() {
   markStale();
   const src = curSrc();
-  if (!src || keyOf(src) !== loadedKey) return;
-  if ($("units").value !== loadedUnits || $("from").value !== loadedFrom) {
-    $("live").innerHTML = `Export units changed: press <b>1. Check</b> to redo the analysis.`;
-    return;
-  }
+  if (!src) return;
+  // the analysis is cached per file; a units or file-scale change redoes it, shown in the log
+  const cached = keyOf(src) === loadedKey && $("units").value === loadedUnits && $("from").value === loadedFrom;
   const o = opts(true);
-  if (!(o.scale > 0) || !(o.margin >= 0) || o.bed.split("x").some((v) => v === "" || isNaN(+v) && o.bed.includes("x"))) return;
+  if (!(o.scale >= 0) || !(o.margin >= 0) || o.bed.split("x").some((v) => v === "" || isNaN(+v) && o.bed.includes("x"))) return;
   clearTimeout(timer);
-  $("live").textContent = "updating...";
-  timer = setTimeout(() => run(true, src, true), 250);
+  $("live").textContent = cached ? "updating..." : "analysing...";
+  timer = setTimeout(() => run(true, src, cached), 250);
 }
 for (const id of ["scale", "bed", "bw", "bd", "bh", "margin", "thr", "minf", "keepint", "norot", "units", "floors", "fcut"])
   $(id).addEventListener(["keepint", "norot", "bed", "units", "floors", "fcut"].includes(id) ? "change" : "input", onOptionChange);
@@ -203,7 +262,7 @@ function run(dry, src, preview = false) {
   if (busy) { if (preview) pending = true; return; }
   const name = src.file ? src.file.name : src.url.split("/").pop();
   const o = opts(dry);
-  if (!(o.scale > 0)) { $("log").textContent = "Scale must be a positive number."; return; }
+  if (!(o.scale >= 0)) { $("log").textContent = "Scale must be a positive number."; return; }
   const bedName = o.printer ? o.printer.replace(/ 0\.\d+ nozzle$/, "").replace(/[^A-Za-z0-9.-]+/g, "-") : o.bed;
   const root = `${name.replace(/\.stl$/i, "")}_print_1-${o.scale}_${bedName}`;
   busy = true; pending = false;
@@ -253,7 +312,7 @@ function run(dry, src, preview = false) {
 
 let stopRun = null;
 function setBusy(on) {
-  for (const b of ["check", "go"]) $(b).disabled = on;
+  $("go").disabled = on;
   $("stop").style.display = on ? "" : "none";
 }
 $("stop").onclick = () => stopRun && stopRun();
@@ -261,6 +320,12 @@ $("stop").onclick = () => stopRun && stopRun();
 function show(r, dry, root, preview, o) {
   // a scale model keeps its scale until the user sets one: show it in the field
   if (r.report.from_scale && !scaleTouched) $("scale").value = r.report.from_scale;
+  if (r["preview.png"]) {
+    if ($("pvimg").dataset.url) URL.revokeObjectURL($("pvimg").dataset.url);
+    const pu = URL.createObjectURL(new Blob([r["preview.png"]], { type: "image/png" }));
+    $("pvimg").src = pu; $("pvimg").dataset.url = pu;
+    $("pv").style.display = "block";
+  }
   window.lastResult = { report: r.report, total: r.total, mode: r.mode, memMB: r.memMB, zipBytes: r.zip ? r.zip.length : 0, preview };
   const rep = r.report;
   if (!preview) $("log").textContent += `total ${r.total.toFixed(1)} s (${r.mode}, wasm memory ${r.memMB} MB)\n`;
@@ -278,7 +343,7 @@ function show(r, dry, root, preview, o) {
     <tr><th>Floors</th><td>${rep.floors.slabs_mm.length} slab(s) found; floor cuts at ${rep.floors.floor_cuts_mm.length ? rep.floors.floor_cuts_mm.join(", ") : "none"} mm (${rep.floors.cut_at})</td></tr>` : ""}</table>
     ${rep.too_many_pieces ? `<p class="hint err">${esc(rep.too_many_pieces)}</p>` : ""}
     <p class="mode" style="margin:12px 0 4px">Pieces needed per scale (on this bed)</p><div class="scroll"><table><tr>${pbs}</tr></table></div>`;
-  $("live").textContent = `Live: change scale, bed or the advanced options and this updates in about ${Math.max(0.1, r.total).toFixed(1)} s. Press 2 to make the print files.`;
+  $("live").textContent = `Live: change scale, bed or the advanced options and this updates in about ${Math.max(0.1, r.total).toFixed(1)} s. Press Clean, scale and split to make the print files.`;
   if (preview && !dry) return;
   if (r.zip) {
     runOpts = o;
@@ -286,7 +351,7 @@ function show(r, dry, root, preview, o) {
     const u = URL.createObjectURL(new Blob([r.zip], { type: "application/zip" })); urls.push(u);
     $("dlrow").innerHTML = `<a class="btn" href="${u}" download="${root}.zip">Download ${root}.zip (${(r.zip.length / 1e6).toFixed(0)} MB)</a>
       <span class="mode">plates/ (STL + 3MF) to print, all_plates_orca_bambu*.3mf, parts/, clean_full.stl, assembly.png, exploded.png, report.json</span>
-      <p id="stale" class="hint err" style="display:none">Settings changed since this ZIP was made: press <b>2. Clean, scale and split</b> to update it.</p>`;
+      <p id="stale" class="hint err" style="display:none">Settings changed since this ZIP was made: press <b>Clean, scale and split</b> to update it.</p>`;
     $("imgs").innerHTML = "";
     for (const k of ["exploded.png", "assembly.png"]) if (r[k]) {
       const iu = URL.createObjectURL(new Blob([r[k]], { type: "image/png" })); urls.push(iu);
@@ -298,7 +363,6 @@ function show(r, dry, root, preview, o) {
   markStale();
 }
 
-$("check").onclick = () => run(true);
 $("go").onclick = () => run(false);
 
 // ---- settings: every option is saved in this browser and restored on the next visit

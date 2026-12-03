@@ -41,6 +41,8 @@ pub struct Opts {
     pub from_scale: f64,
     /// UIs: the user has not set a scale for this file, so a scale model keeps its own
     pub scale_from_file: bool,
+    /// write preview.png: the cleaned model at print size with a scale bar and the bed
+    pub preview: bool,
     pub bed: [f64; 3],
     pub units: String,
     pub margin: f64,
@@ -75,6 +77,7 @@ impl Default for Opts {
             scale: 100.0,
             from_scale: 0.0,
             scale_from_file: false,
+            preview: true,
             bed: BEDS[0].1,
             units: "auto".into(),
             margin: 5.0,
@@ -272,6 +275,7 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
         rep.insert("from_scale".into(), json!(num(p.from_scale)));
     }
     let nc = p.starts.len() - 1;
+    let p_from = p.from_scale;
 
     // ---- 1. clean
     let mut keep = vec![true; nc];
@@ -383,6 +387,9 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
     }
     log(&format!("model size at 1:{}: {:.1} x {:.1} x {:.1} mm{}", g(o.scale), size[0], size[1], size[2], if rot { " (rotated 90 deg)" } else { "" }));
     rep.insert("model_size_mm".into(), json!(size.map(r1)));
+    if o.preview {
+        sink.put("preview.png", render::preview(&pv, &f, size, o.scale, p_from, [bx, by, bz]).png())?;
+    }
     rep.insert("rotated_90".into(), json!(rot));
 
     // ---- 3. split

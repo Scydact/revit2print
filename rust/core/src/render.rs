@@ -60,6 +60,41 @@ impl Img {
             }
         }
     }
+    /// Text at k times the font size.
+    pub fn text_k(&mut self, x: f64, y: f64, s: &str, c: [u8; 3], k: i64) {
+        let (x, y) = (x.round() as i64, y.round() as i64);
+        for (n, ch) in s.chars().enumerate() {
+            let g = font8x8::BASIC_FONTS.get(ch).or_else(|| font8x8::BASIC_FONTS.get('?')).unwrap();
+            for (row, bits) in g.iter().enumerate() {
+                for col in 0..8 {
+                    if bits & (1 << col) != 0 {
+                        for dy in 0..k {
+                            for dx in 0..k {
+                                self.set(x + k * (7 * n as i64 + col) + dx, y + k * row as i64 + dy, c);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    /// Line `t` pixels thick.
+    pub fn line(&mut self, a: [f64; 2], b: [f64; 2], c: [u8; 3], t: f64) {
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let len = (dx * dx + dy * dy).sqrt().max(1e-9);
+        let (nx, ny) = (-dy / len, dx / len);
+        let steps = len.ceil() as i64 * 2;
+        let half = (t - 1.0) / 2.0;
+        for i in 0..=steps {
+            let f = i as f64 / steps.max(1) as f64;
+            let (x, y) = (a[0] + dx * f, a[1] + dy * f);
+            let mut o = -half;
+            while o <= half + 1e-9 {
+                self.set((x + nx * o).round() as i64, (y + ny * o).round() as i64, c);
+                o += 0.5;
+            }
+        }
+    }
     pub fn paste(&mut self, o: &Img, ox: usize, oy: usize) {
         for y in 0..o.h.min(self.h.saturating_sub(oy)) {
             let w = o.w.min(self.w.saturating_sub(ox));
@@ -210,6 +245,113 @@ pub fn exploded_view(pieces: &[PieceView], labels: bool, floors: bool) -> Img {
     out.paste(&b, w, 22);
     out.text(8.0, 7.0, &format!("EXPLODED VIEW  {} pieces  (front-left and back-right)", pieces.len()), [0; 3]);
     out
+}
+
+/// Input preview: the cleaned model at print size in one iso view, the printer
+/// bed footprint beside it, and a map-style scale bar in real metres with its
+/// printed length. `pts` in model mm (min corner at the origin).
+pub fn preview(pts: &[[f64; 3]], f: &[[u32; 3]], size: [f64; 3], scale: f64, from_scale: f64, bed: [f64; 3]) -> Img {
+    let (w, h) = (960usize, 640usize);
+    let top = 92.0;
+    let big = size[0].max(size[1]).max(size[2]).max(1.0);
+    // scale bar: a round real length about 40% of the model width
+    let want_m = 0.65 * size[0].max(big * 0.3) * scale / 1000.0;
+    let p10 = 10f64.powf(want_m.log10().floor());
+    let real_m = [5.0, 2.0, 1.0].iter().map(|k| k * p10).find(|&v| v <= want_m).unwrap_or(p10);
+    let bar = real_m * 1000.0 / scale;
+    let gap = 0.12 * big;
+    let bar_y = -0.5 * gap;
+    // bed footprint to the right of the model
+    let bx0 = size[0] + gap;
+    let corners: Vec<[f64; 3]> = vec![
+        [0.0, 0.0, 0.0], [size[0], size[1], size[2]], [0.0, bar_y - gap * 0.6, 0.0],
+        [bx0, 0.0, 0.0], [bx0 + bed[0], bed[1], 0.0],
+    ];
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for c in &corners {
+        for k in 0..3 {
+            lo[k] = lo[k].min(c[k]);
+            hi[k] = hi[k].max(c[k]);
+        }
+    }
+    let c = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0];
+    let d = unit([-1.0, 1.3, -0.8]);
+    let r = unit(cross(d, [0.0, 0.0, 1.0]));
+    let u = cross(r, d);
+    let mut pr = (f64::INFINITY, f64::NEG_INFINITY);
+    let mut pu = (f64::INFINITY, f64::NEG_INFINITY);
+    for x in [lo[0], hi[0]] {
+        for y in [lo[1], hi[1]] {
+            for z in [lo[2], hi[2]] {
+                let q = sub([x, y, z], c);
+                pr = (pr.0.min(dot(q, r)), pr.1.max(dot(q, r)));
+                pu = (pu.0.min(dot(q, u)), pu.1.max(dot(q, u)));
+            }
+        }
+    }
+    let (vw, vh) = (w as f64 - 40.0, h as f64 - top - 30.0);
+    let span = ((pr.1 - pr.0) / vw).max((pu.1 - pu.0) / vh).max(1e-9) * 1.04;
+    let (cx, cy) = (w as f64 / 2.0 - (pr.0 + pr.1) / 2.0 / span, top + vh / 2.0 + 10.0 + (pu.0 + pu.1) / 2.0 / span);
+    let proj = |p: [f64; 3]| {
+        let q = sub(p, c);
+        [dot(q, r) / span + cx, -dot(q, u) / span + cy, dot(q, d)]
+    };
+    let p2 = |p: [f64; 3]| {
+        let q = proj(p);
+        [q[0], q[1]]
+    };
+    let mut img = Img::new(w, h, [255; 3]);
+    // bed footprint (light blue fill, drawn first so the model covers it if they meet)
+    let bed_c = [[bx0, 0.0, 0.0], [bx0 + bed[0], 0.0, 0.0], [bx0 + bed[0], bed[1], 0.0], [bx0, bed[1], 0.0]];
+    let mut zb = vec![f32::INFINITY; w * h];
+    for t in [[0, 1, 2], [0, 2, 3]] {
+        raster(&mut img, &mut zb, [proj(bed_c[t[0]]), proj(bed_c[t[1]]), proj(bed_c[t[2]])], [222, 234, 250]);
+    }
+    for i in 0..4 {
+        img.line(p2(bed_c[i]), p2(bed_c[(i + 1) % 4]), [70, 120, 200], 2.0);
+    }
+    zb.iter_mut().for_each(|z| *z = f32::INFINITY);
+    let light = unit([0.4, -0.5, 0.75]);
+    for t in f {
+        let v = t.map(|i| pts[i as usize]);
+        let n = cross(sub(v[1], v[0]), sub(v[2], v[0]));
+        if dot(n, n) < 1e-24 {
+            continue;
+        }
+        let sh = 0.35 + 0.65 * dot(unit(n), light).abs();
+        let col = [(190.0 * sh) as u8, (192.0 * sh) as u8, (200.0 * sh) as u8];
+        raster(&mut img, &mut zb, [proj(v[0]), proj(v[1]), proj(v[2])], col);
+    }
+    // scale bar: 4 alternating segments along X in front of the model
+    let (a, b) = (p2([0.0, bar_y, 0.0]), p2([bar, bar_y, 0.0]));
+    img.line(a, b, [0; 3], 11.0);
+    for k in 0..4 {
+        if k % 2 == 1 {
+            let f0 = k as f64 / 4.0 + 0.004;
+            let f1 = (k + 1) as f64 / 4.0 - 0.004;
+            let q0 = [a[0] + (b[0] - a[0]) * f0, a[1] + (b[1] - a[1]) * f0];
+            let q1 = [a[0] + (b[0] - a[0]) * f1, a[1] + (b[1] - a[1]) * f1];
+            img.line(q0, q1, [255; 3], 7.0);
+        }
+    }
+    for (q, txt) in [(a, "0".to_string()), (b, format!("{} m", g(real_m)))] {
+        img.text_k(q[0] - 4.0, q[1] + 10.0, &txt, [0; 3], 2);
+    }
+    let lbl = p2([bx0, bed[1], 0.0]);
+    let bl = format!("usable bed {} x {} mm", g(bed[0].round()), g(bed[1].round()));
+    let bw = 14.0 * bl.len() as f64;
+    img.text_k(lbl[0].min(w as f64 - bw - 8.0).max(4.0), (lbl[1] - 22.0).max(top), &bl, [70, 120, 200], 2);
+    // header
+    img.text_k(16.0, 12.0, &format!("1:{}   {:.0} x {:.0} x {:.0} mm printed", g(scale), size[0], size[1], size[2]), [0; 3], 3);
+    let real = size.map(|x| x * scale / 1000.0);
+    let mut l2 = format!("real {:.1} x {:.1} x {:.1} m", real[0], real[1], real[2]);
+    if from_scale > 0.0 {
+        l2 += &format!(", file was a 1:{} model", g(from_scale));
+    }
+    img.text_k(16.0, 44.0, &l2, [60; 3], 2);
+    img.text_k(16.0, 66.0, &format!("scale bar: {} m real = {} mm printed", g(real_m), g((bar * 10.0).round() / 10.0)), [60; 3], 2);
+    img
 }
 
 /// Z-buffered flat triangle fill over pixel centres.

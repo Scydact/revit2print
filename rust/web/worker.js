@@ -65,6 +65,8 @@ self.onmessage = async (ev) => {
     const rep = JSON.parse(s.run(p.name, JSON.stringify(p.opts), say));
     const out = { report: rep, total: (performance.now() - t0) / 1000, mode, memMB: memMB() };
     const transfer = [];
+    const pv = s.file("preview.png");
+    if (pv.length) { out["preview.png"] = pv; transfer.push(pv.buffer); }
     if (!p.opts.dry_run) {
       out.zip = s.zip(p.root);
       transfer.push(out.zip.buffer);

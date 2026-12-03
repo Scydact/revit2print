@@ -361,6 +361,18 @@ all-plates file with a full config injected) and an edge-topology script. Refere
   web (web guessed 1:200 from storeys alone). Open: floor mode reports 14 cut pieces not closed
   on that file.
 
+## Web UI cleanup and input preview (2026-12-03)
+- preview.png (core render::preview, every run): cleaned model at print size, iso view from
+  the front-left, light-blue usable bed footprint beside it, scale bar of 4 alternating
+  segments along X with a round real length (1/2/5 x 10^k m, about 65% of the model width)
+  and its printed mm. Header: scale, printed size, real size, source scale of a scale model.
+- Web: the Check button is gone (the dry run already runs on load and on every change,
+  including units and file scale, which redo the analysis); one Run button. Hints are (?)
+  icons with a tip on hover, focus or tap, clamped inside the window (clientWidth, since
+  innerWidth grows while a tip overflows). Files can be dropped anywhere (page overlay).
+  Tested in the browser pane, desktop and 375 px: 16 tips all inside, no page scroll.
+- Later: group the options into clearer sections (user request, deferred).
+
 ## tools/ caveat (now `_archive/debug_tools` and `python/tools`)
 Debug helpers from this session, not polished: some hardcode the reference model's
 bounding box (render_views.py) or expect lab.npy/score.npy from older runs

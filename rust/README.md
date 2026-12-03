@@ -13,7 +13,12 @@ No Python, Embree or PyInstaller needed.
 
 The slow part (reading and the exterior analysis) is cached per file in the GUI and the
 web page (`pipeline::Prepared`), so after a Check, Run and any change of scale, bed,
-threshold or min feature take well under a second. Changing export units redoes it. Results and timings: `../NOTES.md`,
+threshold or min feature take well under a second. Changing export units redoes it.
+Every run (CLI, GUI, web) also writes `preview.png`: the cleaned model at print size in an
+iso view, the usable bed beside it and a map-style scale bar (real metres and printed mm).
+The web page checks automatically on file load and on every option change, shows that
+preview under the file picker and has one button, Clean, scale and split. Option help is
+behind (?) icons, and an STL can be dropped anywhere on the page. Results and timings: `../NOTES.md`,
 sections "Rust/WASM spike" and "Rust port".
 
 ## Layout

@@ -89,6 +89,7 @@ impl Session {
             scale: f("scale", d.scale),
             from_scale: f("from_scale", 0.0),
             scale_from_file: b("scale_from_file", false),
+            preview: b("preview", true),
             bed: pipeline::parse_bed(v.get("bed").and_then(|x| x.as_str()).unwrap_or("bambu")).map_err(|e| JsError::new(&e))?,
             units: v.get("units").and_then(|x| x.as_str()).unwrap_or("auto").to_string(),
             margin: f("margin", d.margin),
