@@ -76,7 +76,7 @@
   .help { display:inline-flex; align-items:center; justify-content:center; width:16px; height:16px; margin-left:5px; border:1px solid var(--mut);
           border-radius:50%; font-size:11px; line-height:1; color:var(--mut); cursor:help; position:relative; vertical-align:middle; flex:none; font-weight:600; }
   .help:hover, .help:focus, .help.open { border-color:var(--acc); color:var(--acc); outline:none; }
-  .help .tip { display:none; position:absolute; z-index:20; top:21px; left:-10px; width:min(320px, 84vw); padding:8px 10px; border:1px solid var(--line);
+  .help .tip { display:none; position:fixed; z-index:50; top:0; left:0; width:min(320px, 84vw); padding:8px 10px; border:1px solid var(--line);
                border-radius:6px; background:var(--card); color:var(--fg); font-size:12.5px; line-height:1.4; font-weight:normal; text-align:left;
                box-shadow:0 4px 14px rgba(0,0,0,.18); cursor:auto; text-transform:none; letter-spacing:normal; }
   .help:hover .tip, .help:focus .tip, .help.open .tip { display:block; }
@@ -237,12 +237,17 @@ addEventListener("drop", (e) => {
 // help texts: each hint becomes a (?) next to its option; hover, focus or tap shows it
 function placeTip(h) {
   const t = h.querySelector(".tip");
-  // keep the tip inside the window: start near the icon, shifted left as needed
-  const vw = document.documentElement.clientWidth;   // innerWidth grows while a tip overflows
-  const hl = h.getBoundingClientRect().left, tw = Math.min(320, vw * 0.84);
-  const left = Math.max(8, Math.min(hl - 10, vw - tw - 8));
-  t.style.left = `${left - hl}px`; t.style.right = "auto";
+  // fixed to the window, so a scrolling panel neither clips it nor grows a scrollbar:
+  // under the icon, shifted left to stay inside the window, above it when it would not fit
+  const vw = document.documentElement.clientWidth, vh = document.documentElement.clientHeight;
+  const r = h.getBoundingClientRect(), tw = Math.min(320, vw * 0.84);
+  t.style.left = `${Math.max(8, Math.min(r.left - 10, vw - tw - 8))}px`;
+  t.style.top = `${r.bottom + 5}px`;
+  const th = t.offsetHeight;   // measurable while shown (hover, focus or open)
+  if (th && r.bottom + 5 + th > vh - 8) t.style.top = `${Math.max(8, r.top - 5 - th)}px`;
 }
+// a tip follows its icon when the panel scrolls
+document.addEventListener("scroll", () => document.querySelectorAll(".help:hover, .help:focus, .help.open").forEach(placeTip), true);
 function helpIcon(html) {
   const h = document.createElement("span");
   h.className = "help"; h.tabIndex = 0; h.setAttribute("role", "button"); h.setAttribute("aria-label", "Help");
@@ -251,7 +256,7 @@ function helpIcon(html) {
   t.className = "tip"; t.setAttribute("role", "tooltip"); t.innerHTML = html;
   h.appendChild(t);
   // inside a label or the drop zone a click would toggle the option or open the file picker
-  h.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); placeTip(h); h.classList.toggle("open"); });
+  h.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); h.classList.toggle("open"); placeTip(h); });
   h.addEventListener("mouseenter", () => placeTip(h));
   h.addEventListener("focus", () => placeTip(h));
   return h;
