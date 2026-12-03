@@ -34,6 +34,10 @@ a bed 8 mm shallower so every piece has room; whole levels are tested against th
 Split by floor keeps each level whole when it fits the bed, turned in plan on the plate when it
 only fits at an angle; only levels that fit at no angle get plan cuts (report.json
 `whole_levels`). A smaller `--margin` lets more levels fit.
+Plates are also packed by outline (`core/src/nest.rs`): each piece's shadow from above, label
+included, as a 1 mm bitmap, placed lowest-leftmost with quarter turns on plate bitmaps that keep
+the 5 mm gap, so pieces use the empty parts of L shapes, courtyards and turned levels. The
+result is used when it needs fewer plates than packing by boxes (report.json `packing`).
 Every run (CLI, GUI, web) also writes `preview.png`: the cleaned model at print size in an
 iso view, the usable bed beside it and a map-style scale bar (real metres and printed mm).
 The web page is laid out for a desktop browser (it stacks on narrow screens): settings on the

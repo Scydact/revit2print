@@ -501,6 +501,23 @@ Design (core/src/plates.rs), option --optimise-plates (off by default):
   v6, upload-pages-artifact v5, deploy-pages v5, action-gh-release v3); none of their
   breaking changes apply here (GitHub-hosted runners, no dotfiles in the Pages artifact).
 
+## Outline packing (2026-12-03)
+- Question: reuse OrcaSlicer code? Its Arrange packs outlines (AGPL-3.0, C++). Considered
+  jagua-rs (MPL-2.0, Rust, exact polygons, WASM) and sparrow (MIT, strip packing only).
+  Chosen: own raster nesting, no new dependency and no polygon unions of thousands of
+  triangles: core/src/nest.rs. 1 mm shadow bitmaps (label included), quarter turns,
+  tallest first, first plate with room, lowest then leftmost; plate bitmaps grown by the
+  5 mm gap. Used only when it needs fewer plates than the box packers.
+- Tested (shadows checked at 0.5 mm with 2 mm growth each, so >= 4 mm apart; all on the
+  bed and inside it): 1:200 scale model floors 16 -> 13 plates; reference 1:75 optimised
+  + labels 10 -> 9; 1:75 floors 24 -> 22; test house 1:25 floors + labels 39 -> 37 (web);
+  others equal. Adds under 1 s on the reference model.
+- Bugs found on the way: a piece 0.00003 mm over a whole mm got one cell too many and
+  "fitted nowhere", and the next piece landed on it; nested pieces were not moved to z = 0.
+  Both fixed, with tests.
+- Not done: Orca's BridgeDetector idea (bridged spans need no support) for the support
+  estimate; Orca 3MF per-object settings (no supports or brim on label objects).
+
 ## Queue (user requests, 2026-12-03)
 1. Plate optimisation: done (see "Plate optimisation" above). Possible next steps: score poses
    by support volume (area x height) instead of area; check against a slicer; part strength

@@ -1044,6 +1044,73 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
         Some(Lab { spot: None, size, .. }) => (b.1[0].max(size[0]), b.1[1] + LABEL_STRIP, b.1[2]),
         _ => (b.1[0], b.1[1], b.1[2]),
     }).collect();
+    let mut plates = if o.optimise_plates {
+        let pl = crate::plates::pack_by_height(&item, bx, by, 5.0);
+        // the same packer with every piece upright, so the support / plates trade-off is visible
+        let up = crate::plates::pack_by_height(&base_size.iter().zip(&labels).map(|(p, l)| match l {
+            Some(Lab { spot: None, size, .. }) => (p[0].max(size[0]), p[1] + LABEL_STRIP, p[2]),
+            _ => (p[0], p[1], p[2]),
+        }).collect::<Vec<_>>(), bx, by, 5.0).len();
+        if let Some(j) = rep.get_mut("plate_optimisation") {
+            j["plates"] = json!(pl.len());
+            j["plates_all_upright"] = json!(up);
+        }
+        if up != pl.len() {
+            log(&format!("plate optimisation: {} plates as posed; all upright would need {up} (with more supports; --keep-upright)", pl.len()));
+        }
+        pl
+    } else {
+        pack_plates(&item.iter().map(|i| (i.0, i.1)).collect::<Vec<_>>(), bx, by)
+    };
+    // outline packing: each piece's shadow from above (label included) packed on plate
+    // bitmaps, quarter turns allowed; used when it needs fewer plates than the boxes
+    let (mut print_tris, mut print_box, mut labels) = (print_tris, print_box, labels);
+    {
+        let items: Vec<(Vec<Tri>, f64)> = print_tris.iter().zip(&print_box).zip(&labels).map(|((t, b), l)| {
+            let off = |dy: f64| move |q: &Tri| q.map(|v| [v[0] - b.0[0] as f32, v[1] - b.0[1] as f32 + dy as f32, v[2] - b.0[2] as f32]);
+            let mut it: Vec<Tri> = match l {
+                Some(Lab { spot: None, .. }) => t.iter().map(off(LABEL_STRIP)).collect(),
+                _ => t.iter().map(off(0.0)).collect(),
+            };
+            match l {
+                Some(Lab { spot: Some((sx, sy)), tris, .. }) => it.extend(tris.iter().map(|q| q.map(|v| [v[0] + *sx as f32, v[1] + *sy as f32, v[2]]))),
+                Some(Lab { spot: None, tris, .. }) => it.extend(tris.iter().cloned()),
+                None => {}
+            }
+            (it, b.1[2])
+        }).collect();
+        let nested = crate::nest::nest(&items, bx, by, 5.0);
+        log(&format!("plate packing: {} plates by outline, {} by boxes", nested.len(), plates.len()));
+        rep.insert("packing".into(), json!({"by_outline": nested.len(), "by_boxes": plates.len(),
+            "used": if nested.len() < plates.len() { "outline" } else { "boxes" }}));
+        if nested.len() < plates.len() {
+            let mut new_plates = vec![];
+            for pl in &nested {
+                let mut v = vec![];
+                for &(i, x, y, k) in pl {
+                    // turn piece and label together, then split them again
+                    let n = print_tris[i].len();
+                    let all = crate::nest::quarter(&items[i].0, k);
+                    let (pt, lt) = (all[..n].to_vec(), all[n..].to_vec());
+                    let mut hi = [0f64; 3];
+                    for q in all.iter().flatten() {
+                        for d in 0..3 {
+                            hi[d] = hi[d].max(q[d] as f64);
+                        }
+                    }
+                    print_tris[i] = pt;
+                    print_box[i] = ([0.0; 3], hi);
+                    if let Some(l) = labels[i].as_mut() {
+                        l.tris = lt;
+                        l.spot = Some((0.0, 0.0));
+                    }
+                    v.push(crate::split::Place { piece: i, x, y, rot: false });
+                }
+                new_plates.push(v);
+            }
+            plates = new_plates;
+        }
+    }
     // bed position of the piece and of its label for a placement (a turned item turns its
     // label with it)
     let place = |pc: &crate::split::Place| -> ((f64, f64), Option<(f64, f64)>) {
@@ -1080,24 +1147,6 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
             }
             v
         }).collect()
-    };
-    let plates = if o.optimise_plates {
-        let pl = crate::plates::pack_by_height(&item, bx, by, 5.0);
-        // the same packer with every piece upright, so the support / plates trade-off is visible
-        let up = crate::plates::pack_by_height(&base_size.iter().zip(&labels).map(|(p, l)| match l {
-            Some(Lab { spot: None, size, .. }) => (p[0].max(size[0]), p[1] + LABEL_STRIP, p[2]),
-            _ => (p[0], p[1], p[2]),
-        }).collect::<Vec<_>>(), bx, by, 5.0).len();
-        if let Some(j) = rep.get_mut("plate_optimisation") {
-            j["plates"] = json!(pl.len());
-            j["plates_all_upright"] = json!(up);
-        }
-        if up != pl.len() {
-            log(&format!("plate optimisation: {} plates as posed; all upright would need {up} (with more supports; --keep-upright)", pl.len()));
-        }
-        pl
-    } else {
-        pack_plates(&item.iter().map(|i| (i.0, i.1)).collect::<Vec<_>>(), bx, by)
     };
     for (pi, pl) in plates.iter().enumerate() {
         let mut tris: Vec<Tri> = vec![];
