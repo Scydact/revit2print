@@ -20,6 +20,12 @@ the model about Z to it when an estimate of the layout (same cut planning and pl
 on per-cell footprints, floor cuts included) needs no more plates and pieces than the model as
 exported. Z is never tilted, so floors stay level. The thin-element check measures each
 element across its own footprint rectangle, so panes and railings count as thin at any angle.
+Plate optimisation (`--optimise-plates`, GUI and web "Optimise plates"): each piece prints in the
+pose that needs the fewest supports (overhangs over `--overhang` degrees, default 45; upright unless
+another side down is clearly better and stable), and plates are packed tallest first with a
+max-rects packer that turns pieces 90 degrees in plan. `--keep-upright` ("Lay pieces down" off)
+keeps every piece upright: usually fewer plates, more supports. `parts/` stays in assembly
+position. Code: `core/src/plates.rs`.
 Every run (CLI, GUI, web) also writes `preview.png`: the cleaned model at print size in an
 iso view, the usable bed beside it and a map-style scale bar (real metres and printed mm).
 The web page checks automatically on file load and on every option change, shows that

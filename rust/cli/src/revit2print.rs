@@ -44,6 +44,10 @@ Options
   --dry-run          report only, write no meshes
   --no-exploded      skip the exploded view image
   --no-labels        exploded view without piece labels
+  --optimise-plates  print each piece in the pose that needs the fewest supports (upright
+                     unless clearly better; stable on the bed) and pack plates by height
+  --overhang DEG     overhang limit for --optimise-plates, degrees from vertical (default 45)
+  --keep-upright     with --optimise-plates: no laying down, all upright (fewest plates)
   --no-3mf           skip the 3MF files (plates/plate_NN.3mf and all_plates_orca_bambu.3mf)
   --max-pieces N     refuse a run that needs more pieces than this (default 5000, 0 = no limit)
   --threads N        worker threads (default all cores)
@@ -124,6 +128,9 @@ fn main() {
             "--no-exploded" => o.exploded = false,
             "--no-labels" => o.labels = false,
             "--no-3mf" => o.threemf = false,
+            "--optimise-plates" | "--optimize-plates" => o.optimise_plates = true,
+            "--overhang" => o.overhang_deg = num(val()),
+            "--keep-upright" => o.lay_down = false,
             "--threads" => threads = num(val()) as usize,
             "--seed" => o.seed = num(val()) as u64,
             "--plan-angle" => {

@@ -46,6 +46,14 @@ pub struct Opts {
     /// plan rotation about Z before cutting, degrees: None = auto (align the main walls
     /// with X and Y), Some(0) = off, Some(a) = turn the model by a (counterclockwise)
     pub plan_angle: Option<f64>,
+    /// plate optimisation: each piece printed in the pose that needs the fewest supports
+    /// (upright unless clearly better), plates packed by height with max-rects
+    pub optimise_plates: bool,
+    /// overhang limit for plate optimisation, degrees from vertical
+    pub overhang_deg: f64,
+    /// plate optimisation may lay pieces down (fewer supports); false keeps them all
+    /// upright (fewest plates)
+    pub lay_down: bool,
     pub bed: [f64; 3],
     pub units: String,
     pub margin: f64,
@@ -82,6 +90,9 @@ impl Default for Opts {
             scale_from_file: false,
             preview: true,
             plan_angle: None,
+            optimise_plates: false,
+            overhang_deg: 45.0,
+            lay_down: true,
             bed: BEDS[0].1,
             units: "auto".into(),
             margin: 5.0,
@@ -842,6 +853,9 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
         min: [f64; 3],
         size: [f64; 3],
         plate: usize,
+        /// print pose (plate optimisation) and support areas, mm2: (chosen, upright)
+        pose: crate::plates::Pose,
+        support: (f64, f64),
     }
     let mut parts: Vec<Part> = vec![];
     let mut all: Vec<Tri> = vec![];
@@ -863,28 +877,82 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
             }
         }
         all.extend_from_slice(t);
-        parts.push(Part { name, cell: *c, id, min: lo.map(r1), size: [r1(hi[0] - lo[0]), r1(hi[1] - lo[1]), r1(hi[2] - lo[2])], plate: 0 });
+        parts.push(Part { name, cell: *c, id, min: lo.map(r1), size: [r1(hi[0] - lo[0]), r1(hi[1] - lo[1]), r1(hi[2] - lo[2])], plate: 0,
+            pose: crate::plates::Pose::Upright, support: (0.0, 0.0) });
     }
     sink.put("clean_full.stl", stl_bytes(&all))?;
     drop(all);
 
-    // ---- plates
+    // ---- plates: print triangles (posed when optimising), their min corner and size
+    let mut print_tris: Vec<Vec<Tri>> = vec![];
+    let mut print_box: Vec<([f64; 3], [f64; 3])> = vec![];
+    if o.optimise_plates {
+        let picks: Vec<_> = parts.par_iter().map(|p| {
+            let up = crate::plates::pose_stats(&piece_tris[p.id], crate::plates::Pose::Upright, o.overhang_deg);
+            if o.lay_down { crate::plates::choose_pose(&piece_tris[p.id], [bx, by, bz], o.overhang_deg) } else { (up, up) }
+        }).collect();
+        let (mut n_turned, mut s_up, mut s_best) = (0, 0.0, 0.0);
+        for (p, (best, up)) in parts.iter_mut().zip(&picks) {
+            p.pose = best.pose;
+            p.support = (best.support, up.support);
+            n_turned += (best.pose != crate::plates::Pose::Upright) as usize;
+            s_up += up.support;
+            s_best += best.support;
+        }
+        for p in &parts {
+            let t = crate::plates::posed(&piece_tris[p.id], p.pose);
+            let mut hi = [0f64; 3];
+            for tri in &t {
+                for v in tri {
+                    for k in 0..3 {
+                        hi[k] = hi[k].max(v[k] as f64);
+                    }
+                }
+            }
+            print_box.push(([0.0; 3], hi.map(r1)));
+            print_tris.push(t);
+        }
+        log(&format!("plate optimisation: {n_turned} of {} pieces turned to need less support; overhangs over {} deg: {:.0} cm2 upright, {:.0} cm2 as printed",
+            parts.len(), g(o.overhang_deg), s_up / 100.0, s_best / 100.0));
+        rep.insert("plate_optimisation".into(), json!({"overhang_deg": o.overhang_deg, "lay_down": o.lay_down, "pieces_turned": n_turned,
+            "support_cm2_upright": (s_up / 10.0).round() / 10.0, "support_cm2_printed": (s_best / 10.0).round() / 10.0}));
+    } else {
+        for p in &parts {
+            print_tris.push(piece_tris[p.id].clone());
+            print_box.push((p.min, p.size));
+        }
+    }
     let plate_objs = |parts: &[Part], pl: &[crate::split::Place], plate: usize| -> Vec<crate::threemf::Obj> {
         pl.iter().map(|pc| {
             let p = &parts[pc.piece];
-            crate::threemf::Obj { name: p.name.clone(), tris: &piece_tris[p.id], min: p.min, size: p.size, x: pc.x + o.margin + origin[0], y: pc.y + o.margin + origin[1], rot: pc.rot, plate }
+            let (mn, sz) = print_box[pc.piece];
+            crate::threemf::Obj { name: p.name.clone(), tris: &print_tris[pc.piece], min: mn, size: sz, x: pc.x + o.margin + origin[0], y: pc.y + o.margin + origin[1], rot: pc.rot, plate }
         }).collect()
     };
-    let plates = pack_plates(&parts.iter().map(|p| (p.size[0], p.size[1])).collect::<Vec<_>>(), bx, by);
+    let plates = if o.optimise_plates {
+        let pl = crate::plates::pack_by_height(&print_box.iter().map(|b| (b.1[0], b.1[1], b.1[2])).collect::<Vec<_>>(), bx, by, 5.0);
+        // the same packer with every piece upright, so the support / plates trade-off is visible
+        let up = crate::plates::pack_by_height(&parts.iter().map(|p| (p.size[0], p.size[1], p.size[2])).collect::<Vec<_>>(), bx, by, 5.0).len();
+        if let Some(j) = rep.get_mut("plate_optimisation") {
+            j["plates"] = json!(pl.len());
+            j["plates_all_upright"] = json!(up);
+        }
+        if up != pl.len() {
+            log(&format!("plate optimisation: {} plates as posed; all upright would need {up} (with more supports; --keep-upright)", pl.len()));
+        }
+        pl
+    } else {
+        pack_plates(&parts.iter().map(|p| (p.size[0], p.size[1])).collect::<Vec<_>>(), bx, by)
+    };
     for (pi, pl) in plates.iter().enumerate() {
         let mut tris: Vec<Tri> = vec![];
         for pc in pl {
-            let p = &parts[pc.piece];
+            let (mn, sz) = print_box[pc.piece];
             let (ox, oy) = (pc.x + o.margin + origin[0], pc.y + o.margin + origin[1]);
-            for t in &piece_tris[p.id] {
+            for t in &print_tris[pc.piece] {
                 tris.push(t.map(|v| {
-                    let q = [v[0] as f64 - p.min[0], v[1] as f64 - p.min[1], v[2] as f64 - p.min[2]];
-                    let q = if pc.rot { [q[1], p.size[0] - q[0], q[2]] } else { q };
+                    let q = [v[0] as f64 - mn[0], v[1] as f64 - mn[1], v[2] as f64 - mn[2]];
+                    let q = if pc.rot { [q[1], sz[0] - q[0], q[2]] } else { q };
                     [(q[0] + ox) as f32, (q[1] + oy) as f32, q[2] as f32]
                 }));
             }
@@ -924,6 +992,7 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
     log(&format!("{} pieces on {} plate(s)", parts.len(), plates.len()));
     rep.insert("parts".into(), json!(parts.iter().map(|p| json!({
         "name": p.name, "cell": p.cell, "tris": piece_tris[p.id].len(), "min": p.min, "size": p.size, "plate": p.plate,
+        "print_pose": p.pose.name(), "support_mm2": if o.optimise_plates { json!({"printed": p.support.0.round(), "upright": p.support.1.round()}) } else { Value::Null },
     })).collect::<Vec<_>>()));
 
     // ---- images

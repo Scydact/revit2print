@@ -25,6 +25,8 @@ const H_BED: &str = "A real printer (from OrcaSlicer's profiles) sets the bed si
 const GENERIC: &str = "Generic";
 const H_CUSTOM: &str = "Custom bed: usable width, depth and height in mm.";
 const H_UNITS: &str = "Units of the Revit export. Auto detects them from the floor-to-floor height; set them if the log shows a wrong guess.";
+const H_OPT: &str = "Prints each piece in the pose that needs the fewest supports (overhangs steeper than 45 degrees): upright unless another side down is clearly better and stands stable on the bed. Plates are then packed tallest first, so pieces of similar height share plates, turning pieces 90 degrees in plan to fit more. The parts/ files stay in assembly position.";
+const H_LAY: &str = "With Optimise plates: lets a piece print on its side or upside down when that needs clearly fewer supports. Off: every piece upright, which usually fits more pieces per plate but needs more supports under slabs and roofs.";
 const H_PLAN: &str = "Turns the model about the vertical axis before cutting, so cuts and the bed follow the building's own walls. Empty: auto (main wall direction; kept only if it does not need more pieces). 0: off. A number: degrees counterclockwise. Floors and walls always stay level.";
 const H_FROM: &str = "For an STL that is already a scale model (in mm), its scale: it is scaled back to real size before cleaning and splitting, and kept at that scale unless you set another. Empty: auto, from the file name (e.g. _1-200) or the storey height, when units are auto.";
 const H_MARGIN: &str = "Free space kept in X and Y on each side of a piece for brim or skirt. Default 5.";
@@ -90,6 +92,8 @@ struct App {
     exploded: bool,
     labels: bool,
     threemf: bool,
+    optimise_plates: bool,
+    lay_down: bool,
     floors: usize,
     floor_cut_top: bool,
     log: String,
@@ -129,6 +133,8 @@ impl Default for App {
             exploded: true,
             labels: true,
             threemf: true,
+            optimise_plates: false,
+            lay_down: true,
             floors: 0,
             floor_cut_top: false,
             log: "Pick a Revit STL (or drop it on this window), choose scale and bed, then run Check first to see piece counts per scale.\n".into(),
@@ -164,7 +170,7 @@ impl App {
             "scale": self.scale, "vendor": self.vendor, "printer": self.printer, "bed": self.bed, "custom": self.custom,
             "units": self.units, "margin": self.margin, "threshold": self.threshold, "min_feature": self.min_feature,
             "keep_interior": self.keep_interior, "no_rotate": self.no_rotate, "plan_angle": self.plan_angle, "exploded": self.exploded, "labels": self.labels,
-            "threemf": self.threemf, "floors": self.floors, "floor_cut_top": self.floor_cut_top,
+            "threemf": self.threemf, "optimise_plates": self.optimise_plates, "lay_down": self.lay_down, "floors": self.floors, "floor_cut_top": self.floor_cut_top,
         })
     }
 
@@ -192,6 +198,8 @@ impl App {
         b("exploded", &mut self.exploded);
         b("labels", &mut self.labels);
         b("threemf", &mut self.threemf);
+        b("optimise_plates", &mut self.optimise_plates);
+        b("lay_down", &mut self.lay_down);
         b("floor_cut_top", &mut self.floor_cut_top);
         if let Some(n) = v.get("floors").and_then(|x| x.as_u64()) {
             self.floors = (n as usize).min(3);
@@ -252,6 +260,8 @@ impl App {
             exploded: self.exploded,
             labels: self.labels,
             threemf: self.threemf,
+            optimise_plates: self.optimise_plates,
+            lay_down: self.lay_down,
             floors: self.floors,
             floor_cut_top: self.floor_cut_top,
             printer,
@@ -629,6 +639,8 @@ impl eframe::App for App {
                     ui.checkbox(&mut self.exploded, "Render exploded view").on_hover_text(H_EXPL);
                     ui.add_enabled(self.exploded, egui::Checkbox::new(&mut self.labels, "Label pieces in exploded view")).on_hover_text(H_LBL).on_disabled_hover_text(H_LBL);
                     ui.checkbox(&mut self.threemf, "3MF files").on_hover_text(H_3MF);
+                    ui.checkbox(&mut self.optimise_plates, "Optimise plates").on_hover_text(H_OPT);
+                    ui.add_enabled(self.optimise_plates, egui::Checkbox::new(&mut self.lay_down, "Lay pieces down")).on_hover_text(H_LAY).on_disabled_hover_text(H_LAY);
                 });
             });
             ui.add_space(4.0);

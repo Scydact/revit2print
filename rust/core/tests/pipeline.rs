@@ -221,3 +221,35 @@ fn plan_rotation_undoes_a_turned_house() {
     let given = pipeline::run(load(33.0), "house.stl", &Opts { plan_angle: Some(-33.0), ..o.clone() }, &mut Mem::default(), &mut |_| {}).unwrap();
     assert!(size(&given).iter().zip(&size(&want)).all(|(x, y)| (x - y).abs() < 0.2));
 }
+
+/// Plate optimisation on the test house: every plate stays inside the usable bed, and it
+/// needs no more plates than the plain packer.
+#[test]
+fn optimised_plates_fit_the_bed() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/models/test_house_3storey_mm.stl");
+    let bytes = std::fs::read(path).expect("test model");
+    let load = || pipeline::load(bytes.len() as u64, &mut |f| {
+        f(&bytes);
+        Ok(())
+    }).unwrap();
+    let base = Opts { scale: 25.0, floors: 1, exploded: false, threemf: false, ..Default::default() };
+    let plain = pipeline::run(load(), "house.stl", &base, &mut Mem::default(), &mut |_| {}).unwrap();
+    for lay_down in [true, false] {
+        let mut out = Mem::default();
+        let o = Opts { optimise_plates: true, lay_down, ..base.clone() };
+        let rep = pipeline::run(load(), "house.stl", &o, &mut out, &mut |_| {}).unwrap();
+        assert!(rep["plates"].as_u64() <= plain["plates"].as_u64(), "{} vs {}", rep["plates"], plain["plates"]);
+        assert_eq!(rep["parts"].as_array().unwrap().len(), plain["parts"].as_array().unwrap().len());
+        let bed = rep["bed_mm"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect::<Vec<_>>();
+        for (name, data) in out.0.iter().filter(|(k, _)| k.starts_with("plates/") && k.ends_with(".stl")) {
+            let n = u32::from_le_bytes(data[80..84].try_into().unwrap()) as usize;
+            for i in 0..n {
+                for k in 0..3 {
+                    let o = 84 + 50 * i + 12 + 12 * k;
+                    let p: Vec<f32> = (0..3).map(|j| f32::from_le_bytes(data[o + 4 * j..o + 4 * j + 4].try_into().unwrap())).collect();
+                    assert!(p[0] >= -0.01 && p[0] as f64 <= bed[0] + 0.01 && p[1] >= -0.01 && p[1] as f64 <= bed[1] + 0.01 && p[2] >= -0.01 && p[2] as f64 <= bed[2] + 0.01, "{name}: {p:?}");
+                }
+            }
+        }
+    }
+}

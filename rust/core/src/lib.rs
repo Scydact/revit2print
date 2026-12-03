@@ -7,6 +7,7 @@ pub mod cut;
 pub mod mesh;
 pub mod orient;
 pub mod pipeline;
+pub mod plates;
 pub mod printers;
 pub mod render;
 pub mod split;

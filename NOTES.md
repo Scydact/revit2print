@@ -407,10 +407,37 @@ all-plates file with a full config injected) and an edge-topology script. Refere
   box, so thin parts of a building off the axes were kept): reference 1:75 floors + interior
   drops 4426 elements (was 4376), with or without plan rotation.
 
+## Plate optimisation (2026-12-03)
+Research (Online): build-orientation papers weigh support area or volume, build height,
+stability and surface quality (Matos et al.; Cambridge 2023 multi-criteria paper; Cardiff 2025
+reports 25% less print time from orientation alone). A face needs support when its tilt from
+vertical passes a limit; 45 deg is the common default (Prusa: newer printers up to 75 deg).
+Bridges of about 20 mm print without support (Melbourne fab lab guide). Packing for fit alone
+does not minimise time; grouping similar heights keeps plates even (slicer docs, forums).
+Sources: orca.cardiff.ac.uk/id/eprint/183393, cambridge.org (S2732527X23000305a),
+help.prusa3d.com/article/modeling-with-3d-printing-in-mind_164135,
+ms-kb.msd.unimelb.edu.au/next-lab/3d-printing/design-guidelines,
+admiusa.github.io/2026symposium (paper 38), help.prusa3d.com/article/sequential-printing_124589.
+
+Design (core/src/plates.rs), option --optimise-plates (off by default):
+- Six poses (a side of the piece's box down). Support = projected area of downward faces over
+  the overhang limit, not on the bed, and not covered by an upward face at the same height
+  (touching elements: slab on wall, tabletop on legs; Inferred heuristic). Stable = contact
+  with the bed >= 2% of the footprint (and >= 20 mm2), height <= 4 x the smaller base side.
+  Upright kept unless another pose needs >= 20% and >= 25 mm2 less support.
+- Max-rects packer (best short side fit, 90 deg turns, 5 mm gap), tallest first, first plate
+  with room. --keep-upright: all upright, the same packer.
+- Results (Tested), plates plain -> optimised, support cm2 upright -> printed:
+  reference 1:75: 8 -> 10, 7298 -> 2237 (all upright with the new packer: 6 plates);
+  1:50: 16 -> 16, 16471 -> 5417; 1:75 floors: 24 -> 20, none turned (storeys stand on their
+  slab); 1:50 floors: 53 -> 47, 1991 -> 1824; user scale model floors 26 -> 26; test house
+  1:25 floors 32 -> 32, 123 -> 88. Posed plates manifold in OrcaSlicer, inside the usable bed.
+  Support figures are the geometric estimate; not checked against a slicer's support volume.
+
 ## Queue (user requests, 2026-12-03)
-1. Plate optimisation option: fit as many pieces of similar height on one plate as
-   possible, rotating them when needed. Rotations must be structurally sound and minimise
-   supports (hanging roofs, overhangs, vertical diagonals): research first.
+1. Plate optimisation: done (see "Plate optimisation" above). Possible next steps: score poses
+   by support volume (area x height) instead of area; check against a slicer; part strength
+   (layer direction across thin walls) is not scored yet.
 2. Piece labels on the plate: the part name printed beside each piece on the bed, one layer
    of text, 3MF only (pieces may be too small to emboss). Goes with item 1 (several labelled
    parts per plate).

@@ -121,6 +121,10 @@ if (!self.crossOriginIsolated && "serviceWorker" in navigator && self.isSecureCo
           <span class="hint">Adds exploded.png: the pieces pulled apart, one colour each.</span></div>
         <div><label class="chk"><input type="checkbox" id="lbl" checked> Label pieces</label>
           <span class="hint">Writes piece names (P01, P02...) on the exploded view.</span></div>
+        <div><label class="chk"><input type="checkbox" id="opt"> Optimise plates</label>
+          <span class="hint">Prints each piece in the pose that needs the fewest supports (overhangs steeper than 45 degrees): upright unless another side down is clearly better and stands stable on the bed. Plates are then packed tallest first, so pieces of similar height share plates, and pieces turn 90 degrees in plan to fit more. The parts/ files stay in assembly position.</span></div>
+        <div><label class="chk"><input type="checkbox" id="lay" checked disabled> Lay pieces down</label>
+          <span class="hint">With Optimise plates: lets a piece print on its side or upside down when that needs clearly fewer supports. Off: every piece upright, which usually fits more pieces per plate but needs more supports under slabs and roofs.</span></div>
         <div><label class="chk"><input type="checkbox" id="tmf" checked> 3MF files</label>
           <span class="hint">Adds plates/plate_NN.3mf (one per plate, any slicer). With a real printer also all_plates_orca_bambu.3mf: every plate in one project that opens with that printer's settings in OrcaSlicer or Bambu Studio, split into files of 36 plates when there are more (those slicers crash above 36).</span></div>
       </div>
@@ -228,7 +232,7 @@ function opts(dry) {
   const bed = v === "custom" ? `${$("bw").value}x${$("bd").value}x${$("bh").value}` : printer ? "bambu" : v;
   return { scale: +$("scale").value, from_scale: +$("from").value || 0, scale_from_file: !scaleTouched, bed, printer, units: $("units").value, margin: +$("margin").value, threshold: +$("thr").value,
            min_feature: +$("minf").value, plan_angle: $("pang").value === "" ? "auto" : +$("pang").value, keep_interior: $("keepint").checked, no_rotate: $("norot").checked,
-           dry_run: dry, exploded: $("expl").checked, labels: $("lbl").checked, threemf: $("tmf").checked,
+           dry_run: dry, exploded: $("expl").checked, labels: $("lbl").checked, threemf: $("tmf").checked, optimise_plates: $("opt").checked, lay_down: $("lay").checked,
            floors: +$("floors").value, floor_cut: $("fcut").value };
 }
 const sameOutput = (a, b) => a && b && JSON.stringify({ ...a, dry_run: 0 }) === JSON.stringify({ ...b, dry_run: 0 });
@@ -251,7 +255,8 @@ for (const id of ["scale", "bed", "bw", "bd", "bh", "margin", "thr", "minf", "pa
 $("from").addEventListener("change", onOptionChange);
 $("scale").addEventListener("input", () => { scaleTouched = true; });
 $("floors").addEventListener("change", () => { $("fcut").disabled = $("floors").value === "0"; });
-for (const id of ["expl", "lbl", "tmf"]) $(id).addEventListener("change", markStale);
+for (const id of ["expl", "lbl", "tmf", "opt", "lay"]) $(id).addEventListener("change", markStale);
+$("opt").addEventListener("change", () => { $("lay").disabled = !$("opt").checked; });
 
 function markStale() {
   const n = $("stale");
@@ -344,7 +349,7 @@ function show(r, dry, root, preview, o) {
     <tr><th>Plan rotation</th><td>${planText(rep.plan_rotation)}</td></tr>
     <tr><th>Bed</th><td>${rep.printer ? esc(rep.printer) + ", usable " : "generic "}${(rep.bed_mm || []).join(" x ")} mm</td></tr>
     <tr><th>Elements kept</th><td>${rep.clean.elements_out} of ${rep.clean.elements_in} (${rep.clean.stairs_kept} stairs, ${rep.clean.thin_dropped} too thin)</td></tr>
-    <tr><th>Pieces</th><td><b>${dry ? rep.pieces : `${rep.parts.length} on ${rep.plates} plate(s)`}</b></td></tr>
+    <tr><th>Pieces</th><td><b>${dry ? rep.pieces : `${rep.parts.length} on ${rep.plates} plate(s)`}</b>${rep.plate_optimisation ? `; optimised: ${rep.plate_optimisation.pieces_turned} turned, supports ${rep.plate_optimisation.support_cm2_upright} cm<sup>2</sup> upright, ${rep.plate_optimisation.support_cm2_printed} cm<sup>2</sup> as printed${rep.plate_optimisation.plates_all_upright !== rep.plate_optimisation.plates ? `; all upright: ${rep.plate_optimisation.plates_all_upright} plates` : ""}` : ""}</td></tr>
     <tr><th>Cuts, mm</th><td>${cuts}</td></tr>${rep.floors ? `
     <tr><th>Floors</th><td>${rep.floors.slabs_mm.length} slab(s) found; floor cuts at ${rep.floors.floor_cuts_mm.length ? rep.floors.floor_cuts_mm.join(", ") : "none"} mm (${rep.floors.cut_at})</td></tr>` : ""}</table>
     ${rep.too_many_pieces ? `<p class="hint err">${esc(rep.too_many_pieces)}</p>` : ""}
@@ -372,7 +377,7 @@ function show(r, dry, root, preview, o) {
 $("go").onclick = () => run(false);
 
 // ---- settings: every option is saved in this browser and restored on the next visit
-const SAVED = ["scale", "bed", "bw", "bd", "bh", "units", "margin", "thr", "minf", "pang", "keepint", "norot", "expl", "lbl", "tmf", "floors", "fcut"];
+const SAVED = ["scale", "bed", "bw", "bd", "bh", "units", "margin", "thr", "minf", "pang", "opt", "lay", "keepint", "norot", "expl", "lbl", "tmf", "floors", "fcut"];
 const SKEY = "revit2print-settings-v1";
 let defaults = null;
 const readForm = () => Object.fromEntries(SAVED.map((id) => [id, $(id).type === "checkbox" ? $(id).checked : $(id).value]));
@@ -385,6 +390,7 @@ function applyForm(s) {
   $("custom").style.display = $("bed").value === "custom" ? "flex" : "none";
   $("lbl").disabled = !$("expl").checked;
   $("fcut").disabled = $("floors").value === "0";
+  $("lay").disabled = !$("opt").checked;
 }
 function saveForm() { try { localStorage.setItem(SKEY, JSON.stringify(readForm())); } catch (e) {} }
 for (const id of SAVED) $(id).addEventListener("change", saveForm);
