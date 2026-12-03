@@ -55,7 +55,13 @@ pub struct Opts {
     /// enables all_plates_orca_bambu.3mf. None: generic `bed`, no all-plates file.
     pub printer: Option<String>,
     pub seed: u64,
+    /// refuse a full run whose cut grid has more cells than this (0 = no limit);
+    /// a dry run still reports the count. Guards against e.g. 1:1 on a whole building.
+    pub max_pieces: usize,
 }
+
+/// Default for `Opts::max_pieces`.
+pub const MAX_PIECES: usize = 5000;
 
 impl Default for Opts {
     fn default() -> Self {
@@ -76,6 +82,7 @@ impl Default for Opts {
             floor_cut_top: false,
             printer: None,
             seed: 0,
+            max_pieces: MAX_PIECES,
         }
     }
 }
@@ -187,6 +194,9 @@ pub fn run(m: Mesh, input_name: &str, o: &Opts, sink: &mut dyn Sink, log: &mut d
 
 /// Run on a cached analysis (updated in place if the units option changed).
 pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sink: &mut dyn Sink, log: &mut dyn FnMut(&str)) -> Result<Value, String> {
+    if !(o.scale.is_finite() && o.scale > 0.0) {
+        return Err(format!("scale 1:{} is not valid: use a positive number, e.g. 1 for 1:1 or 75 for 1:75", o.scale));
+    }
     let prn = o.printer.as_deref().map(crate::printers::find).transpose()?;
     let (bed, origin) = match prn {
         Some(p) => {
@@ -468,11 +478,30 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
     let cells: Vec<[usize; 3]> = (0..ncz).flat_map(|iz| (0..ncy).flat_map(move |iy| (0..ncx).map(move |ix| [ix, iy, iz]))).collect();
     let cell_id = |c: [usize; 3]| c[0] + ncx * (c[1] + ncy * c[2]);
     rep.insert("pieces".into(), json!(cells.len()));
+    let too_many = (o.max_pieces > 0 && cells.len() > o.max_pieces).then(|| {
+        let fit = rep["pieces_by_scale"].as_object().and_then(|t| t.iter()
+            .filter(|(_, v)| v.as_u64().is_some_and(|n| n as usize <= o.max_pieces))
+            .min_by(|a, b| a.1.as_u64().cmp(&b.1.as_u64()).reverse())
+            .map(|(k, v)| format!(" At {k} it needs {v}.")));
+        format!("1:{} needs up to {} pieces on this bed (cut grid {ncx} x {ncy} x {ncz}), more than the limit of {}. \
+            Use a bigger scale number for a smaller model.{} (CLI: --max-pieces N raises the limit, 0 = none.)",
+            g(o.scale), cells.len(), o.max_pieces, fit.unwrap_or_default())
+    });
+    if let Some(m) = &too_many {
+        rep.insert("too_many_pieces".into(), json!(m));
+    }
 
     if o.dry_run {
+        if let Some(m) = &too_many {
+            log(&format!("warning: {m}"));
+        }
         sink.put("report.json", report_bytes(&Value::Object(rep.clone())))?;
         log("dry run, report written");
         return Ok(Value::Object(rep));
+    }
+
+    if let Some(m) = too_many {
+        return Err(m);
     }
 
     let tol = 0.05;

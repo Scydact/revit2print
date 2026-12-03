@@ -9,7 +9,7 @@ use r2p_core::render::g;
 use serde_json::Value;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 
 /// Loaded model + exterior analysis, kept between runs on the same file.
@@ -205,9 +205,10 @@ impl App {
         if !stl.is_file() {
             return Err("Choose an existing STL file.".into());
         }
-        let scale = num("Scale", &self.scale)?;
-        if scale <= 0.0 {
-            return Err("Scale must be positive.".into());
+        // "1:75" or "75" both mean 1:75
+        let scale = num("Scale", self.scale.trim().strip_prefix("1:").unwrap_or(&self.scale))?;
+        if !(scale.is_finite() && scale > 0.0) {
+            return Err("Scale must be a positive number, e.g. 1 for 1:1 or 75 for 1:75.".into());
         }
         let printer = (self.vendor != GENERIC).then(|| self.printer.clone());
         let bed_name = if let Some(p) = &printer {
@@ -235,6 +236,7 @@ impl App {
             floor_cut_top: self.floor_cut_top,
             printer,
             seed: 0,
+            ..Opts::default()
         };
         let out = if self.output.trim().is_empty() {
             let stem = stl.file_stem().unwrap_or_default().to_string_lossy().to_string();
@@ -273,10 +275,18 @@ impl App {
         let Some(rx) = &self.rx else { return };
         let mut done = None;
         let mut lines = vec![];
-        while let Ok(m) = rx.try_recv() {
-            match m {
-                Msg::Log(s) => lines.push(s),
-                Msg::Done { out, dry, res } => done = Some((out, dry, res)),
+        loop {
+            match rx.try_recv() {
+                Ok(Msg::Log(s)) => lines.push(s),
+                Ok(Msg::Done { out, dry, res }) => done = Some((out, dry, res)),
+                Err(TryRecvError::Empty) => break,
+                // the worker thread ended without a result (it panicked): unlock the buttons
+                Err(TryRecvError::Disconnected) => {
+                    if done.is_none() {
+                        done = Some((PathBuf::new(), false, Err("the run stopped unexpectedly (internal error); the log above shows how far it got".into())));
+                    }
+                    break;
+                }
             }
         }
         for l in lines {
@@ -357,7 +367,12 @@ fn work(stl: PathBuf, out: PathBuf, o: Opts, dry: bool, tx: Sender<Msg>, ctx: eg
         let md = std::fs::metadata(&stl).map_err(|e| e.to_string())?;
         let size = md.len();
         let key = format!("{}|{size}|{:?}", stl.display(), md.modified().ok());
-        let mut guard = cache.lock().map_err(|_| "cache poisoned".to_string())?;
+        // a run that panicked poisons the lock: drop its half-updated model and go on
+        let mut guard = cache.lock().unwrap_or_else(|e| {
+            let mut g = e.into_inner();
+            *g = None;
+            g
+        });
         let name = stl.file_name().unwrap_or_default().to_string_lossy().to_string();
         if let Some((k, prep)) = guard.as_mut() {
             if *k == key && prep.is_some() {

@@ -93,3 +93,34 @@ fn test_house_split_by_floor() {
     let rep = pipeline::run(load(), "house.stl", &o, &mut Mem::default(), &mut |_| {}).unwrap();
     assert_eq!(rep["cuts_mm"]["z"], serde_json::json!([124.0]));
 }
+
+/// 1:1 is a valid scale: Check reports the piece count, Run refuses past the
+/// piece limit with a message instead of cutting for minutes; bad scales error.
+#[test]
+fn full_size_scale() {
+    let load = || {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/models/test_house_3storey_mm.stl");
+        let bytes = std::fs::read(path).expect("test model");
+        pipeline::load(bytes.len() as u64, &mut |f| {
+            f(&bytes);
+            Ok(())
+        })
+        .unwrap()
+    };
+    let o = Opts { scale: 1.0, dry_run: true, ..Default::default() };
+    let rep = pipeline::run(load(), "house.stl", &o, &mut Mem::default(), &mut |_| {}).unwrap();
+    assert_eq!(rep["scale"], "1:1");
+    assert!(rep["pieces"].as_u64().unwrap() > pipeline::MAX_PIECES as u64);
+    assert!(rep["too_many_pieces"].is_string());
+    let o = Opts { scale: 1.0, ..Default::default() };
+    let e = pipeline::run(load(), "house.stl", &o, &mut Mem::default(), &mut |_| {}).unwrap_err();
+    assert!(e.contains("more than the limit"), "{e}");
+    // 1:10 fits under the limit and runs
+    let o = Opts { scale: 10.0, exploded: false, threemf: false, ..Default::default() };
+    let rep = pipeline::run(load(), "house.stl", &o, &mut Mem::default(), &mut |_| {}).unwrap();
+    assert!(rep["too_many_pieces"].is_null());
+    for bad in [0.0, -5.0, f64::NAN] {
+        let o = Opts { scale: bad, dry_run: true, ..Default::default() };
+        assert!(pipeline::run(load(), "house.stl", &o, &mut Mem::default(), &mut |_| {}).is_err());
+    }
+}

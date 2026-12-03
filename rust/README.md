@@ -49,6 +49,8 @@ cargo test --release -p r2p-core
 CLI options: `--scale --bed --units --margin --threshold --min-feature --keep-interior
 --no-rotate --floors --floor-cut --out --dry-run --no-exploded --no-labels --no-3mf`, plus `--threads N`.
 Split by floor (`--floors`) and real printers (`--printer`, `--list-printers`) are Rust only.
+Any scale > 0 works (`--scale 1` is full size). A Run that needs more than 5000 pieces stops with a
+message before cutting (a Check still reports the count); `--max-pieces N` changes the limit, 0 = none.
 
 The printer list `core/src/printers.json` comes from OrcaSlicer's printer profiles
 (v2.5.3); `tools/gen_printers.py` has the steps to regenerate it. `build_wasm.sh` copies it

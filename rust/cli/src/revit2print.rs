@@ -18,7 +18,7 @@ Usage
   revit2print MODEL.stl --scale 75 [--bed bambu] [options]
 
 Options
-  --scale N          scale denominator, e.g. 75 for 1:75 (required)
+  --scale N          scale denominator, e.g. 75 for 1:75, 1 for full size (required)
   --printer P        real printer from OrcaSlicer's profiles, e.g. 'Bambu Lab P1S' or
                      'Prusa CORE One': bed size from its profile (minus no-go zones), and
                      all_plates_orca_bambu.3mf opens with its presets
@@ -39,6 +39,7 @@ Options
   --no-exploded      skip the exploded view image
   --no-labels        exploded view without piece labels
   --no-3mf           skip the 3MF files (plates/plate_NN.3mf and all_plates_orca_bambu.3mf)
+  --max-pieces N     refuse a run that needs more pieces than this (default 5000, 0 = no limit)
   --threads N        worker threads (default all cores)
 
 Output folder: clean_full.stl, parts/*.stl, plates/plate_NN.stl + .3mf,
@@ -118,6 +119,7 @@ fn main() {
             "--no-3mf" => o.threemf = false,
             "--threads" => threads = num(val()) as usize,
             "--seed" => o.seed = num(val()) as u64,
+            "--max-pieces" => o.max_pieces = num(val()).max(0.0) as usize,
             s if s.starts_with("--") => fail(&format!("unknown option {s}")),
             s => stl = Some(s.to_string()),
         }
@@ -125,8 +127,8 @@ fn main() {
     }
     let stl = stl.unwrap_or_else(|| fail("missing STL file"));
     o.scale = scale.unwrap_or_else(|| fail("--scale is required"));
-    if o.scale <= 0.0 {
-        fail("--scale must be positive");
+    if !(o.scale.is_finite() && o.scale > 0.0) {
+        fail("--scale must be a positive number, e.g. 1 for 1:1 or 75 for 1:75");
     }
     if threads > 0 {
         rayon::ThreadPoolBuilder::new().num_threads(threads).build_global().ok();

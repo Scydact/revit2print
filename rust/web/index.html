@@ -66,8 +66,8 @@ if (!self.crossOriginIsolated && "serviceWorker" in navigator && self.isSecureCo
     <p class="hint">Binary or ASCII STL exported from a Revit 3D view. Do not merge or simplify on export: the tool relies on Revit writing each element as its own block of triangles.</p>
     <input type="file" id="file" accept=".stl,.STL" hidden>
     <div class="grid" style="margin-top:14px">
-      <label>Scale 1:<input id="scale" type="number" value="100" min="1" list="scales">
-        <span class="hint">Architectural scale denominator: 75 means 1:75. A bigger number gives a smaller model and fewer pieces.</span></label>
+      <label>Scale 1:<input id="scale" type="number" value="100" min="0" step="any" list="scales">
+        <span class="hint">Architectural scale denominator: 75 means 1:75, 1 means full size. A bigger number gives a smaller model and fewer pieces.</span></label>
       <datalist id="scales"><option>50</option><option>75</option><option>100</option><option>125</option><option>150</option><option>200</option><option>250</option><option>300</option></datalist>
       <label>Printer<select id="bed">
         <optgroup label="Generic bed (no all-plates 3MF)" id="generic">
@@ -111,6 +111,7 @@ if (!self.crossOriginIsolated && "serviceWorker" in navigator && self.isSecureCo
     <div class="row">
       <button id="check">1. Check (dry run)</button>
       <button id="go" class="pri">2. Clean, scale and split</button>
+      <button id="stop" style="display:none" title="Cancel the running step; the model is read again on the next run">Stop</button>
       <button id="reset" title="Forget the saved settings and go back to the defaults">Reset settings</button>
       <span class="mode" id="mode"></span>
     </div>
@@ -200,34 +201,56 @@ function run(dry, src, preview = false) {
   const bedName = o.printer ? o.printer.replace(/ 0\.\d+ nozzle$/, "").replace(/[^A-Za-z0-9.-]+/g, "-") : o.bed;
   const root = `${name.replace(/\.stl$/i, "")}_print_1-${o.scale}_${bedName}`;
   busy = true; pending = false;
-  for (const b of ["check", "go"]) $(b).disabled = true;
+  setBusy(true);
   if (!preview) {
     $("log").textContent = `=== ${dry ? "Check" : "Run"}: ${name} ===\n`;
     if (!dry) { $("output").style.display = "none"; urls.forEach(URL.revokeObjectURL); urls = []; }
   }
   window.lastResult = null;
+  // every way a run ends (result, error, worker crash, Stop) goes through here once
+  let ended = false;
+  const finish = (err) => {
+    if (ended) return;
+    ended = true;
+    if (err) {
+      $("log").innerHTML += `<span class="err">ERROR: ${esc(err)}</span>\n`;
+      $("live").innerHTML = `<span class="err">${esc(err)}</span>`;
+      window.lastResult = { error: err };
+      // a failed run leaves the module in an unknown state: start a fresh worker next time
+      if (worker) { worker.terminate(); worker = null; }
+      loadedKey = "";
+    }
+    busy = false;
+    setBusy(false);
+    if (pending && !err) onOptionChange();
+  };
+  stopRun = () => finish("stopped");
   worker ??= new Worker("worker.js", { type: "module" });
+  worker.onerror = (e) => { e.preventDefault(); finish(`worker crashed: ${e.message || "out of memory?"}`); };
+  worker.onmessageerror = () => finish("worker sent an unreadable message");
   worker.onmessage = (e) => {
     const d = e.data;
-    if (d.log && !preview) { $("log").textContent += d.log + "\n"; $("log").scrollTop = 1e9; }
-    if (d.error) {
-      $("log").innerHTML += `<span class="err">ERROR: ${esc(d.error)}</span>\n`;
-      if (preview) $("live").innerHTML = `<span class="err">${esc(d.error)}</span>`;
-      window.lastResult = { error: d.error };
-      worker.terminate(); worker = null; loadedKey = "";  // a failed run leaves the module in an unknown state
-    }
-    if (d.done) {
-      loadedKey = keyOf(src); loadedUnits = o.units;
-      show(d.done, dry, root, preview, o);
-    }
-    if (d.error || d.done) {
-      busy = false;
-      for (const b of ["check", "go"]) $(b).disabled = false;
-      if (pending) onOptionChange();
+    try {
+      if (d.log && !preview) { $("log").textContent += d.log + "\n"; $("log").scrollTop = 1e9; }
+      if (d.error) finish(d.error);
+      if (d.done) {
+        loadedKey = keyOf(src); loadedUnits = o.units;
+        show(d.done, dry, root, preview, o);
+        finish();
+      }
+    } catch (x) {
+      finish(`page error: ${x.message || x}`);
     }
   };
   worker.postMessage({ src, name, root, opts: o, forceSt: q.has("st") });
 }
+
+let stopRun = null;
+function setBusy(on) {
+  for (const b of ["check", "go"]) $(b).disabled = on;
+  $("stop").style.display = on ? "" : "none";
+}
+$("stop").onclick = () => stopRun && stopRun();
 
 function show(r, dry, root, preview, o) {
   window.lastResult = { report: r.report, total: r.total, mode: r.mode, memMB: r.memMB, zipBytes: r.zip ? r.zip.length : 0, preview };
@@ -244,6 +267,7 @@ function show(r, dry, root, preview, o) {
     <tr><th>Pieces</th><td><b>${dry ? rep.pieces : `${rep.parts.length} on ${rep.plates} plate(s)`}</b></td></tr>
     <tr><th>Cuts, mm</th><td>${cuts}</td></tr>${rep.floors ? `
     <tr><th>Floors</th><td>${rep.floors.slabs_mm.length} slab(s) found; floor cuts at ${rep.floors.floor_cuts_mm.length ? rep.floors.floor_cuts_mm.join(", ") : "none"} mm (${rep.floors.cut_at})</td></tr>` : ""}</table>
+    ${rep.too_many_pieces ? `<p class="hint err">${esc(rep.too_many_pieces)}</p>` : ""}
     <p class="mode" style="margin:12px 0 4px">Pieces needed per scale (on this bed)</p><div class="scroll"><table><tr>${pbs}</tr></table></div>`;
   $("live").textContent = `Live: change scale, bed or the advanced options and this updates in about ${Math.max(0.1, r.total).toFixed(1)} s. Press 2 to make the print files.`;
   if (preview && !dry) return;
