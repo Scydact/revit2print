@@ -53,7 +53,10 @@ remember your options (Reset settings brings back the defaults).
 | `report.json` | Units, cuts, piece sizes, plate assignment, cut quality check |
 
 Slicing tips: print pieces upright, enable supports for cantilevered slabs and balconies,
-and keep the brim margin at least as wide as any skirt or brim your slicer adds.
+and keep the brim margin at least as wide as any skirt or brim your slicer adds. The
+all-plates project (OrcaSlicer, Bambu Studio) does this per piece: pieces near the bed edge
+get a brim that stays on the bed, labels get no brim or supports, and pieces carrying
+floating slivers get supports.
 
 ## Options
 

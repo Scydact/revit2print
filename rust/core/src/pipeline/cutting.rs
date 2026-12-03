@@ -102,8 +102,11 @@ pub(super) fn cut_pieces(model: Model, mn: &[[f64; 3]], mx: &[[f64; 3]], grid: &
     piece_tris
 }
 
-/// Floating slivers: bodies hanging from the piece above, touching only the cut.
-pub(super) fn slivers(piece_tris: &mut [Vec<Tri>], grid: &Grid, o: &Opts, b: &Bed, rep: &mut Map<String, Value>, log: &mut dyn FnMut(&str)) {
+/// Floating slivers: bodies hanging from the piece above, touching only the cut. Returns the
+/// cell ids of pieces that now carry slivers (attached under them, or kept loose): printed
+/// upright they need supports, which the project 3MF turns on for them.
+pub(super) fn slivers(piece_tris: &mut [Vec<Tri>], grid: &Grid, o: &Opts, b: &Bed, rep: &mut Map<String, Value>, log: &mut dyn FnMut(&str)) -> Vec<usize> {
+    let mut needs = vec![];
     let Bed { bx, by, by_cut, bz, .. } = *b;
     let Grid { edges, whole, lay, nxy, base, .. } = grid;
     let ncz = grid.layers();
@@ -122,6 +125,8 @@ pub(super) fn slivers(piece_tris: &mut [Vec<Tri>], grid: &Grid, o: &Opts, b: &Be
                 }
                 if o.slivers != SliverMode::Keep {
                     piece_tris[id] = rest;
+                } else {
+                    needs.push(id);
                 }
                 found.extend(sl.into_iter().map(|t| (iz, t)));
             }
@@ -165,6 +170,7 @@ pub(super) fn slivers(piece_tris: &mut [Vec<Tri>], grid: &Grid, o: &Opts, b: &Be
                 if fits {
                     piece_tris[id].extend_from_slice(t);
                     attached += 1;
+                    needs.push(id);
                 } else {
                     dropped += 1;
                 }
@@ -175,11 +181,15 @@ pub(super) fn slivers(piece_tris: &mut [Vec<Tri>], grid: &Grid, o: &Opts, b: &Be
                 SliverMode::Drop => format!("all {n} dropped"),
                 SliverMode::Keep => format!("all {n} kept loose: printed upright they start in mid-air"),
             };
-            warn(rep, log, "slivers", &format!("{n} floating sliver(s) under the cuts (up to {:.1} mm tall, {:.1} mm long; beam drops or soffits below a slab): {what}. \
+            needs.sort_unstable();
+            needs.dedup();
+            let sup = if needs.is_empty() { String::new() } else { format!(" The {} piece(s) carrying them need supports: the 3MF project turns supports on for them.", needs.len()) };
+            warn(rep, log, "slivers", &format!("{n} floating sliver(s) under the cuts (up to {:.1} mm tall, {:.1} mm long; beam drops or soffits below a slab): {what}.{sup} \
                 Setting: Floating slivers (CLI --slivers attach|drop|keep)", max_h, max_w));
             rep.insert("slivers".into(), json!({"found": n, "mode": o.slivers.name(), "attached": attached,
                 "dropped": if o.slivers == SliverMode::Drop { n } else { dropped }, "kept": if o.slivers == SliverMode::Keep { n } else { 0 },
                 "max_height_mm": r1(max_h), "max_length_mm": r1(max_w)}));
         }
     }
+    needs
 }

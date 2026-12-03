@@ -32,6 +32,9 @@ pub struct Obj<'a> {
     pub rot: bool,
     /// 1-based plate number
     pub plate: usize,
+    /// per-object slicer settings for the project file (Orca / Bambu config keys, e.g.
+    /// brim_type, brim_width, enable_support); empty: the printer preset's values
+    pub settings: Vec<(&'static str, String)>,
 }
 
 /// Indexed mesh in local coordinates (min corner at the origin, rotation applied).
@@ -66,6 +69,11 @@ fn mesh_xml(out: &mut String, v: &[[f32; 3]], t: &[[u32; 3]], indent: &str) {
         let _ = writeln!(out, "{indent}  <triangle v1=\"{}\" v2=\"{}\" v3=\"{}\"/>", f[0], f[1], f[2]);
     }
     let _ = writeln!(out, "{indent} </triangles>\n{indent}</mesh>");
+}
+
+/// Per-object settings as model_settings.config metadata lines.
+fn settings_xml(o: &Obj) -> String {
+    o.settings.iter().map(|(k, v)| format!("    <metadata key=\"{k}\" value=\"{}\"/>\n", esc(v))).collect()
 }
 
 fn esc(s: &str) -> String {
@@ -188,7 +196,8 @@ pub fn project_3mf(objs: &[Obj], n_plates: usize, first: usize, printer: &Printe
         let (ox, oy) = plate_offset(o.plate, n_plates, bed);
         let _ = writeln!(build, "  <item objectid=\"{obj_id}\" p:UUID=\"{}\" transform=\"1 0 0 0 1 0 0 0 1 {} {} 0\" printable=\"1\"/>", uuid(0xb1, k), (ox + o.x) as f32, (oy + o.y) as f32);
         let name = esc(&o.name);
-        let _ = writeln!(cfg, "  <object id=\"{obj_id}\">\n    <metadata key=\"name\" value=\"{name}\"/>\n    <metadata key=\"extruder\" value=\"1\"/>\n    <part id=\"{mesh_id}\" subtype=\"normal_part\">\n      <metadata key=\"name\" value=\"{name}\"/>\n      <metadata key=\"matrix\" value=\"1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1\"/>\n    </part>\n  </object>");
+        let set = settings_xml(o);
+        let _ = writeln!(cfg, "  <object id=\"{obj_id}\">\n    <metadata key=\"name\" value=\"{name}\"/>\n    <metadata key=\"extruder\" value=\"1\"/>\n{set}    <part id=\"{mesh_id}\" subtype=\"normal_part\">\n      <metadata key=\"name\" value=\"{name}\"/>\n      <metadata key=\"matrix\" value=\"1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1\"/>\n    </part>\n  </object>");
     }
     for p in 1..=n_plates {
         let _ = writeln!(cfg, "  <plate>\n    <metadata key=\"plater_id\" value=\"{p}\"/>\n    <metadata key=\"plater_name\" value=\"Plate {}\"/>\n    <metadata key=\"locked\" value=\"false\"/>", first + p - 1);
@@ -224,7 +233,7 @@ mod tests {
     #[test]
     fn project_config_names_printer_presets() {
         let tris = [[[0f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]];
-        let o = super::Obj { name: "P01".into(), tris: &tris, min: [0.0; 3], size: [1.0, 1.0, 0.0], x: 5.0, y: 5.0, rot: false, plate: 1 };
+        let o = super::Obj { name: "P01".into(), tris: &tris, min: [0.0; 3], size: [1.0, 1.0, 0.0], x: 5.0, y: 5.0, rot: false, plate: 1, settings: vec![("brim_type", "no_brim".into())] };
         let p = crate::printers::find("Bambu Lab P1S").unwrap();
         let c: serde_json::Value = serde_json::from_str(&super::project_config(p)).unwrap();
         assert_eq!(c["printer_settings_id"], "Bambu Lab P1S 0.4 nozzle");
@@ -233,5 +242,8 @@ mod tests {
         let z = super::project_3mf(std::slice::from_ref(&o), 1, 1, p, "t");
         let n = b"Metadata/project_settings.config";
         assert!(z.windows(n.len()).any(|w| w == n));
+        // per-object settings land in the object's entry of model_settings.config
+        let cfg = super::settings_xml(&o);
+        assert!(cfg.contains("<metadata key=\"brim_type\" value=\"no_brim\"/>"), "{cfg}");
     }
 }

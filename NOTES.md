@@ -582,6 +582,29 @@ Design (core/src/plates.rs), option --optimise-plates (off by default):
   output.rs placement of labels (place closure) still mixes rotation cases, a candidate for
   baking rotation into the printed geometry when the 3MF per-object settings change it.
 
+## Per-object slicer settings in the project 3MF (2026-12-03)
+- Metadata/model_settings.config, object metadata (Orca/Bambu config keys):
+  - pieces within 10 mm of the usable bed edge: brim_type outer_only, brim_width = distance
+    minus 0.5 mm (at most 5), or no_brim when that is under 1 mm; others keep the preset's
+    auto brim. Why 10: Orca 2.5.3 auto brim was about 10 mm wide on the 188 mm tall test
+    house piece (Tested), so 5 mm was not a safe reach.
+  - labels: brim_type no_brim, enable_support 0.
+  - pieces carrying floating slivers (attached under them, or kept): enable_support 1.
+    Without it Orca refuses the piece ("empty first layer ... enable supports"; d8 P09).
+  - those pieces get no plate label: with supports on, Orca reported G-code conflicts
+    between the label and the piece even with the label 7.8 mm away (Tested; labels on
+    other pieces are fine). Labels warning says how many and why.
+- Orca CLI facts found on the way (Tested, OrcaSlicer 2.5.3 flatpak):
+  - P1S preset extruder_offset 0x2: G-code Y = plate Y - 2. Not a placement error.
+  - `--arrange` defaults to auto; pass `--arrange 0` when checking placements. Real pieces
+    were not moved either way; a lone 20 mm cube was (y +14 mm).
+  - result.json error_string has the reason when a slice fails; the CLI log does not
+    name conflicting objects.
+- Tested: every plate sliced in Orca with --arrange 0: d8 1:250 floors (5/5), 1:200 floors
+  (13/13), test house 1:50 with labels (3/3), reference 1:75 floors (20/20). Brims on all
+  40 plates that have one stay on the bed (closest 0.78 mm from the edge, none in the
+  cutter corner). Before: d8 did not slice (empty first layer / G-code conflicts).
+
 ## Queue (user requests, 2026-12-03)
 1. Plate optimisation: done (see "Plate optimisation" above). Possible next steps: score poses
    by support volume (area x height) instead of area; check against a slicer; part strength

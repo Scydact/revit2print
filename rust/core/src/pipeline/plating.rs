@@ -87,6 +87,11 @@ pub(super) fn plates(parts: &mut [Part], piece_tris: &[Vec<Tri>], grid: &Grid, o
         if !(o.plate_labels && o.threemf) {
             return None;
         }
+        // a piece printed with supports (it carries floating slivers) gets no label: Orca
+        // finds G-code conflicts between its supports and a label even 8 mm away (Tested)
+        if p.needs_support {
+            return None;
+        }
         let (t, ls) = label_tris(p.name.split('_').next().unwrap());
         if let Some((sx, sy, turned)) = crate::plates::label_spot(pt, ls) {
             if !turned {
@@ -107,7 +112,14 @@ pub(super) fn plates(parts: &mut [Part], piece_tris: &[Vec<Tri>], grid: &Grid, o
         log(&format!("plate labels: {n} of {} pieces labelled on the plate (3MF), {inside} inside the piece's own box, {} in a strip in front{}", parts.len(), n - inside,
             if n < parts.len() { "; the others leave no room for a label" } else { "" }));
         if n < parts.len() {
-            warn(rep, log, "labels", &format!("{} of {} pieces get no plate label: no free spot in their box and no room for a strip in front", parts.len() - n, parts.len()));
+            let sup = parts.iter().filter(|p| p.needs_support).count();
+            let room = "no free spot in their box and no room for a strip in front";
+            let why = match sup {
+                0 => format!(": {room}"),
+                s if s == parts.len() - n => ": they print with supports, which would clash with a label".to_string(),
+                s => format!(" ({s} print with supports, which would clash with a label; the others have {room})"),
+            };
+            warn(rep, log, "labels", &format!("{} of {} pieces get no plate label{why}", parts.len() - n, parts.len()));
         }
         rep.insert("plate_labels".into(), json!({"labelled": n, "pieces": parts.len(), "inside": inside}));
     }

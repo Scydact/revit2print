@@ -15,10 +15,12 @@ pub(super) struct Part {
     /// print pose (plate optimisation) and support areas, mm2: (chosen, upright)
     pub pose: crate::plates::Pose,
     pub support: (f64, f64),
+    /// carries floating slivers: the project 3MF turns supports on for it
+    pub needs_support: bool,
 }
 
 /// parts/*.stl and clean_full.stl, and the parts list.
-pub(super) fn write_parts(piece_tris: &[Vec<Tri>], grid: &Grid, sink: &mut dyn Sink) -> Result<Vec<Part>, String> {
+pub(super) fn write_parts(piece_tris: &[Vec<Tri>], grid: &Grid, needs_support: &[usize], sink: &mut dyn Sink) -> Result<Vec<Part>, String> {
     let cells = &grid.cells;
     let cell_id = |c: [usize; 3]| grid.id(c);
     let mut parts: Vec<Part> = vec![];
@@ -42,7 +44,7 @@ pub(super) fn write_parts(piece_tris: &[Vec<Tri>], grid: &Grid, sink: &mut dyn S
         }
         all.extend_from_slice(t);
         parts.push(Part { name, cell: *c, id, min: lo.map(r1), size: [r1(hi[0] - lo[0]), r1(hi[1] - lo[1]), r1(hi[2] - lo[2])], plate: 0,
-            pose: crate::plates::Pose::Upright, support: (0.0, 0.0) });
+            pose: crate::plates::Pose::Upright, support: (0.0, 0.0), needs_support: needs_support.contains(&id) });
     }
     sink.put("clean_full.stl", stl_bytes(&all))?;
     drop(all);
@@ -85,10 +87,14 @@ pub(super) fn write_plates(layout: Layout, parts: &mut [Part], piece_tris: &[Vec
             let (mn, sz) = print_box[pc.piece];
             let ((px, py), lab) = place(pc);
             let ((px, py), lab) = ((px + sh.0, py + sh.1), lab.map(|(lx, ly)| (lx + sh.0, ly + sh.1)));
-            let mut v = vec![crate::threemf::Obj { name: p.name.clone(), tris: &print_tris[pc.piece], min: mn, size: sz, x: px, y: py, rot: pc.rot, plate }];
+            let (w, d) = if pc.rot { (sz[1], sz[0]) } else { (sz[0], sz[1]) };
+            let mut v = vec![crate::threemf::Obj { name: p.name.clone(), tris: &print_tris[pc.piece], min: mn, size: sz, x: px, y: py, rot: pc.rot, plate,
+                settings: piece_settings(edge_distance([px, py], [w, d], bed, origin), p.needs_support) }];
             if let (Some((lx, ly)), Some(l)) = (lab, &labels[pc.piece]) {
+                // one layer of text: no brim, nothing to support
                 v.push(crate::threemf::Obj { name: format!("{} label", p.name.split('_').next().unwrap()), tris: &l.tris, min: [0.0; 3],
-                    size: [l.size[0], l.size[1], crate::plates::LABEL_H], x: lx, y: ly, rot: pc.rot, plate });
+                    size: [l.size[0], l.size[1], crate::plates::LABEL_H], x: lx, y: ly, rot: pc.rot, plate,
+                    settings: vec![("brim_type", "no_brim".into()), ("enable_support", "0".into())] });
             }
             v
         }).collect()
@@ -149,9 +155,10 @@ pub(super) fn write_plates(layout: Layout, parts: &mut [Part], piece_tris: &[Vec
     if !edge.is_empty() {
         let min = edge.iter().map(|e| e.1).fold(f64::MAX, f64::min).max(0.0);
         let list: Vec<String> = edge.iter().map(|e| e.0.to_string()).collect();
-        let m = format!("pieces on {} of {} plates (plate {}) come within {:.1} mm of the bed edge: in the slicer use a brim \
-            of at most {:.1} mm, or none, or set the brim margin to {} mm (CLI --margin {}), which may split more pieces",
-            edge.len(), plates.len(), list.join(", "), min, min, g(EDGE_SAFE), g(EDGE_SAFE));
+        let m = format!("pieces on {} of {} plates (plate {}) come within {:.1} mm of the bed edge: the 3MF files set \
+            a narrower brim for them (at most {:.1} mm); in another slicer keep the brim that narrow, or set the brim margin \
+            to {} mm (CLI --margin {}), which may split more pieces",
+            edge.len(), plates.len(), list.join(", "), min, (min - 0.5).max(0.0), g(EDGE_SAFE), g(EDGE_SAFE));
         warn(rep, log, "brim", &m);
         rep.insert("edge_warning".into(), json!({"plates": edge.iter().map(|e| e.0).collect::<Vec<_>>(), "min_edge_mm": r1(min), "message": m}));
     }
@@ -186,6 +193,42 @@ pub(super) fn write_plates(layout: Layout, parts: &mut [Part], piece_tris: &[Vec
     Ok(())
 }
 
+/// Distance (mm) from a footprint at `at` of size `wd` to the edge of the usable bed.
+fn edge_distance(at: [f64; 2], wd: [f64; 2], bed: [f64; 3], origin: [f64; 2]) -> f64 {
+    (at[0] - origin[0]).min(at[1] - origin[1]).min(origin[0] + bed[0] - at[0] - wd[0]).min(origin[1] + bed[1] - at[1] - wd[1])
+}
+
+/// How far the printer preset's auto brim can reach, mm: OrcaSlicer 2.5.3 gave a 188 mm tall
+/// piece a brim of about 10 mm (Tested, Bambu Lab P1S preset).
+const AUTO_BRIM_REACH: f64 = 10.0;
+/// Width of the brim set for a piece near the edge, at most (Orca's default brim width), mm.
+const BRIM_MAX: f64 = 5.0;
+
+/// Per-object settings for a piece: brim by its distance to the edge, supports on when it
+/// carries floating slivers.
+fn piece_settings(e: f64, support: bool) -> Vec<(&'static str, String)> {
+    let mut s = brim_settings(e);
+    if support {
+        s.push(("enable_support", "1".into()));
+    }
+    s
+}
+
+/// Per-object brim for a piece `e` mm from the bed edge: none set (the preset's auto brim)
+/// when even a wide auto brim stays on the bed; else an outer brim up to BRIM_MAX that
+/// stays 0.5 mm inside the bed, or no brim when that would be under 1 mm.
+fn brim_settings(e: f64) -> Vec<(&'static str, String)> {
+    if e >= AUTO_BRIM_REACH {
+        return vec![];
+    }
+    let w = (((e - 0.5) * 10.0).floor() / 10.0).min(BRIM_MAX);
+    if w < 1.0 {
+        vec![("brim_type", "no_brim".into())]
+    } else {
+        vec![("brim_type", "outer_only".into()), ("brim_width", render::g(w))]
+    }
+}
+
 /// assembly.png and exploded.png.
 pub(super) fn write_images(parts: &[Part], piece_tris: &[Vec<Tri>], size: [f64; 3], o: &Opts, sink: &mut dyn Sink, log: &mut dyn FnMut(&str)) -> Result<(), String> {
     let views: Vec<PieceView> = parts.iter().map(|p| PieceView {
@@ -202,4 +245,22 @@ pub(super) fn write_images(parts: &[Part], piece_tris: &[Vec<Tri>], size: [f64; 
         log("exploded view: exploded.png");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn brim_fits_the_space_to_the_edge() {
+        // room for any auto brim: the preset decides
+        assert!(brim_settings(12.0).is_empty());
+        // near the edge: an outer brim 0.5 mm short of it, at most BRIM_MAX
+        assert_eq!(brim_settings(3.2), vec![("brim_type", "outer_only".to_string()), ("brim_width", "2.7".to_string())]);
+        assert_eq!(brim_settings(8.0)[1].1, "5");
+        // under 1 mm of brim: none
+        assert_eq!(brim_settings(1.2), vec![("brim_type", "no_brim".to_string())]);
+        // supports on for a piece carrying slivers
+        assert!(piece_settings(12.0, true).contains(&("enable_support", "1".to_string())));
+    }
 }

@@ -159,8 +159,8 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
         return Ok(rep);
     }
     let mut piece_tris = cutting::cut_pieces(model, &mn, &mx, &grid, &mut rep, log);
-    cutting::slivers(&mut piece_tris, &grid, o, &b, &mut rep, log);
-    let mut parts = output::write_parts(&piece_tris, &grid, sink)?;
+    let needs_support = cutting::slivers(&mut piece_tris, &grid, o, &b, &mut rep, log);
+    let mut parts = output::write_parts(&piece_tris, &grid, &needs_support, sink)?;
     let lay = plating::plates(&mut parts, &piece_tris, &grid, o, &b, &mut rep, log);
     output::write_plates(lay, &mut parts, &piece_tris, &grid, o, &b, prn, input_name, &mut rep, sink, log)?;
     output::write_images(&parts, &piece_tris, placed.size, o, sink, log)?;
