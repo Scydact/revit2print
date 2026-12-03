@@ -125,25 +125,54 @@ fn full_size_scale() {
     }
 }
 
-/// A file already at print size (mm): units "print" keeps it as is whatever the scale.
+/// A scale model (the test house at 1:100, in mm): scaled back to real size, so
+/// the 1:100 file and the real export give the same floors and pieces.
 #[test]
-fn already_scaled_file() {
-    // the test house shrunk to 1:100 print size: 202.5 x 124.25 x 94 mm
+fn scale_model_file() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/models/test_house_3storey_mm.stl");
     let bytes = std::fs::read(path).expect("test model");
-    let load = || {
+    let load = |k: f32| {
         let mut m = pipeline::load(bytes.len() as u64, &mut |f| {
             f(&bytes);
             Ok(())
         })
         .unwrap();
-        m.scale(0.01);
+        m.scale(k);
         m
     };
-    let o = Opts { scale: 75.0, units: "print".into(), keep_interior: true, dry_run: true, ..Default::default() };
-    let rep = pipeline::run(load(), "house.stl", &o, &mut Mem::default(), &mut |_| {}).unwrap();
-    assert_eq!(rep["scale"], "1:1");
+    let real = Opts { scale: 50.0, floors: 1, dry_run: true, ..Default::default() };
+    let want = pipeline::run(load(1.0), "house.stl", &real, &mut Mem::default(), &mut |_| {}).unwrap();
+    // given scale; scale 0 = keep the file's own
+    let o = Opts { scale: 0.0, from_scale: 100.0, floors: 1, dry_run: true, ..Default::default() };
+    let rep = pipeline::run(load(0.01), "house.stl", &o, &mut Mem::default(), &mut |_| {}).unwrap();
+    assert_eq!(rep["scale"], "1:100");
+    assert_eq!(rep["from_scale"], 100);
     let sz: Vec<f64> = rep["model_size_mm"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
     assert!((sz.iter().cloned().fold(0.0, f64::max) - 202.5).abs() < 0.5, "{sz:?}");
-    assert_eq!(rep["pieces"], 1);
+    // resized to 1:50: same as the real export at 1:50, floors included
+    let o = Opts { scale: 50.0, from_scale: 100.0, ..real.clone() };
+    let rep = pipeline::run(load(0.01), "house.stl", &o, &mut Mem::default(), &mut |_| {}).unwrap();
+    assert_eq!(rep["pieces"], want["pieces"]);
+    assert_eq!(rep["floors"]["floor_cuts_mm"], want["floors"]["floor_cuts_mm"]);
+    assert_eq!(rep["clean"]["elements_out"], want["clean"]["elements_out"]);
+    // auto: scale read from the file name; UIs keep it while the user has not set one
+    let o = Opts { scale: 75.0, scale_from_file: true, floors: 1, dry_run: true, ..Default::default() };
+    let rep = pipeline::run(load(0.01), "house_1-100.stl", &o, &mut Mem::default(), &mut |_| {}).unwrap();
+    assert_eq!(rep["from_scale"], 100);
+    assert_eq!(rep["scale"], "1:100");
+    // auto from the storey height (3 m storeys at 1:100 = 30 mm -> 3.5 m guess -> 1:125 nearest)
+    let rep = pipeline::run(load(0.01), "house.stl", &Opts { scale: 0.0, dry_run: true, ..Default::default() }, &mut Mem::default(), &mut |_| {}).unwrap();
+    assert!(rep["from_scale"].as_f64().is_some(), "{}", rep["units"]);
+    // a real export with no scale is an error, not a guess
+    assert!(pipeline::run(load(1.0), "house.stl", &Opts { scale: 0.0, dry_run: true, ..Default::default() }, &mut Mem::default(), &mut |_| {}).is_err());
+}
+
+#[test]
+fn scale_from_name() {
+    use r2p_core::mesh::scale_from_name;
+    assert_eq!(scale_from_name("block_a_1-200.stl"), Some(200.0));
+    assert_eq!(scale_from_name("model 1:75"), Some(75.0));
+    assert_eq!(scale_from_name("tower_1_100_v2.stl"), Some(100.0));
+    assert_eq!(scale_from_name("house.stl"), None);
+    assert_eq!(scale_from_name("x11-200.stl"), None);
 }

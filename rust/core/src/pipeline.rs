@@ -34,7 +34,13 @@ pub fn parse_bed(s: &str) -> Result<[f64; 3], String> {
 
 #[derive(Clone, Debug)]
 pub struct Opts {
+    /// output scale denominator; 0 = the scale the file is already at (see from_scale)
     pub scale: f64,
+    /// the STL is already a scale model in mm at 1:N: it is scaled back to real size
+    /// first, so every step works on the real building. 0 = detect (units auto only).
+    pub from_scale: f64,
+    /// UIs: the user has not set a scale for this file, so a scale model keeps its own
+    pub scale_from_file: bool,
     pub bed: [f64; 3],
     pub units: String,
     pub margin: f64,
@@ -67,6 +73,8 @@ impl Default for Opts {
     fn default() -> Self {
         Opts {
             scale: 100.0,
+            from_scale: 0.0,
+            scale_from_file: false,
             bed: BEDS[0].1,
             units: "auto".into(),
             margin: 5.0,
@@ -134,43 +142,60 @@ pub struct Prepared {
     pub starts: Vec<u32>,
     pub stairs: Vec<u32>,
     pub scores: Option<Vec<f32>>,
-    /// units option this analysis was made for ("auto", "m", ...)
+    /// units and from-scale options this analysis was made for ("auto", "m", ...; 0 = detect)
     pub units_opt: String,
+    pub from_opt: f64,
     pub unit: String,
     pub why: String,
+    /// the file was a scale model at 1:from_scale (0: a real-size export)
+    pub from_scale: f64,
     factor: f64,
     seed: u64,
 }
 
 impl Prepared {
     /// Weld result in export units -> metres, elements, stairs (no visibility yet).
-    pub fn new(mut m: Mesh, units_opt: &str, seed: u64, log: &mut dyn FnMut(&str)) -> Result<Prepared, String> {
+    /// `from_opt` > 0: the file is a scale model in mm at 1:from_opt. `name` (file
+    /// name) can carry that scale ("..._1-200.stl") for the auto guess.
+    pub fn new(mut m: Mesh, units_opt: &str, from_opt: f64, name: &str, seed: u64, log: &mut dyn FnMut(&str)) -> Result<Prepared, String> {
         if m.f.is_empty() {
             return Err("the STL has no triangles".into());
         }
+        if !(from_opt.is_finite() && from_opt >= 0.0) {
+            return Err(format!("file scale 1:{from_opt} is not valid"));
+        }
         log(&format!("triangles {}", m.f.len()));
-        let (unit, why) = if units_opt == "auto" {
-            let (u, w) = detect_units(&m);
-            (u.to_string(), w)
+        let (unit, why, from_scale) = if from_opt > 0.0 {
+            ("mm".to_string(), format!("given: a model already at print size, 1:{}", g(from_opt)), from_opt)
+        } else if units_opt == "auto" {
+            match guess_units(&m, name) {
+                Guess::Unit(u, w) => (u.to_string(), w, 0.0),
+                Guess::Prescaled(k, w) => ("mm".to_string(), w, k),
+            }
         } else {
             unit_factor(units_opt).ok_or(format!("unknown units {units_opt}"))?;
-            (units_opt.to_string(), "given".to_string())
+            (units_opt.to_string(), "given".to_string(), 0.0)
         };
-        let factor = unit_factor(&unit).unwrap();
+        // a scale model is scaled back to the real building: every later step
+        // (stairs, exterior, thin elements, floors) then works in real metres
+        let factor = unit_factor(&unit).unwrap() * if from_scale > 0.0 { from_scale } else { 1.0 };
         m.scale(factor as f32);
         log(&format!("units: {unit} ({why})"));
+        if from_scale > 0.0 {
+            log(&format!("scale model at 1:{}: scaled back to real size", g(from_scale)));
+        }
         let starts = split_elements(&m);
         log(&format!("elements {}", starts.len() - 1));
         let stairs = find_stairs(&m, &starts);
-        Ok(Prepared { mesh: m, starts, stairs, scores: None, units_opt: units_opt.to_string(), unit, why, factor, seed })
+        Ok(Prepared { mesh: m, starts, stairs, scores: None, units_opt: units_opt.to_string(), from_opt, unit, why, from_scale, factor, seed })
     }
 
-    /// Redo the analysis for another units choice (mesh is scaled back to export units first).
-    fn change_units(self, units_opt: &str, log: &mut dyn FnMut(&str)) -> Result<Prepared, String> {
+    /// Redo the analysis for another units or file-scale choice (mesh is scaled back to export units first).
+    fn change_units(self, units_opt: &str, from_opt: f64, name: &str, log: &mut dyn FnMut(&str)) -> Result<Prepared, String> {
         let mut m = self.mesh;
         m.scale((1.0 / self.factor) as f32);
-        log("export units changed: redoing the analysis");
-        Prepared::new(m, units_opt, self.seed, log)
+        log("export units or file scale changed: redoing the analysis");
+        Prepared::new(m, units_opt, from_opt, name, self.seed, log)
     }
 
     /// Visibility scores, computed on first use and kept.
@@ -188,13 +213,13 @@ impl Prepared {
 /// Run everything on a welded mesh in its export units.
 /// `log` gets one human-readable line per step.
 pub fn run(m: Mesh, input_name: &str, o: &Opts, sink: &mut dyn Sink, log: &mut dyn FnMut(&str)) -> Result<Value, String> {
-    let mut p = Some(Prepared::new(m, &o.units, o.seed, log)?);
+    let mut p = Some(Prepared::new(m, &o.units, o.from_scale, input_name, o.seed, log)?);
     run_prepared(&mut p, input_name, o, sink, log)
 }
 
 /// Run on a cached analysis (updated in place if the units option changed).
 pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sink: &mut dyn Sink, log: &mut dyn FnMut(&str)) -> Result<Value, String> {
-    if !(o.scale.is_finite() && o.scale > 0.0) {
+    if !(o.scale.is_finite() && o.scale >= 0.0) {
         return Err(format!("scale 1:{} is not valid: use a positive number, e.g. 1 for 1:1 or 75 for 1:75", o.scale));
     }
     let prn = o.printer.as_deref().map(crate::printers::find).transpose()?;
@@ -210,17 +235,25 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
     if bx <= 10.0 || by <= 10.0 {
         return Err("bed minus margins is too small".into());
     }
-    if prep.as_ref().is_some_and(|p| p.units_opt != o.units) {
+    if prep.as_ref().is_some_and(|p| p.units_opt != o.units || p.from_opt != o.from_scale) {
         let p = prep.take().unwrap();
-        *prep = Some(p.change_units(&o.units, log)?);
+        *prep = Some(p.change_units(&o.units, o.from_scale, input_name, log)?);
     }
     let p = prep.as_mut().ok_or("load the STL first")?;
-    // a file already at print size is not scaled again
-    let fixed;
-    let o = if p.unit == "print" && o.scale != 1.0 {
-        log(&format!("the file is already at print size: scale fixed at 1:1 (1:{} ignored)", g(o.scale)));
-        fixed = Opts { scale: 1.0, ..o.clone() };
-        &fixed
+    // scale 0 = keep the size of a scale model
+    let resolved;
+    let o = if o.scale == 0.0 || p.from_scale > 0.0 {
+        let sc = if o.scale > 0.0 && !(o.scale_from_file && p.from_scale > 0.0) { o.scale } else { p.from_scale };
+        if sc <= 0.0 {
+            return Err("choose a scale: the file is a real-size export, not a scale model".into());
+        }
+        if p.from_scale > 0.0 {
+            let r = p.from_scale / sc;
+            log(&format!("file at 1:{}, output at 1:{}: {}", g(p.from_scale), g(sc),
+                if (r - 1.0).abs() < 1e-9 { "same size".to_string() } else { format!("{} x its size", g((r * 1000.0).round() / 1000.0)) }));
+        }
+        resolved = Opts { scale: sc, ..o.clone() };
+        &resolved
     } else {
         o
     };
@@ -235,6 +268,9 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
     rep.insert("margin_mm".into(), json!(o.margin));
     rep.insert("engine".into(), json!(format!("rust {}", env!("CARGO_PKG_VERSION"))));
     rep.insert("units".into(), json!({"unit": p.unit, "reason": p.why}));
+    if p.from_scale > 0.0 {
+        rep.insert("from_scale".into(), json!(num(p.from_scale)));
+    }
     let nc = p.starts.len() - 1;
 
     // ---- 1. clean
@@ -254,8 +290,8 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
     // floor mode: storey levels from the whole model (metres), and floor slabs kept even when hidden
     let pt_m = |v: u32| m.p[v as usize].map(|x| x as f64);
     let slabs_m = if o.floors > 0 {
-        let (lo, hi) = m.bounds();
-        let foot = ((hi[0] - lo[0]) * (hi[1] - lo[1])) as f64;
+        // plan footprint, not the bounding box: towers or an L plan still find their floors
+        let foot = crate::mesh::plan_area(m);
         let sl = find_slabs(&pt_m, &m.f, foot, 1.0);
         let is_slab = slab_elements(&pt_m, &m.f, starts, &sl, foot, 1.0);
         let mut n = 0;
@@ -416,8 +452,7 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
         None
     };
 
-    // other scales mean nothing for a file already at print size
-    let mut scales = if p.unit == "print" { vec![] } else { vec![50.0, 75.0, 100.0, 125.0, 150.0, 200.0, 250.0, 300.0] };
+    let mut scales = vec![50.0, 75.0, 100.0, 125.0, 150.0, 200.0, 250.0, 300.0];
     if !scales.contains(&o.scale) {
         scales.push(o.scale);
     }
@@ -446,8 +481,8 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
         let fit = tbl.iter().filter(|(_, v)| v.as_u64().is_some_and(|n| n as usize <= o.max_pieces))
             .max_by_key(|(_, v)| v.as_u64()).map(|(k, v)| format!(" At {k} it needs {v}.")).unwrap_or_default();
         let m = format!("1:{} needs about {n_est} pieces on this bed ({:.0} x {:.0} x {:.0} mm), more than the limit of {}. \
-            Use a bigger scale number for a smaller model, or if the file is already scaled set the export units to \
-            'print' (already at print size).{fit} (CLI: --max-pieces N raises the limit, 0 = none.)",
+            Use a bigger scale number for a smaller model, or if the file is already a scale model set its scale \
+            (File already at 1:N, CLI --from-scale N).{fit} (CLI: --max-pieces N raises the limit, 0 = none.)",
             g(o.scale), size[0], size[1], size[2], o.max_pieces);
         rep.insert("pieces_by_scale".into(), Value::Object(tbl));
         rep.insert("pieces".into(), json!(n_est));

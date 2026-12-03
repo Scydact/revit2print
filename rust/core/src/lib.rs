@@ -15,13 +15,11 @@ pub mod visibility;
 pub mod zip;
 
 pub use bvh::Bvh;
-pub use mesh::{detect_units, find_stairs, split_elements, thin_elements, Mesh, Welder};
+pub use mesh::{detect_units, guess_units, Guess, find_stairs, split_elements, thin_elements, Mesh, Welder};
 pub use stl::{Bounds, StlReader, StlStream};
 pub use visibility::visibility_scores;
 
-/// Export units and their size in metres. "print" is a file already scaled to print
-/// size, in mm: the scale is then fixed at 1:1.
-pub const UNITS: [(&str, f64); 6] = [("m", 1.0), ("mm", 0.001), ("cm", 0.01), ("ft", 0.3048), ("in", 0.0254), ("print", 0.001)];
+pub const UNITS: [(&str, f64); 5] = [("m", 1.0), ("mm", 0.001), ("cm", 0.01), ("ft", 0.3048), ("in", 0.0254)];
 
 /// Python "%.{prec}g" formatting.
 pub fn fmt_g(x: f64, prec: usize) -> String {

@@ -17,14 +17,15 @@ type Cache = Arc<Mutex<Option<(String, Option<pipeline::Prepared>)>>>;
 use std::time::Instant;
 
 const SCALES: [&str; 8] = ["50", "75", "100", "125", "150", "200", "250", "300"];
-const UNITS: [&str; 7] = ["auto", "m", "mm", "cm", "ft", "in", "print"];
+const UNITS: [&str; 6] = ["auto", "m", "mm", "cm", "ft", "in"];
 const H_STL: &str = "Binary or ASCII STL exported from a Revit 3D view. Do not merge or simplify on export: the tool relies on Revit writing each element as its own block of triangles.";
 const H_OUT: &str = "Folder for the print files. Empty: a new folder next to the STL, named after the scale and bed.";
 const H_SCALE: &str = "Architectural scale denominator: 75 means 1:75. A bigger number gives a smaller model and fewer pieces.";
 const H_BED: &str = "A real printer (from OrcaSlicer's profiles) sets the bed size, minus no-go zones such as the Bambu cutter corner, and adds all_plates_orca_bambu.3mf, which opens with that printer's settings in OrcaSlicer or Bambu Studio. A generic bed only sets the size. Pieces are cut to fit, minus the brim margin on each side.";
 const GENERIC: &str = "Generic";
 const H_CUSTOM: &str = "Custom bed: usable width, depth and height in mm.";
-const H_UNITS: &str = "Units of the Revit export. Auto detects them from the floor-to-floor height; set them if the log shows a wrong guess. print: the file is already at print size in mm, so it is not scaled again (scale fixed at 1:1); auto picks it for a model with no floor levels that would be over 100 m tall in metres.";
+const H_UNITS: &str = "Units of the Revit export. Auto detects them from the floor-to-floor height; set them if the log shows a wrong guess.";
+const H_FROM: &str = "For an STL that is already a scale model (in mm), its scale: it is scaled back to real size before cleaning and splitting, and kept at that scale unless you set another. Empty: auto, from the file name (e.g. _1-200) or the storey height, when units are auto.";
 const H_MARGIN: &str = "Free space kept in X and Y on each side of a piece for brim or skirt. Default 5.";
 const H_THR: &str = "How much of the open sky an element must see to stay (0 to 1). Raise if interior walls survive; lower if exterior walls in light wells or courtyards disappear. Default 0.04.";
 const H_MINF: &str = "Elements thinner than this at print scale are dropped (glass, railings, mullions). Use your nozzle width; 0 keeps everything.";
@@ -72,6 +73,12 @@ struct App {
     bed: String,
     custom: [String; 3],
     units: String,
+    /// scale of an STL that is already a scale model; empty = detect
+    from_scale: String,
+    /// STL path for which the user set the scale (otherwise a scale model keeps its own)
+    scale_for: String,
+    /// STL path the file-specific fields belong to
+    last_input: String,
     margin: String,
     threshold: String,
     min_feature: String,
@@ -107,6 +114,9 @@ impl Default for App {
             bed: "bambu".into(),
             custom: ["256".into(), "256".into(), "256".into()],
             units: "auto".into(),
+            from_scale: String::new(),
+            scale_for: String::new(),
+            last_input: String::new(),
             margin: "5".into(),
             threshold: "0.04".into(),
             min_feature: "0.4".into(),
@@ -207,6 +217,11 @@ impl App {
         }
         // "1:75" or "75" both mean 1:75
         let scale = num("Scale", self.scale.trim().strip_prefix("1:").unwrap_or(&self.scale))?;
+        let from = self.from_scale.trim().strip_prefix("1:").unwrap_or(self.from_scale.trim());
+        let from_scale = if from.is_empty() { 0.0 } else { num("File already at 1:", from)? };
+        if !(from_scale.is_finite() && from_scale >= 0.0) {
+            return Err("File already at 1: must be empty or a positive number.".into());
+        }
         if !(scale.is_finite() && scale > 0.0) {
             return Err("Scale must be a positive number, e.g. 1 for 1:1 or 75 for 1:75.".into());
         }
@@ -236,6 +251,8 @@ impl App {
             floor_cut_top: self.floor_cut_top,
             printer,
             seed: 0,
+            from_scale,
+            scale_from_file: self.scale_for != self.input,
             ..Opts::default()
         };
         let out = if self.output.trim().is_empty() {
@@ -298,6 +315,13 @@ impl App {
             match res {
                 Ok(rep) => {
                     self.last_out = Some(out.clone());
+                    // a scale model keeps its scale until the user sets one for this file
+                    if let (Some(k), true) = (rep["from_scale"].as_f64(), self.scale_for != self.input) {
+                        if self.scale != g(k) {
+                            self.scale = g(k);
+                            self.say(&format!("\nThe STL is a scale model at 1:{0}: scale set to 1:{0} (same size). Set another scale to resize it.\n", g(k)));
+                        }
+                    }
                     if dry {
                         let best = rep["pieces_by_scale"].as_object().map(|m| m.iter().map(|(k, v)| format!("{k}: {v}")).collect::<Vec<_>>().join(", ")).unwrap_or_default();
                         self.say(&format!("\nCHECK: size {} mm, {} pieces at {}.\nPieces per scale -> {best}\n", rep["model_size_mm"], rep["pieces"], rep["scale"].as_str().unwrap_or("")));
@@ -399,7 +423,7 @@ fn work(stl: PathBuf, out: PathBuf, o: Opts, dry: bool, tx: Sender<Msg>, ctx: eg
                 f(&buf[..n]);
             }
         })?;
-        let mut prep = Some(pipeline::Prepared::new(mesh, &o.units, 0, &mut log)?);
+        let mut prep = Some(pipeline::Prepared::new(mesh, &o.units, o.from_scale, &name, 0, &mut log)?);
         let r = pipeline::run_prepared(&mut prep, &name, &o, &mut DirSink(out.clone()), &mut log);
         *guard = Some((key, prep));
         let r = r?;
@@ -493,12 +517,21 @@ impl eframe::App for App {
             ui.strong("Print setup");
             ui.horizontal_wrapped(|ui| {
                 ui.label("Scale 1 :").on_hover_text(H_SCALE);
-                ui.add_enabled(self.units != "print", egui::TextEdit::singleline(&mut self.scale).desired_width(50.0)).on_hover_text(H_SCALE);
+                if self.input != self.last_input {
+                    // a new file: its own scale-model scale is detected again
+                    self.last_input = self.input.clone();
+                    self.from_scale.clear();
+                }
+                let before = self.scale.clone();
+                ui.add(egui::TextEdit::singleline(&mut self.scale).desired_width(50.0)).on_hover_text(H_SCALE);
                 egui::ComboBox::from_id_salt("scale").selected_text("presets").width(70.0).show_ui(ui, |ui| {
                     for s in SCALES {
                         ui.selectable_value(&mut self.scale, s.to_string(), format!("1:{s}"));
                     }
                 }).response.on_hover_text(H_SCALE);
+                if self.scale != before {
+                    self.scale_for = self.input.clone();
+                }
                 ui.add_space(12.0);
                 ui.label("Printer").on_hover_text(H_BED);
                 let vname = |v: &str| if v == "BBL" { "Bambu Lab".to_string() } else { v.to_string() };
@@ -545,9 +578,12 @@ impl eframe::App for App {
                 ui.label("Export units").on_hover_text(H_UNITS);
                 egui::ComboBox::from_id_salt("units").selected_text(&self.units).width(60.0).show_ui(ui, |ui| {
                     for u in UNITS {
-                        ui.selectable_value(&mut self.units, u.to_string(), if u == "print" { "print (already scaled, mm)" } else { u });
+                        ui.selectable_value(&mut self.units, u.to_string(), u);
                     }
                 }).response.on_hover_text(H_UNITS);
+                ui.add_space(12.0);
+                ui.label("File already at 1 :").on_hover_text(H_FROM);
+                ui.add(egui::TextEdit::singleline(&mut self.from_scale).desired_width(50.0).hint_text("auto")).on_hover_text(H_FROM);
             });
             ui.horizontal_wrapped(|ui| {
                 ui.label("Split by floor").on_hover_text(H_FLOORS);

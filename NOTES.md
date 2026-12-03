@@ -345,11 +345,21 @@ all-plates file with a full config injected) and an edge-topology script. Refere
   took over 2 min); Check reports it as too_many_pieces. Web: one finish() for every end of a
   run (result, error, worker crash, page error, Stop button). GUI: a worker thread that dies
   unlocks the buttons. Tested.
-- A user file already scaled to print size (174 x 280 x 242 mm, one element, no floor levels)
-  was read as metres by the size fallback and scaled again. New units "print" (already at print
-  size, mm; scale fixed at 1:1); auto picks it when there are no floor levels and the model read
-  as metres would be over 100 m tall or 400 m long. That file now gives 2 pieces on 2 plates
-  in about 1 s, CLI and web. Tested.
+- A user file already scaled to print size (174 x 280 x 242 mm, 13 floors 20 mm apart, named
+  ..._1-200) was read as metres and scaled again. First fix (dbb0094): units "print", kept as is.
+  It still found no floors: every real-world rule (2.4-6 m storeys, 5 cm slab grouping, 1.2 m
+  underside, 1.5 m stairs) saw a 0.28 m building.
+- Replaced by --from-scale N / "File already at 1:": the mesh is scaled back to real size on
+  load (one place), so every step works in real metres; output keeps 1:N unless a scale is set.
+  Auto: no unit gives a 2.4-6 m storey but storeys are 2-120 mm (or no floors and over 100 m
+  tall as metres) -> scale model; N from the file name, else 3.5 m storeys rounded to a
+  standard scale (20 mm -> 1:200). Tested: the 1:100 test house resized to 1:50 gives the same
+  pieces, floor cuts and kept elements as the real export at 1:50.
+- Slab levels are now measured against the plan footprint (union of triangles projected on XY,
+  256-cell raster), not the bounding box: the user file is two towers, each slab 14-19% of the
+  box. Result: all 13 floors, 12 cuts under the slabs, 26 pieces on 26 plates. Tested, CLI and
+  web (web guessed 1:200 from storeys alone). Open: floor mode reports 14 cut pieces not closed
+  on that file.
 
 ## tools/ caveat (now `_archive/debug_tools` and `python/tools`)
 Debug helpers from this session, not polished: some hardcode the reference model's

@@ -87,6 +87,8 @@ impl Session {
         let b = |k: &str, def: bool| v.get(k).and_then(|x| x.as_bool()).unwrap_or(def);
         let o = Opts {
             scale: f("scale", d.scale),
+            from_scale: f("from_scale", 0.0),
+            scale_from_file: b("scale_from_file", false),
             bed: pipeline::parse_bed(v.get("bed").and_then(|x| x.as_str()).unwrap_or("bambu")).map_err(|e| JsError::new(&e))?,
             units: v.get("units").and_then(|x| x.as_str()).unwrap_or("auto").to_string(),
             margin: f("margin", d.margin),
@@ -112,7 +114,7 @@ impl Session {
         };
         if self.prep.is_none() {
             let mesh = self.mesh.take().ok_or_else(|| JsError::new("load the STL first"))?;
-            self.prep = Some(Prepared::new(mesh, &o.units, 0, &mut lg).map_err(|e| JsError::new(&e))?);
+            self.prep = Some(Prepared::new(mesh, &o.units, o.from_scale, name, 0, &mut lg).map_err(|e| JsError::new(&e))?);
         }
         let rep = pipeline::run_prepared(&mut self.prep, name, &o, &mut self.out, &mut lg).map_err(|e| JsError::new(&e))?;
         Ok(rep.to_string())

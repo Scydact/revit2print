@@ -18,15 +18,18 @@ Usage
   revit2print MODEL.stl --scale 75 [--bed bambu] [options]
 
 Options
-  --scale N          scale denominator, e.g. 75 for 1:75, 1 for full size (required)
+  --scale N          scale denominator, e.g. 75 for 1:75, 1 for full size (required, except
+                     for a scale model, which keeps its own scale by default)
   --printer P        real printer from OrcaSlicer's profiles, e.g. 'Bambu Lab P1S' or
                      'Prusa CORE One': bed size from its profile (minus no-go zones), and
                      all_plates_orca_bambu.3mf opens with its presets
   --list-printers [T]  list printers (optionally only those containing T) and exit
   --bed B            generic bed instead of a printer: bambu a1mini mk4 core-one xl
                      ender3 k1, or WxDxH in mm (default bambu); no all-plates 3MF
-  --units U          auto m mm cm ft in print (default auto); print = the file is already at
-                     print size in mm, not scaled again (--scale is then ignored, 1:1)
+  --units U          auto m mm cm ft in (default auto)
+  --from-scale N     the STL is already a scale model in mm at 1:N: it is scaled back to
+                     real size before cleaning and splitting. Auto (units auto) reads it
+                     from the file name (_1-200) or the storey height
   --margin MM        XY margin per side for brim/skirt (default 5)
   --threshold T      exterior visibility cut-off (default 0.04)
   --min-feature MM   drop elements thinner than this at print scale (default 0.4, 0 = off)
@@ -90,6 +93,7 @@ fn main() {
         let num = |s: String| s.parse::<f64>().unwrap_or_else(|_| fail(&format!("{a}: '{s}' is not a number")));
         match a {
             "--scale" => scale = Some(num(val())),
+            "--from-scale" => o.from_scale = num(val()),
             "--bed" => o.bed = pipeline::parse_bed(&val()).unwrap_or_else(|e| fail(&e)),
             "--printer" => {
                 let p = r2p_core::printers::find(&val()).unwrap_or_else(|e| fail(&e));
@@ -127,8 +131,9 @@ fn main() {
         i += 1;
     }
     let stl = stl.unwrap_or_else(|| fail("missing STL file"));
-    o.scale = scale.unwrap_or_else(|| fail("--scale is required"));
-    if !(o.scale.is_finite() && o.scale > 0.0) {
+    // no --scale: a scale model keeps its scale; a real-size export gets an error from the run
+    o.scale = scale.unwrap_or(0.0);
+    if !(o.scale.is_finite() && o.scale >= 0.0) || scale == Some(0.0) {
         fail("--scale must be a positive number, e.g. 1 for 1:1 or 75 for 1:75");
     }
     if threads > 0 {

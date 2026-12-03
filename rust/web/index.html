@@ -76,8 +76,10 @@ if (!self.crossOriginIsolated && "serviceWorker" in navigator && self.isSecureCo
         <option value="xl">Generic 360 x 360 x 360</option><option value="ender3">Generic 220 x 220 x 250</option>
         <option value="custom">Custom size...</option></optgroup></select>
         <span class="hint">A real printer (from OrcaSlicer's profiles) sets the bed size, minus no-go zones such as the Bambu cutter corner, and adds all_plates_orca_bambu.3mf, which opens with that printer's settings in OrcaSlicer or Bambu Studio. A generic bed only sets the size. Pieces are cut to fit, minus the brim margin on each side.</span></label>
-      <label>Export units<select id="units"><option>auto</option><option>m</option><option>mm</option><option>cm</option><option>ft</option><option>in</option><option value="print">already scaled (mm, print size)</option></select>
-        <span class="hint">Units of the Revit export. Auto detects them from the floor-to-floor height; set them if the log shows a wrong guess. "Already scaled" is for a file that is already at print size in mm: it is not scaled again (scale fixed at 1:1). Auto picks it for a model with no floor levels that would be over 100 m tall in metres.</span></label>
+      <label>Export units<select id="units"><option>auto</option><option>m</option><option>mm</option><option>cm</option><option>ft</option><option>in</option></select>
+        <span class="hint">Units of the Revit export. Auto detects them from the floor-to-floor height; set them if the log shows a wrong guess.</span></label>
+      <label>File already at 1:<input id="from" type="number" min="0" step="any" placeholder="auto">
+        <span class="hint">For an STL that is already a scale model (in mm), its scale: it is scaled back to real size before cleaning and splitting, and kept at that scale unless you set another. Empty: auto, from the file name (e.g. _1-200) or the storey height, when units are auto.</span></label>
     </div>
     <div class="grid" style="margin-top:10px">
       <label>Split by floor<select id="floors"><option value="0">off</option><option value="1">every floor</option><option value="2">every 2 floors</option><option value="3">every 3 floors</option></select>
@@ -137,7 +139,8 @@ const $ = (id) => document.getElementById(id);
 $("mode").textContent = self.crossOriginIsolated ? `multithreaded (${navigator.hardwareConcurrency} cores)` : "single thread (page not cross-origin isolated)";
 let file = null, worker = null, urls = [];
 let busy = false, pending = false, timer = 0;
-let loadedKey = "", loadedUnits = "", runOpts = null;   // model cached in the worker; options of the last ZIP
+let loadedKey = "", loadedUnits = "", loadedFrom = "", runOpts = null;
+let scaleTouched = false;   // false: a scale model keeps its own scale   // model cached in the worker; options of the last ZIP
 const keyOf = (src) => src.file ? `file:${src.file.name}:${src.file.size}:${src.file.lastModified}` : `url:${src.url}`;
 const curSrc = () => (file && { file }) || window.testSrc || null;
 const esc = (t) => String(t).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
@@ -145,6 +148,7 @@ const esc = (t) => String(t).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt
 const pick = (f) => {
   if (!f) return;
   file = f; window.testSrc = null;
+  scaleTouched = false; $("from").value = "";
   $("fname").innerHTML = `<b>${esc(f.name)}</b> (${(f.size / 1e6).toFixed(0)} MB)`;
   run(true);   // analyse straight away; later option changes preview instantly
 };
@@ -159,7 +163,7 @@ $("expl").addEventListener("change", () => { $("lbl").disabled = !$("expl").chec
 function opts(dry) {
   const v = $("bed").value, printer = v.startsWith("p:") ? v.slice(2) : "";
   const bed = v === "custom" ? `${$("bw").value}x${$("bd").value}x${$("bh").value}` : printer ? "bambu" : v;
-  return { scale: +$("scale").value, bed, printer, units: $("units").value, margin: +$("margin").value, threshold: +$("thr").value,
+  return { scale: +$("scale").value, from_scale: +$("from").value || 0, scale_from_file: !scaleTouched, bed, printer, units: $("units").value, margin: +$("margin").value, threshold: +$("thr").value,
            min_feature: +$("minf").value, keep_interior: $("keepint").checked, no_rotate: $("norot").checked,
            dry_run: dry, exploded: $("expl").checked, labels: $("lbl").checked, threemf: $("tmf").checked,
            floors: +$("floors").value, floor_cut: $("fcut").value };
@@ -171,7 +175,7 @@ function onOptionChange() {
   markStale();
   const src = curSrc();
   if (!src || keyOf(src) !== loadedKey) return;
-  if ($("units").value !== loadedUnits) {
+  if ($("units").value !== loadedUnits || $("from").value !== loadedFrom) {
     $("live").innerHTML = `Export units changed: press <b>1. Check</b> to redo the analysis.`;
     return;
   }
@@ -183,8 +187,9 @@ function onOptionChange() {
 }
 for (const id of ["scale", "bed", "bw", "bd", "bh", "margin", "thr", "minf", "keepint", "norot", "units", "floors", "fcut"])
   $(id).addEventListener(["keepint", "norot", "bed", "units", "floors", "fcut"].includes(id) ? "change" : "input", onOptionChange);
+$("from").addEventListener("change", onOptionChange);
+$("scale").addEventListener("input", () => { scaleTouched = true; });
 $("floors").addEventListener("change", () => { $("fcut").disabled = $("floors").value === "0"; });
-$("units").addEventListener("change", () => { $("scale").disabled = $("units").value === "print"; });
 for (const id of ["expl", "lbl", "tmf"]) $(id).addEventListener("change", markStale);
 
 function markStale() {
@@ -200,7 +205,7 @@ function run(dry, src, preview = false) {
   const o = opts(dry);
   if (!(o.scale > 0)) { $("log").textContent = "Scale must be a positive number."; return; }
   const bedName = o.printer ? o.printer.replace(/ 0\.\d+ nozzle$/, "").replace(/[^A-Za-z0-9.-]+/g, "-") : o.bed;
-  const root = `${name.replace(/\.stl$/i, "")}_print_1-${o.units === "print" ? 1 : o.scale}_${bedName}`;
+  const root = `${name.replace(/\.stl$/i, "")}_print_1-${o.scale}_${bedName}`;
   busy = true; pending = false;
   setBusy(true);
   if (!preview) {
@@ -235,7 +240,7 @@ function run(dry, src, preview = false) {
       if (d.log && !preview) { $("log").textContent += d.log + "\n"; $("log").scrollTop = 1e9; }
       if (d.error) finish(d.error);
       if (d.done) {
-        loadedKey = keyOf(src); loadedUnits = o.units;
+        loadedKey = keyOf(src); loadedUnits = o.units; loadedFrom = $("from").value;
         show(d.done, dry, root, preview, o);
         finish();
       }
@@ -254,6 +259,8 @@ function setBusy(on) {
 $("stop").onclick = () => stopRun && stopRun();
 
 function show(r, dry, root, preview, o) {
+  // a scale model keeps its scale until the user sets one: show it in the field
+  if (r.report.from_scale && !scaleTouched) $("scale").value = r.report.from_scale;
   window.lastResult = { report: r.report, total: r.total, mode: r.mode, memMB: r.memMB, zipBytes: r.zip ? r.zip.length : 0, preview };
   const rep = r.report;
   if (!preview) $("log").textContent += `total ${r.total.toFixed(1)} s (${r.mode}, wasm memory ${r.memMB} MB)\n`;
@@ -263,7 +270,7 @@ function show(r, dry, root, preview, o) {
   const cuts = rep.cuts_mm ? ["x", "y", "z"].map((a) => `${a}: ${rep.cuts_mm[a].length ? rep.cuts_mm[a].join(", ") : "none"}`).join("; ") : "";
   $("summary").innerHTML = `<table>
     <tr><th>Model at ${cur}</th><td>${(rep.model_size_mm || []).join(" x ")} mm${rep.rotated_90 ? " (rotated 90 deg)" : ""}</td></tr>
-    <tr><th>Units</th><td>${rep.units ? `${rep.units.unit === "print" ? "already at print size (mm)" : esc(rep.units.unit)}: ${esc(rep.units.reason)}` : ""}</td></tr>
+    <tr><th>Units</th><td>${rep.units ? `${esc(rep.units.unit)}: ${esc(rep.units.reason)}` : ""}</td></tr>
     <tr><th>Bed</th><td>${rep.printer ? esc(rep.printer) + ", usable " : "generic "}${(rep.bed_mm || []).join(" x ")} mm</td></tr>
     <tr><th>Elements kept</th><td>${rep.clean.elements_out} of ${rep.clean.elements_in} (${rep.clean.stairs_kept} stairs, ${rep.clean.thin_dropped} too thin)</td></tr>
     <tr><th>Pieces</th><td><b>${dry ? rep.pieces : `${rep.parts.length} on ${rep.plates} plate(s)`}</b></td></tr>
@@ -308,7 +315,6 @@ function applyForm(s) {
   $("custom").style.display = $("bed").value === "custom" ? "flex" : "none";
   $("lbl").disabled = !$("expl").checked;
   $("fcut").disabled = $("floors").value === "0";
-  $("scale").disabled = $("units").value === "print";
 }
 function saveForm() { try { localStorage.setItem(SKEY, JSON.stringify(readForm())); } catch (e) {} }
 for (const id of SAVED) $(id).addEventListener("change", saveForm);
