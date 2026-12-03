@@ -285,6 +285,12 @@ pub fn guess_units(m: &Mesh, name: &str) -> Guess {
     let from_name = scale_from_name(name);
     let fl = floor_step(m);
     if let Some((s, n)) = fl {
+        // a 1:N in the name that gives mm storeys of a sensible height wins over a unit
+        // that happens to fit too (16 mm storeys are 4 m at 1:250, but also 16 ft)
+        if let Some(k) = from_name.filter(|&k| big <= 1500.0 && (2.0..=7.0).contains(&(s * 0.001 * k))) {
+            return Guess::Prescaled(k, format!("floor-to-floor {} mm over {n} levels: a model already at print size, \
+                1:{} from the file name ({:.2} m storeys)", crate::fmt_g(s, 3), crate::fmt_g(k, 4), s * 0.001 * k));
+        }
         for (u, f) in crate::UNITS {
             if (2.4..=6.0).contains(&(s * f)) {
                 return Guess::Unit(u, format!("floor-to-floor {} {} = {:.2} m over {} levels", crate::fmt_g(s, 3), u, s * f, n));

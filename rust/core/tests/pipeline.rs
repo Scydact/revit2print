@@ -160,6 +160,10 @@ fn scale_model_file() {
     let rep = pipeline::run(load(0.01), "house_1-100.stl", &o, &mut Mem::default(), &mut |_| {}).unwrap();
     assert_eq!(rep["from_scale"], 100);
     assert_eq!(rep["scale"], "1:100");
+    // at 1:250 the 3 m storeys are 12 mm, which also read as 12 ft: the name wins
+    let o = Opts { scale: 0.0, scale_from_file: true, floors: 1, dry_run: true, ..Default::default() };
+    let rep = pipeline::run(load(0.004), "house_1-250.stl", &o, &mut Mem::default(), &mut |_| {}).unwrap();
+    assert_eq!(rep["from_scale"], 250, "{}", rep["units"]);
     // auto from the storey height (3 m storeys at 1:100 = 30 mm -> 3.5 m guess -> 1:125 nearest)
     let rep = pipeline::run(load(0.01), "house.stl", &Opts { scale: 0.0, dry_run: true, ..Default::default() }, &mut Mem::default(), &mut |_| {}).unwrap();
     assert!(rep["from_scale"].as_f64().is_some(), "{}", rep["units"]);
