@@ -20,6 +20,7 @@ use std::fmt::Write;
 pub use crate::Tri;
 
 /// One piece placed on a plate. `tris` are in assembled model coordinates.
+#[derive(Clone)]
 pub struct Obj<'a> {
     pub name: String,
     pub tris: &'a [Tri],
@@ -161,6 +162,14 @@ fn project_config(p: &Printer) -> String {
     s
 }
 
+/// Plate name shown in the slicer: the pieces on it ("P01", "P05 P07 P13"), else "Plate N".
+fn plate_name(objs: &[Obj], p: usize, number: usize) -> String {
+    let mut names: Vec<&str> = objs.iter().filter(|o| o.plate == p && !o.name.ends_with(" label")).map(|o| o.name.split('_').next().unwrap_or(&o.name)).collect();
+    names.sort_unstable();
+    names.dedup();
+    if names.is_empty() { format!("Plate {number}") } else { names.join(" ") }
+}
+
 /// Most plates one project may hold: Bambu Studio 2.9 and OrcaSlicer 2.5 crash
 /// opening a file with more (out-of-range plate index; tested).
 pub const MAX_PLATES: usize = 36;
@@ -200,7 +209,7 @@ pub fn project_3mf(objs: &[Obj], n_plates: usize, first: usize, printer: &Printe
         let _ = writeln!(cfg, "  <object id=\"{obj_id}\">\n    <metadata key=\"name\" value=\"{name}\"/>\n    <metadata key=\"extruder\" value=\"1\"/>\n{set}    <part id=\"{mesh_id}\" subtype=\"normal_part\">\n      <metadata key=\"name\" value=\"{name}\"/>\n      <metadata key=\"matrix\" value=\"1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1\"/>\n    </part>\n  </object>");
     }
     for p in 1..=n_plates {
-        let _ = writeln!(cfg, "  <plate>\n    <metadata key=\"plater_id\" value=\"{p}\"/>\n    <metadata key=\"plater_name\" value=\"Plate {}\"/>\n    <metadata key=\"locked\" value=\"false\"/>", first + p - 1);
+        let _ = writeln!(cfg, "  <plate>\n    <metadata key=\"plater_id\" value=\"{p}\"/>\n    <metadata key=\"plater_name\" value=\"{}\"/>\n    <metadata key=\"locked\" value=\"false\"/>", esc(&plate_name(objs, p, first + p - 1)));
         for (i, o) in objs.iter().enumerate() {
             if o.plate == p {
                 let _ = writeln!(cfg, "    <model_instance>\n      <metadata key=\"object_id\" value=\"{}\"/>\n      <metadata key=\"instance_id\" value=\"0\"/>\n    </model_instance>", 2 * (i + 1));
@@ -243,6 +252,10 @@ mod tests {
         let n = b"Metadata/project_settings.config";
         assert!(z.windows(n.len()).any(|w| w == n));
         // per-object settings land in the object's entry of model_settings.config
+        // plates are named after their pieces
+        let two = [super::Obj { name: "P05_x0y0z4".into(), ..o.clone() }, super::Obj { name: "P05 label".into(), ..o.clone() }, super::Obj { name: "P01_x0y0z0".into(), ..o.clone() }];
+        assert_eq!(super::plate_name(&two, 1, 1), "P01 P05");
+        assert_eq!(super::plate_name(&two, 2, 2), "Plate 2");
         let cfg = super::settings_xml(&o);
         assert!(cfg.contains("<metadata key=\"brim_type\" value=\"no_brim\"/>"), "{cfg}");
     }
