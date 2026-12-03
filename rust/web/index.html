@@ -6,6 +6,7 @@
 <!-- Threads need cross-origin isolation (COOP/COEP). Where the host cannot send the headers
      (GitHub Pages) this service worker adds them and reloads the page once (coi-serviceworker, MIT). -->
 <script src="coi-serviceworker.js"></script>
+<script src="options.js"></script>
 <title>revit2print</title>
 <style>
   :root { --bg:#f4f4f2; --fg:#1b1b1b; --mut:#666; --card:#fff; --line:#dcdcd8; --acc:#2f6fdb; --ok:#2e8b57; --err:#c0392b; --side:400px; }
@@ -102,7 +103,7 @@
     <div data-panel="print" class="on">
       <div class="fields">
         <label class="wide">Scale 1:<input id="scale" type="number" value="100" min="0" step="any" list="scales">
-          <span class="hint">Architectural scale denominator: 75 means 1:75, 1 means full size. A bigger number gives a smaller model and fewer pieces.</span></label>
+          <span class="hint" data-opt="scale"></span></label>
         <datalist id="scales"><option>50</option><option>75</option><option>100</option><option>125</option><option>150</option><option>200</option><option>250</option><option>300</option></datalist>
         <label class="wide">Printer<select id="bed">
           <optgroup label="Generic bed (no all-plates 3MF)" id="generic">
@@ -110,63 +111,63 @@
           <option value="mk4">Generic 250 x 210 x 220</option><option value="core-one">Generic 250 x 220 x 270</option>
           <option value="xl">Generic 360 x 360 x 360</option><option value="ender3">Generic 220 x 220 x 250</option>
           <option value="custom">Custom size...</option></optgroup></select>
-          <span class="hint">A real printer (from OrcaSlicer's profiles) sets the bed size, minus no-go zones such as the Bambu cutter corner, and adds all_plates_orca_bambu.3mf, which opens with that printer's settings in OrcaSlicer or Bambu Studio. A generic bed only sets the size. Pieces are cut to fit, minus the brim margin on each side.</span></label>
+          <span class="hint" data-opt="printer"></span></label>
         <div id="custom" class="wide"><span class="mode">Bed W x D x H mm</span><input id="bw" type="number" value="256" aria-label="bed width"><input id="bd" type="number" value="256" aria-label="bed depth"><input id="bh" type="number" value="256" aria-label="bed height"></div>
         <label>Brim margin, mm<input id="margin" type="number" value="2.5" step="0.5">
-          <span class="hint">Free space kept in X and Y on each side of a piece for brim or skirt. Default 2.5, so more levels print whole; keep the slicer brim within it (a warning says when pieces sit that close to the edge). 5 leaves room for a normal brim but may split more pieces.</span></label>
+          <span class="hint" data-opt="margin"></span></label>
       </div>
     </div>
     <div data-panel="model">
       <div class="fields">
         <label>Export units<select id="units"><option>auto</option><option>m</option><option>mm</option><option>cm</option><option>ft</option><option>in</option></select>
-          <span class="hint">Units of the Revit export. Auto detects them from the floor-to-floor height; set them if the log shows a wrong guess.</span></label>
+          <span class="hint" data-opt="units"></span></label>
         <label>File already at 1:<input id="from" type="number" min="0" step="any" placeholder="auto">
-          <span class="hint">For an STL that is already a scale model (in mm), its scale: it is scaled back to real size before cleaning and splitting, and kept at that scale unless you set another. Empty: auto, from the file name (e.g. _1-200) or the storey height, when units are auto.</span></label>
+          <span class="hint" data-opt="from_scale"></span></label>
         <div class="wide"><label class="chk"><input type="checkbox" id="keepint"> Keep interior geometry</label>
-          <span class="hint">Keeps interior walls, rooms and furniture, not only what is visible from outside. With split by floor this makes floor-plan cross-sections. Parts too thin to print (min feature) are still removed.</span></div>
+          <span class="hint" data-opt="keep_interior"></span></div>
       </div>
       <div class="group">Cleaning</div>
       <div class="fields">
         <label>Exterior threshold<input id="thr" type="number" value="0.04" step="0.01">
-          <span class="hint">How much of the open sky an element must see to stay (0 to 1). Raise if interior walls survive; lower if exterior walls in light wells or courtyards disappear. Default 0.04.</span></label>
+          <span class="hint" data-opt="threshold"></span></label>
         <label>Min feature, mm<input id="minf" type="number" value="0.4" step="0.1">
-          <span class="hint">Elements thinner than this at print scale are dropped (glass, railings, mullions). Use your nozzle width; 0 keeps everything.</span></label>
+          <span class="hint" data-opt="min_feature"></span></label>
       </div>
     </div>
     <div data-panel="split">
       <div class="fields">
         <label>Split by floor<select id="floors"><option value="0">off</option><option value="1">every floor</option><option value="2">every 2 floors</option><option value="3">every 3 floors</option></select>
-          <span class="hint">Cuts between storeys so each floor lifts off. Floors are found from large horizontal slab faces. A level that fits the bed (turned on the plate if needed) stays whole; one that does not gets cuts in X and Y, and a stack taller than the bed gets an extra cut.</span></label>
+          <span class="hint" data-opt="floors"></span></label>
         <label>Floor cut<select id="fcut" disabled><option value="under">under each slab</option><option value="top">on slab tops</option></select>
-          <span class="hint">Under: each piece carries its own floor slab and the storey below stays open on top, so lifting a floor shows the rooms below; pieces stand on their slab and print without supports. Top: the slab stays with the storey below as its ceiling.</span></label>
+          <span class="hint" data-opt="floor_cut"></span></label>
         <label>Floating slivers<select id="sliv"><option value="attach">attach to the piece above</option><option value="drop">drop</option><option value="keep">keep, loose</option></select>
-          <span class="hint">Bodies that hang below a slab (beam drops, soffits) and end up in the piece under the cut, touching only the cut plane: printed upright they start in mid-air. Attach (default): moved to the piece above, or dropped when that piece would no longer fit the bed. Drop: removed. Keep: left loose. A warning says when there are any.</span></label>
+          <span class="hint" data-opt="slivers"></span></label>
       </div>
       <div class="group">Plan rotation</div>
       <div class="fields">
         <label>Plan rotation, deg<input id="pang" type="number" step="any" placeholder="auto">
-          <span class="hint">Turns the model about the vertical axis before cutting, so cuts and the bed follow the building's own walls. Empty: auto (main wall direction, kept only if it does not need more pieces). 0: off. A number: degrees counterclockwise. Floors and walls always stay level.</span></label>
+          <span class="hint" data-opt="plan_angle"></span></label>
         <div><label class="chk"><input type="checkbox" id="norot"> Do not rotate 90 degrees</label>
-          <span class="hint">By default the model also turns 90 degrees in plan when that needs fewer pieces.</span></div>
+          <span class="hint" data-opt="no_rotate"></span></div>
       </div>
     </div>
     <div data-panel="plates">
       <div class="fields">
         <div class="wide"><label class="chk"><input type="checkbox" id="opt"> Optimise plates</label>
-          <span class="hint">Prints each piece in the pose that needs the fewest supports (overhangs steeper than 45 degrees): upright unless another side down is clearly better and stands stable on the bed. Plates are then packed tallest first, so pieces of similar height share plates, and pieces turn 90 degrees in plan to fit more. The parts/ files stay in assembly position.</span></div>
+          <span class="hint" data-opt="optimise_plates"></span></div>
         <div class="wide"><label class="chk"><input type="checkbox" id="lay" checked disabled> Lay pieces down</label>
-          <span class="hint">With Optimise plates: lets a piece print on its side or upside down when that needs clearly fewer supports. Off: every piece upright, which usually fits more pieces per plate but needs more supports under slabs and roofs.</span></div>
+          <span class="hint" data-opt="lay_down"></span></div>
         <div class="wide"><label class="chk"><input type="checkbox" id="plab"> Label pieces on the plate</label>
-          <span class="hint">Prints each piece's name (P01, P02...) one layer high on the plate, in a free spot inside the piece's outline (or a strip in front of it), so pieces are easy to tell apart after printing even when they are too small to carry a name. In the 3MF files only.</span></div>
+          <span class="hint" data-opt="plate_labels"></span></div>
       </div>
       <div class="group">Files</div>
       <div class="fields">
         <div class="wide"><label class="chk"><input type="checkbox" id="tmf" checked> 3MF files</label>
-          <span class="hint">Adds plates/plate_NN.3mf (one per plate, any slicer). With a real printer also all_plates_orca_bambu.3mf: every plate in one project that opens with that printer's settings in OrcaSlicer or Bambu Studio, split into files of 36 plates when there are more (those slicers crash above 36).</span></div>
+          <span class="hint" data-opt="threemf"></span></div>
         <div><label class="chk"><input type="checkbox" id="expl" checked> Exploded view</label>
-          <span class="hint">Adds exploded.png: the pieces pulled apart, one colour each.</span></div>
+          <span class="hint" data-opt="exploded"></span></div>
         <div><label class="chk"><input type="checkbox" id="lbl" checked> Names in it</label>
-          <span class="hint">Writes piece names (P01, P02...) on the exploded view.</span></div>
+          <span class="hint" data-opt="labels"></span></div>
       </div>
     </div>
   </div>
@@ -256,6 +257,8 @@ function helpIcon(html) {
   return h;
 }
 document.addEventListener("click", () => document.querySelectorAll(".help.open").forEach((h) => h.classList.remove("open")));
+// option help comes from the core options table (options.js)
+for (const s of document.querySelectorAll(".hint[data-opt]")) s.textContent = OPTION_HELP[s.dataset.opt] || "";
 for (const s of [...document.querySelectorAll("#setup .hint")]) {
   const icon = helpIcon(s.innerHTML);
   if (s.id === "drophint") $("dq").after(icon);

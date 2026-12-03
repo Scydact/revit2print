@@ -18,116 +18,8 @@ use crate::*;
 use rayon::prelude::*;
 use serde_json::{json, Map, Value};
 
-pub const BEDS: [(&str, [f64; 3]); 7] = [
-    ("bambu", [256.0, 256.0, 256.0]),
-    ("a1mini", [180.0, 180.0, 180.0]),
-    ("mk4", [250.0, 210.0, 220.0]),
-    ("core-one", [250.0, 220.0, 270.0]),
-    ("xl", [360.0, 360.0, 360.0]),
-    ("ender3", [220.0, 220.0, 250.0]),
-    ("k1", [220.0, 220.0, 250.0]),
-];
+pub use crate::options::{parse_bed, Opts, BEDS, MAX_PIECES};
 
-/// Preset name or WxDxH in mm.
-pub fn parse_bed(s: &str) -> Result<[f64; 3], String> {
-    let s = s.trim().to_lowercase();
-    if let Some((_, b)) = BEDS.iter().find(|(n, _)| *n == s) {
-        return Ok(*b);
-    }
-    let v: Vec<f64> = s.split('x').filter_map(|x| x.trim().parse().ok()).collect();
-    if v.len() == 3 && v.iter().all(|&x| x > 0.0) {
-        Ok([v[0], v[1], v[2]])
-    } else {
-        Err(format!("bed '{s}': use a preset ({}) or WxDxH in mm", BEDS.map(|b| b.0).join(", ")))
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct Opts {
-    /// output scale denominator; 0 = the scale the file is already at (see from_scale)
-    pub scale: f64,
-    /// the STL is already a scale model in mm at 1:N: it is scaled back to real size
-    /// first, so every step works on the real building. 0 = detect (units auto only).
-    pub from_scale: f64,
-    /// UIs: the user has not set a scale for this file, so a scale model keeps its own
-    pub scale_from_file: bool,
-    /// write preview.png: the cleaned model at print size with a scale bar and the bed
-    pub preview: bool,
-    /// plan rotation about Z before cutting, degrees: None = auto (align the main walls
-    /// with X and Y), Some(0) = off, Some(a) = turn the model by a (counterclockwise)
-    pub plan_angle: Option<f64>,
-    /// plate optimisation: each piece printed in the pose that needs the fewest supports
-    /// (upright unless clearly better), plates packed by height with max-rects
-    pub optimise_plates: bool,
-    /// overhang limit for plate optimisation, degrees from vertical
-    pub overhang_deg: f64,
-    /// the piece name printed one layer high on the plate in front of each piece (3MF only)
-    pub plate_labels: bool,
-    /// plate optimisation may lay pieces down (fewer supports); false keeps them all
-    /// upright (fewest plates)
-    pub lay_down: bool,
-    pub bed: [f64; 3],
-    pub units: String,
-    pub margin: f64,
-    pub threshold: f32,
-    pub min_feature: f64,
-    pub keep_interior: bool,
-    pub no_rotate: bool,
-    pub dry_run: bool,
-    pub exploded: bool,
-    pub labels: bool,
-    /// write plates/plate_NN.3mf and all_plates_orca_bambu.3mf
-    pub threemf: bool,
-    /// split by floor: 0 off, N = one piece per N storeys (X/Y bed splitting still applies)
-    pub floors: usize,
-    /// floor cuts at slab tops instead of slab undersides
-    pub floor_cut_top: bool,
-    /// real printer (Orca preset or model name): sets the bed from its profile and
-    /// enables all_plates_orca_bambu.3mf. None: generic `bed`, no all-plates file.
-    pub printer: Option<String>,
-    pub seed: u64,
-    /// refuse a full run whose cut grid has more cells than this (0 = no limit);
-    /// a dry run still reports the count. Guards against e.g. 1:1 on a whole building.
-    pub max_pieces: usize,
-    /// floating slivers under a cut: attach to the piece above (default), drop or keep
-    pub slivers: crate::sliver::SliverMode,
-}
-
-/// Default for `Opts::max_pieces`.
-pub const MAX_PIECES: usize = 5000;
-
-impl Default for Opts {
-    fn default() -> Self {
-        Opts {
-            scale: 100.0,
-            from_scale: 0.0,
-            scale_from_file: false,
-            preview: true,
-            plan_angle: None,
-            optimise_plates: false,
-            overhang_deg: 45.0,
-            plate_labels: false,
-            lay_down: true,
-            bed: BEDS[0].1,
-            units: "auto".into(),
-            margin: DEFAULT_MARGIN,
-            threshold: 0.04,
-            min_feature: 0.4,
-            keep_interior: false,
-            no_rotate: false,
-            dry_run: false,
-            exploded: true,
-            labels: true,
-            threemf: true,
-            floors: 0,
-            floor_cut_top: false,
-            printer: None,
-            seed: 0,
-            max_pieces: MAX_PIECES,
-            slivers: crate::sliver::SliverMode::Attach,
-        }
-    }
-}
 
 /// Where output files go: a folder (native) or a ZIP in memory (browser).
 pub trait Sink {
@@ -277,9 +169,7 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
     Ok(rep)
 }
 
-/// Default XY margin per side, mm: small enough that levels of a typical scale model
-/// print whole; a slicer brim must then stay within it (see EDGE_SAFE).
-pub const DEFAULT_MARGIN: f64 = 2.5;
+pub use crate::options::DEFAULT_MARGIN;
 /// Pieces closer than this to the bed edge get a warning: a typical 5 mm brim or skirt
 /// could run off the bed.
 pub const EDGE_SAFE: f64 = 5.0;

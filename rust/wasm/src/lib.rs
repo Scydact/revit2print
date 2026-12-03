@@ -77,43 +77,11 @@ impl Session {
         n as f64
     }
 
-    /// Run the pipeline. `opts` is JSON with the CLI option names
-    /// (scale, bed, units, margin, threshold, min_feature, keep_interior,
-    /// no_rotate, dry_run, exploded, labels, threemf, floors, floor_cut "under"|"top"). `log(line)` is called per step.
+    /// Run the pipeline. `opts` is a JSON object keyed as `r2p_core::options::OPTIONS`
+    /// (scale, printer, bed, margin, floors, floor_cut, ...). `log(line)` is called per step.
     pub fn run(&mut self, name: &str, opts: &str, log: &js_sys::Function) -> Result<String, JsError> {
         let v: Value = serde_json::from_str(opts).map_err(|e| JsError::new(&e.to_string()))?;
-        let d = Opts::default();
-        let f = |k: &str, def: f64| v.get(k).and_then(|x| x.as_f64()).unwrap_or(def);
-        let b = |k: &str, def: bool| v.get(k).and_then(|x| x.as_bool()).unwrap_or(def);
-        let o = Opts {
-            scale: f("scale", d.scale),
-            from_scale: f("from_scale", 0.0),
-            scale_from_file: b("scale_from_file", false),
-            preview: b("preview", true),
-            // "plan_angle": "auto" / absent = auto, a number = degrees (0 = off)
-            plan_angle: v.get("plan_angle").and_then(|x| x.as_f64()),
-            bed: pipeline::parse_bed(v.get("bed").and_then(|x| x.as_str()).unwrap_or("bambu")).map_err(|e| JsError::new(&e))?,
-            units: v.get("units").and_then(|x| x.as_str()).unwrap_or("auto").to_string(),
-            margin: f("margin", d.margin),
-            threshold: f("threshold", d.threshold as f64) as f32,
-            min_feature: f("min_feature", d.min_feature),
-            keep_interior: b("keep_interior", false),
-            no_rotate: b("no_rotate", false),
-            dry_run: b("dry_run", false),
-            exploded: b("exploded", true),
-            labels: b("labels", true),
-            threemf: b("threemf", true),
-            optimise_plates: b("optimise_plates", false),
-            overhang_deg: f("overhang_deg", 45.0),
-            lay_down: b("lay_down", true),
-            plate_labels: b("plate_labels", false),
-            floors: f("floors", 0.0).max(0.0) as usize,
-            floor_cut_top: v.get("floor_cut").and_then(|x| x.as_str()) == Some("top"),
-            printer: v.get("printer").and_then(|x| x.as_str()).filter(|s| !s.is_empty()).map(String::from),
-            seed: 0,
-            slivers: r2p_core::sliver::SliverMode::parse(v.get("slivers").and_then(|x| x.as_str()).unwrap_or("attach")).map_err(|e| JsError::new(&e))?,
-            max_pieces: v.get("max_pieces").and_then(|x| x.as_u64()).map_or(d.max_pieces, |x| x as usize),
-        };
+        let o = Opts::from_json(&v).map_err(|e| JsError::new(&e))?;
         self.out = MemSink::default();
         let t0 = js_sys::Date::now();
         let mut lg = |s: &str| {

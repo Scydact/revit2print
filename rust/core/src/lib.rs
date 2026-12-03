@@ -5,6 +5,7 @@
 pub mod bvh;
 pub mod cut;
 pub mod mesh;
+pub mod options;
 pub mod orient;
 pub mod pack;
 pub mod pipeline;
@@ -22,6 +23,8 @@ pub use bvh::Bvh;
 pub use mesh::{detect_units, guess_units, Guess, find_stairs, split_elements, thin_elements, Mesh, Welder};
 pub use stl::{Bounds, StlReader, StlStream};
 pub use visibility::visibility_scores;
+/// Re-exported so front ends build option values without their own dependency.
+pub use serde_json;
 
 /// A triangle: three corners, x y z.
 pub type Tri = [[f32; 3]; 3];

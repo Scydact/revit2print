@@ -1,0 +1,30 @@
+// Generated from rust/core/src/options.rs (OPTIONS): do not edit. The test
+// options_js_is_current checks it; R2P_UPDATE=1 cargo test rewrites it.
+const OPTION_HELP = {
+  "scale": "Architectural scale denominator: 75 means 1:75, 1 means full size. A bigger number gives a smaller model and fewer pieces. A scale model keeps its own scale when none is given.",
+  "printer": "A real printer (from OrcaSlicer's profiles) sets the bed size, minus no-go zones such as the Bambu cutter corner, and adds all_plates_orca_bambu.3mf, which opens with that printer's settings in OrcaSlicer or Bambu Studio. A generic bed only sets the size. Pieces are cut to fit, minus the brim margin on each side.",
+  "bed": "Generic bed instead of a printer: bambu, a1mini, mk4, core-one, xl, ender3, k1, or WxDxH in mm (default bambu). No all-plates 3MF.",
+  "margin": "Free space kept in X and Y on each side of a piece for brim or skirt. Default 2.5, so more levels print whole; keep the slicer brim within it (a warning says when pieces sit that close to the edge). 5 leaves room for a normal brim but may split more pieces.",
+  "units": "Units of the Revit export: auto, m, mm, cm, ft or in. Auto detects them from the floor-to-floor height (or a 1:N in the file name for a scale model); set them if the log shows a wrong guess.",
+  "from_scale": "For an STL that is already a scale model (in mm), its scale: it is scaled back to real size before cleaning and splitting, and kept at that scale unless you set another. Empty: auto, from the file name (e.g. _1-200) or the storey height, when units are auto.",
+  "keep_interior": "Keeps interior walls, rooms and furniture, not only what is visible from outside. With split by floor this makes floor-plan cross-sections. Parts too thin to print (min feature) are still removed.",
+  "threshold": "How much of the open sky an element must see to stay (0 to 1). Raise if interior walls survive; lower if exterior walls in light wells or courtyards disappear. Default 0.04.",
+  "min_feature": "Elements thinner than this at print scale are dropped (glass, railings, mullions). Use your nozzle width; 0 keeps everything. Default 0.4.",
+  "floors": "Cuts between storeys so each floor lifts off: one piece per N storeys (0 off). Floors are found from large horizontal slab faces. A level that fits the bed (turned on the plate if needed) stays whole; one that does not gets cuts in X and Y, and a stack taller than the bed gets an extra cut.",
+  "floor_cut": "Under (default): each piece carries its own floor slab and the storey below stays open on top, so lifting a floor shows the rooms below; pieces stand on their slab and print without supports. Top: the slab stays with the storey below as its ceiling.",
+  "slivers": "Bodies that hang below a slab (beam drops, soffits) and end up in the piece under the cut, touching only the cut plane: printed upright they start in mid-air. Attach (default): moved to the piece above, or dropped when that piece would no longer fit the bed. Drop: removed. Keep: left loose. A warning says when there are any.",
+  "plan_angle": "Turns the model about the vertical axis before cutting, so cuts and the bed follow the building's own walls. Auto (default, empty): main wall direction, kept only if it does not need more pieces. Off or 0: off. A number: degrees counterclockwise. Floors and walls always stay level.",
+  "no_rotate": "By default the model also turns 90 degrees in plan when that needs fewer pieces; this keeps it as it is.",
+  "max_pieces": "Refuse a run that needs more pieces than this (default 5000, 0 = no limit); a dry run still reports the count.",
+  "optimise_plates": "Prints each piece in the pose that needs the fewest supports (overhangs steeper than the overhang limit, 45 degrees): upright unless another side down is clearly better and stands stable on the bed. Plates are then packed tallest first, so pieces of similar height share plates, and pieces turn 90 degrees in plan to fit.",
+  "overhang_deg": "Overhang limit for plate optimisation, degrees from vertical (default 45).",
+  "lay_down": "With Optimise plates: lets a piece print on its side or upside down when that needs clearly fewer supports. Off: every piece upright, which usually fits more pieces per plate but needs more supports under slabs and roofs.",
+  "plate_labels": "Prints each piece's name (P01, P02...) one layer high on the plate, in a free spot inside the piece's outline (or a strip in front of it), so pieces are easy to tell apart after printing even when they are too small to carry a name. In the 3MF files only.",
+  "threemf": "Adds plates/plate_NN.3mf (one per plate, any slicer). With a real printer also all_plates_orca_bambu.3mf: every plate in one project that opens with that printer's settings in OrcaSlicer or Bambu Studio, split into files of 36 plates when there are more (those slicers crash above 36).",
+  "exploded": "Adds exploded.png: the pieces pulled apart, one colour each.",
+  "labels": "Writes piece names (P01, P02...) on the exploded view.",
+  "dry_run": "Report only (report.json): size, cuts and pieces per scale; no print files.",
+  "seed": "Random seed of the exterior analysis.",
+  "preview": "Write preview.png: the cleaned model at print size with the bed and a scale bar.",
+  "scale_from_file": "The user has not set a scale for this file: a scale model keeps its own."
+};

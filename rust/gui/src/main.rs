@@ -6,7 +6,7 @@ use eframe::egui;
 use r2p_core::pipeline::{self, Opts, Sink, BEDS};
 use r2p_core::printers;
 use r2p_core::render::g;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
@@ -20,27 +20,9 @@ const SCALES: [&str; 8] = ["50", "75", "100", "125", "150", "200", "250", "300"]
 const UNITS: [&str; 6] = ["auto", "m", "mm", "cm", "ft", "in"];
 const H_STL: &str = "Binary or ASCII STL exported from a Revit 3D view. Do not merge or simplify on export: the tool relies on Revit writing each element as its own block of triangles.";
 const H_OUT: &str = "Folder for the print files. Empty: a new folder next to the STL, named after the scale and bed.";
-const H_SCALE: &str = "Architectural scale denominator: 75 means 1:75. A bigger number gives a smaller model and fewer pieces.";
-const H_BED: &str = "A real printer (from OrcaSlicer's profiles) sets the bed size, minus no-go zones such as the Bambu cutter corner, and adds all_plates_orca_bambu.3mf, which opens with that printer's settings in OrcaSlicer or Bambu Studio. A generic bed only sets the size. Pieces are cut to fit, minus the brim margin on each side.";
 const GENERIC: &str = "Generic";
+use r2p_core::options::help;
 const H_CUSTOM: &str = "Custom bed: usable width, depth and height in mm.";
-const H_UNITS: &str = "Units of the Revit export. Auto detects them from the floor-to-floor height; set them if the log shows a wrong guess.";
-const H_OPT: &str = "Prints each piece in the pose that needs the fewest supports (overhangs steeper than 45 degrees): upright unless another side down is clearly better and stands stable on the bed. Plates are then packed tallest first, so pieces of similar height share plates, turning pieces 90 degrees in plan to fit more. The parts/ files stay in assembly position.";
-const H_LAY: &str = "With Optimise plates: lets a piece print on its side or upside down when that needs clearly fewer supports. Off: every piece upright, which usually fits more pieces per plate but needs more supports under slabs and roofs.";
-const H_PLAB: &str = "Prints each piece's name (P01, P02...) one layer high on the plate, in front of the piece, so pieces are easy to tell apart after printing even when they are too small to carry a name. In the 3MF files only; the packer keeps an 8 mm strip in front of each piece for it.";
-const H_PLAN: &str = "Turns the model about the vertical axis before cutting, so cuts and the bed follow the building's own walls. Empty: auto (main wall direction; kept only if it does not need more pieces). 0: off. A number: degrees counterclockwise. Floors and walls always stay level.";
-const H_FROM: &str = "For an STL that is already a scale model (in mm), its scale: it is scaled back to real size before cleaning and splitting, and kept at that scale unless you set another. Empty: auto, from the file name (e.g. _1-200) or the storey height, when units are auto.";
-const H_MARGIN: &str = "Free space kept in X and Y on each side of a piece for brim or skirt. Default 2.5, so more levels print whole; keep the slicer brim within it (the log warns when pieces sit that close to the edge). 5 leaves room for a normal brim but may split more pieces.";
-const H_THR: &str = "How much of the open sky an element must see to stay (0 to 1). Raise if interior walls survive; lower if exterior walls in light wells or courtyards disappear. Default 0.04.";
-const H_MINF: &str = "Elements thinner than this at print scale are dropped (glass, railings, mullions). Use your nozzle width; 0 keeps everything.";
-const H_KEEP: &str = "Keeps interior walls, rooms and furniture, not only what is visible from outside. With split by floor this makes floor-plan cross-sections. Parts too thin to print (min feature) are still removed.";
-const H_ROT: &str = "By default the model turns 90 degrees in plan when that needs fewer pieces.";
-const H_EXPL: &str = "Adds exploded.png: the pieces pulled apart, one colour each.";
-const H_3MF: &str = "Also writes 3MF files: plates/plate_NN.3mf (one per plate, any slicer) and, with a real printer, all_plates_orca_bambu.3mf (every plate in one project that opens with that printer's settings in OrcaSlicer or Bambu Studio; split into files of 36 plates when there are more, since those slicers crash above 36).";
-const H_LBL: &str = "Writes piece names (P01, P02...) on the exploded view.";
-const H_FLOORS: &str = "Cuts between storeys so each floor lifts off: one piece per floor, or per 2 or 3 floors. Floors are found from large horizontal slab faces. Cuts for the bed size in X and Y still apply, and a stack taller than the bed gets an extra cut.";
-const H_SLIVERS: &str = "Bodies that hang below a slab (beam drops, soffits) and end up in the piece under the cut, touching only the cut plane: printed upright they start in mid-air. Attach (default): moved to the piece above, or dropped when that piece would no longer fit the bed. Drop: removed. Keep: left loose. A warning says when there are any.";
-const H_FLOORCUT: &str = "Under slab: each piece carries its own floor slab and the storey below stays open on top, so lifting a floor shows the rooms below; pieces stand on their slab and print without supports. Slab top: the slab stays with the storey below as its ceiling.";
 const H_CHECK: &str = "Cleans the model and plans the cuts, then reports size, cut positions and pieces per scale. Writes only report.json. The slow part (reading and exterior analysis) is kept, so Run afterwards and changes of scale, bed, threshold or min feature are fast.";
 const H_RUN: &str = "Cleans, scales and cuts the model, packs the plates and writes all print files.";
 
@@ -254,37 +236,17 @@ impl App {
         } else {
             self.bed.clone()
         };
-        let o = Opts {
-            scale,
+        // the same keys and checks as the web app and the CLI (r2p_core::options)
+        let o = Opts::from_json(&json!({
+            "scale": scale, "from_scale": from_scale, "scale_from_file": self.scale_for != self.input,
             // a printer brings its own bed; the generic one is then unused
-            bed: if printer.is_some() { BEDS[0].1 } else { pipeline::parse_bed(&bed_name)? },
-            units: self.units.clone(),
-            margin: num("Brim margin", &self.margin)?,
-            threshold: num("Exterior threshold", &self.threshold)? as f32,
-            min_feature: num("Min feature", &self.min_feature)?,
-            keep_interior: self.keep_interior,
-            no_rotate: self.no_rotate,
-            dry_run: dry,
-            exploded: self.exploded,
-            labels: self.labels,
-            threemf: self.threemf,
-            optimise_plates: self.optimise_plates,
-            lay_down: self.lay_down,
-            plate_labels: self.plate_labels,
-            floors: self.floors,
-            floor_cut_top: self.floor_cut_top,
-            slivers: r2p_core::sliver::SliverMode::parse(&self.slivers)?,
-            printer,
-            seed: 0,
-            from_scale,
-            plan_angle: match self.plan_angle.trim() {
-                "" | "auto" => None,
-                "off" => Some(0.0),
-                a => Some(num("Plan rotation", a)?),
-            },
-            scale_from_file: self.scale_for != self.input,
-            ..Opts::default()
-        };
+            "printer": printer.clone().unwrap_or_default(), "bed": if printer.is_some() { "bambu".to_string() } else { bed_name.clone() },
+            "units": self.units, "margin": self.margin, "threshold": self.threshold, "min_feature": self.min_feature,
+            "plan_angle": self.plan_angle.trim(), "keep_interior": self.keep_interior, "no_rotate": self.no_rotate,
+            "dry_run": dry, "exploded": self.exploded, "labels": self.labels, "threemf": self.threemf,
+            "optimise_plates": self.optimise_plates, "lay_down": self.lay_down, "plate_labels": self.plate_labels,
+            "floors": self.floors, "floor_cut": if self.floor_cut_top { "top" } else { "under" }, "slivers": self.slivers,
+        }))?;
         let out = if self.output.trim().is_empty() {
             let stem = stl.file_stem().unwrap_or_default().to_string_lossy().to_string();
             stl.with_file_name(format!("{stem}_print_1-{}_{bed_name}", r2p_core::render::g(scale)))
@@ -550,24 +512,24 @@ impl eframe::App for App {
             ui.separator();
             ui.strong("Print setup");
             ui.horizontal_wrapped(|ui| {
-                ui.label("Scale 1 :").on_hover_text(H_SCALE);
+                ui.label("Scale 1 :").on_hover_text(help("scale"));
                 if self.input != self.last_input {
                     // a new file: its own scale-model scale is detected again
                     self.last_input = self.input.clone();
                     self.from_scale.clear();
                 }
                 let before = self.scale.clone();
-                ui.add(egui::TextEdit::singleline(&mut self.scale).desired_width(50.0)).on_hover_text(H_SCALE);
+                ui.add(egui::TextEdit::singleline(&mut self.scale).desired_width(50.0)).on_hover_text(help("scale"));
                 egui::ComboBox::from_id_salt("scale").selected_text("presets").width(70.0).show_ui(ui, |ui| {
                     for s in SCALES {
                         ui.selectable_value(&mut self.scale, s.to_string(), format!("1:{s}"));
                     }
-                }).response.on_hover_text(H_SCALE);
+                }).response.on_hover_text(help("scale"));
                 if self.scale != before {
                     self.scale_for = self.input.clone();
                 }
                 ui.add_space(12.0);
-                ui.label("Printer").on_hover_text(H_BED);
+                ui.label("Printer").on_hover_text(help("printer"));
                 let vname = |v: &str| if v == "BBL" { "Bambu Lab".to_string() } else { v.to_string() };
                 let before = self.vendor.clone();
                 egui::ComboBox::from_id_salt("vendor").selected_text(vname(&self.vendor)).width(120.0).height(500.0).show_ui(ui, |ui| {
@@ -579,7 +541,7 @@ impl eframe::App for App {
                             last = &p.vendor;
                         }
                     }
-                }).response.on_hover_text(H_BED);
+                }).response.on_hover_text(help("printer"));
                 if self.vendor != before && self.vendor != GENERIC {
                     if let Some(p) = printers::all().iter().find(|p| p.vendor == self.vendor) {
                         self.printer = p.name.clone();
@@ -591,7 +553,7 @@ impl eframe::App for App {
                             ui.selectable_value(&mut self.bed, b.to_string(), format!("{}x{}x{}", d[0], d[1], d[2]));
                         }
                         ui.selectable_value(&mut self.bed, "custom".to_string(), "custom");
-                    }).response.on_hover_text(H_BED);
+                    }).response.on_hover_text(help("printer"));
                     ui.add_enabled_ui(self.bed == "custom", |ui| {
                         for (l, v) in ["W", "D", "H"].iter().zip(self.custom.iter_mut()) {
                             ui.label(*l).on_hover_text(H_CUSTOM);
@@ -606,63 +568,63 @@ impl eframe::App for App {
                             let (b, _) = p.usable();
                             ui.selectable_value(&mut self.printer, p.name.clone(), format!("{}  ({}x{}x{})", p.model, g(b[0]), g(b[1]), g(b[2])));
                         }
-                    }).response.on_hover_text(H_BED);
+                    }).response.on_hover_text(help("printer"));
                 }
                 ui.add_space(12.0);
-                ui.label("Export units").on_hover_text(H_UNITS);
+                ui.label("Export units").on_hover_text(help("units"));
                 egui::ComboBox::from_id_salt("units").selected_text(&self.units).width(60.0).show_ui(ui, |ui| {
                     for u in UNITS {
                         ui.selectable_value(&mut self.units, u.to_string(), u);
                     }
-                }).response.on_hover_text(H_UNITS);
+                }).response.on_hover_text(help("units"));
                 ui.add_space(12.0);
-                ui.label("File already at 1 :").on_hover_text(H_FROM);
-                ui.add(egui::TextEdit::singleline(&mut self.from_scale).desired_width(50.0).hint_text("auto")).on_hover_text(H_FROM);
+                ui.label("File already at 1 :").on_hover_text(help("from_scale"));
+                ui.add(egui::TextEdit::singleline(&mut self.from_scale).desired_width(50.0).hint_text("auto")).on_hover_text(help("from_scale"));
                 ui.add_space(12.0);
-                ui.label("Plan rotation").on_hover_text(H_PLAN);
-                ui.add(egui::TextEdit::singleline(&mut self.plan_angle).desired_width(50.0).hint_text("auto")).on_hover_text(H_PLAN);
+                ui.label("Plan rotation").on_hover_text(help("plan_angle"));
+                ui.add(egui::TextEdit::singleline(&mut self.plan_angle).desired_width(50.0).hint_text("auto")).on_hover_text(help("plan_angle"));
                 ui.label("deg");
             });
             ui.horizontal_wrapped(|ui| {
-                ui.label("Split by floor").on_hover_text(H_FLOORS);
+                ui.label("Split by floor").on_hover_text(help("floors"));
                 let fl = |n: usize| match n { 0 => "off".to_string(), 1 => "every floor".to_string(), n => format!("every {n} floors") };
                 egui::ComboBox::from_id_salt("floors").selected_text(fl(self.floors)).width(110.0).show_ui(ui, |ui| {
                     for n in 0..=3 {
                         ui.selectable_value(&mut self.floors, n, fl(n));
                     }
-                }).response.on_hover_text(H_FLOORS);
+                }).response.on_hover_text(help("floors"));
                 ui.add_enabled_ui(self.floors > 0, |ui| {
-                    ui.label("cut").on_hover_text(H_FLOORCUT).on_disabled_hover_text(H_FLOORCUT);
-                    ui.radio_value(&mut self.floor_cut_top, false, "under slab").on_hover_text(H_FLOORCUT).on_disabled_hover_text(H_FLOORCUT);
-                    ui.radio_value(&mut self.floor_cut_top, true, "on slab top").on_hover_text(H_FLOORCUT).on_disabled_hover_text(H_FLOORCUT);
+                    ui.label("cut").on_hover_text(help("floor_cut")).on_disabled_hover_text(help("floor_cut"));
+                    ui.radio_value(&mut self.floor_cut_top, false, "under slab").on_hover_text(help("floor_cut")).on_disabled_hover_text(help("floor_cut"));
+                    ui.radio_value(&mut self.floor_cut_top, true, "on slab top").on_hover_text(help("floor_cut")).on_disabled_hover_text(help("floor_cut"));
                 });
                 ui.add_space(12.0);
-                ui.label("Floating slivers").on_hover_text(H_SLIVERS);
+                ui.label("Floating slivers").on_hover_text(help("slivers"));
                 egui::ComboBox::from_id_salt("slivers").selected_text(self.slivers.clone()).width(70.0).show_ui(ui, |ui| {
                     for m in ["attach", "drop", "keep"] {
                         ui.selectable_value(&mut self.slivers, m.to_string(), m);
                     }
-                }).response.on_hover_text(H_SLIVERS);
+                }).response.on_hover_text(help("slivers"));
                 ui.add_space(12.0);
-                ui.checkbox(&mut self.keep_interior, "Keep interior geometry (cross-sections)").on_hover_text(H_KEEP);
+                ui.checkbox(&mut self.keep_interior, "Keep interior geometry (cross-sections)").on_hover_text(help("keep_interior"));
             });
             egui::CollapsingHeader::new("Advanced").default_open(false).show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label("Brim margin mm").on_hover_text(H_MARGIN);
-                    ui.add(egui::TextEdit::singleline(&mut self.margin).desired_width(40.0)).on_hover_text(H_MARGIN);
-                    ui.label("Exterior threshold").on_hover_text(H_THR);
-                    ui.add(egui::TextEdit::singleline(&mut self.threshold).desired_width(40.0)).on_hover_text(H_THR);
-                    ui.label("Min feature mm").on_hover_text(H_MINF);
-                    ui.add(egui::TextEdit::singleline(&mut self.min_feature).desired_width(40.0)).on_hover_text(H_MINF);
+                    ui.label("Brim margin mm").on_hover_text(help("margin"));
+                    ui.add(egui::TextEdit::singleline(&mut self.margin).desired_width(40.0)).on_hover_text(help("margin"));
+                    ui.label("Exterior threshold").on_hover_text(help("threshold"));
+                    ui.add(egui::TextEdit::singleline(&mut self.threshold).desired_width(40.0)).on_hover_text(help("threshold"));
+                    ui.label("Min feature mm").on_hover_text(help("min_feature"));
+                    ui.add(egui::TextEdit::singleline(&mut self.min_feature).desired_width(40.0)).on_hover_text(help("min_feature"));
                 });
                 ui.horizontal_wrapped(|ui| {
-                    ui.checkbox(&mut self.no_rotate, "Do not rotate in plan").on_hover_text(H_ROT);
-                    ui.checkbox(&mut self.exploded, "Render exploded view").on_hover_text(H_EXPL);
-                    ui.add_enabled(self.exploded, egui::Checkbox::new(&mut self.labels, "Label pieces in exploded view")).on_hover_text(H_LBL).on_disabled_hover_text(H_LBL);
-                    ui.checkbox(&mut self.threemf, "3MF files").on_hover_text(H_3MF);
-                    ui.checkbox(&mut self.optimise_plates, "Optimise plates").on_hover_text(H_OPT);
-                    ui.add_enabled(self.optimise_plates, egui::Checkbox::new(&mut self.lay_down, "Lay pieces down")).on_hover_text(H_LAY).on_disabled_hover_text(H_LAY);
-                    ui.add_enabled(self.threemf, egui::Checkbox::new(&mut self.plate_labels, "Label pieces on the plate")).on_hover_text(H_PLAB).on_disabled_hover_text(H_PLAB);
+                    ui.checkbox(&mut self.no_rotate, "Do not rotate in plan").on_hover_text(help("no_rotate"));
+                    ui.checkbox(&mut self.exploded, "Render exploded view").on_hover_text(help("exploded"));
+                    ui.add_enabled(self.exploded, egui::Checkbox::new(&mut self.labels, "Label pieces in exploded view")).on_hover_text(help("labels")).on_disabled_hover_text(help("labels"));
+                    ui.checkbox(&mut self.threemf, "3MF files").on_hover_text(help("threemf"));
+                    ui.checkbox(&mut self.optimise_plates, "Optimise plates").on_hover_text(help("optimise_plates"));
+                    ui.add_enabled(self.optimise_plates, egui::Checkbox::new(&mut self.lay_down, "Lay pieces down")).on_hover_text(help("lay_down")).on_disabled_hover_text(help("lay_down"));
+                    ui.add_enabled(self.threemf, egui::Checkbox::new(&mut self.plate_labels, "Label pieces on the plate")).on_hover_text(help("plate_labels")).on_disabled_hover_text(help("plate_labels"));
                 });
             });
             ui.add_space(4.0);

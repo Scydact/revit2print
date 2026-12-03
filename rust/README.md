@@ -65,10 +65,12 @@ every option change. Option help is behind (?) icons, and an STL can be dropped 
 | `cli/` | `revit2print` CLI, plus `r2p-clean` (clean step only, `--dump` for comparisons) |
 | `gui/` | `revit2print-gui` desktop app |
 | `wasm/` | wasm-bindgen wrapper (`Session`), feature `threads` = wasm-bindgen-rayon |
-| `web/` | `index.html`, `worker.js`, `coi-serviceworker.js` (isolation service worker for GitHub Pages, third party, MIT); `pkg-st/`, `pkg-mt/` are build output |
+| `web/` | `index.html`, `worker.js`, `options.js` (generated option help), `coi-serviceworker.js` (isolation service worker for GitHub Pages, third party, MIT); `pkg-st/`, `pkg-mt/` are build output |
 | `serve_coi.py` | Local server for `web/` with COOP/COEP headers |
 | `build_wasm.sh` | Builds both WASM variants |
 | `compare_outputs.py`, `compare_dumps.py` | Python vs Rust checks (run with `../.venv/bin/python`) |
+
+Options: `core/src/options.rs` holds `Opts`, its defaults and `OPTIONS`, one table of each option's JSON key, CLI flag and help text. The CLI parses flags and prints its help from it, the WASM build and the desktop app build `Opts` with `Opts::from_json`, and the web page fills its hints from `web/options.js`, generated from the table (`R2P_UPDATE=1 cargo test` rewrites it; a test fails when it is stale). A new option: a field and default, an `OPTIONS` entry, an arm in `Opts::set`, then its control in the web page (and desktop app).
 
 Warnings: stages call `warn(rep, log, code, message)`; it logs the line and adds {code, message} to report.json `warnings` (always present, last). The web summary and desktop app list them as they are, so a new warning needs no front-end code. Codes so far: too_many_pieces, no_floors, open_cuts, slivers, labels, brim.
 
