@@ -17,140 +17,195 @@ if (!self.crossOriginIsolated && "serviceWorker" in navigator && self.isSecureCo
 </script>
 <title>revit2print</title>
 <style>
-  :root { --bg:#f6f6f4; --fg:#1b1b1b; --mut:#666; --card:#fff; --line:#ddd; --acc:#2f6fdb; --err:#c0392b; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#151515; --fg:#e8e8e8; --mut:#9a9a9a; --card:#1f1f1f; --line:#333; --acc:#6c9cff; --err:#ff7b6b; } }
+  :root { --bg:#f4f4f2; --fg:#1b1b1b; --mut:#666; --card:#fff; --line:#dcdcd8; --acc:#2f6fdb; --ok:#2e8b57; --err:#c0392b; --side:400px; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#141414; --fg:#e8e8e8; --mut:#9a9a9a; --card:#1e1e1e; --line:#333; --acc:#6c9cff; --ok:#5cc28a; --err:#ff7b6b; } }
   * { box-sizing: border-box; }
-  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.45 system-ui, sans-serif; }
-  main { max-width:980px; margin:0 auto; padding:24px 16px 48px; }
-  h1 { font-size:22px; margin:0 0 4px; }
-  p.sub { color:var(--mut); margin:0 0 18px; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:16px; margin-bottom:14px; }
-  .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:12px; }
+  html, body { height:100%; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:14.5px/1.45 system-ui, sans-serif; }
+  header { display:flex; align-items:baseline; gap:12px; padding:12px 20px; border-bottom:1px solid var(--line); background:var(--card); flex-wrap:wrap; }
+  header h1 { font-size:19px; margin:0; }
+  header .sub { color:var(--mut); font-size:13px; flex:1; min-width:240px; }
+  .app { display:grid; grid-template-columns:var(--side) minmax(0, 1fr); height:calc(100% - 53px); }
+  @media (max-width: 900px) { .app { grid-template-columns:1fr; height:auto; } aside { border-right:0; border-bottom:1px solid var(--line); } aside .scrollable { overflow:visible; } }
+  aside { display:flex; flex-direction:column; border-right:1px solid var(--line); background:var(--card); min-height:0; }
+  aside .scrollable { flex:1; overflow:auto; padding:14px 16px; }
+  aside .runbar { border-top:1px solid var(--line); padding:12px 16px; display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  section.main { display:flex; flex-direction:column; min-height:0; min-width:0; }
   label { display:flex; flex-direction:column; gap:4px; font-size:13px; color:var(--mut); }
   label.chk { flex-direction:row; align-items:center; gap:8px; color:var(--fg); }
   input, select, button { font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--fg); min-width:0; }
   input[type=checkbox] { padding:0; }
-  .drop { border:2px dashed var(--line); border-radius:8px; padding:18px; text-align:center; color:var(--mut); cursor:pointer; }
-  .drop.over { border-color:var(--acc); color:var(--fg); }
-  .drop b { color:var(--fg); word-break:break-all; }
-  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:12px; }
   button { cursor:pointer; }
-  button.pri { background:var(--acc); color:#fff; border:0; }
+  button.pri { background:var(--acc); color:#fff; border:0; font-weight:600; padding:8px 14px; }
   button:disabled { opacity:.5; cursor:default; }
-  details summary { cursor:pointer; color:var(--mut); margin:12px 0 4px; }
-  #custom { display:none; gap:6px; }
+  .drop { border:2px dashed var(--line); border-radius:8px; padding:14px; text-align:center; color:var(--mut); cursor:pointer; }
+  .drop b { color:var(--fg); word-break:break-all; }
+  .fields { display:grid; grid-template-columns:1fr 1fr; gap:12px 14px; }
+  .fields .wide { grid-column:1 / -1; }
+  .group { font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--mut); margin:16px 0 8px; }
+  .tabs { display:flex; gap:2px; border-bottom:1px solid var(--line); margin:14px 0 12px; }
+  .tabs button { border:0; border-bottom:2px solid transparent; border-radius:0; background:none; color:var(--mut); padding:7px 10px; }
+  .tabs button.on { color:var(--fg); border-bottom-color:var(--acc); font-weight:600; }
+  [data-panel] { display:none; }
+  [data-panel].on { display:block; }
+  #custom { display:none; gap:6px; margin-top:8px; align-items:center; }
   #custom input { width:70px; }
-  pre { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px; white-space:pre-wrap;
-        word-break:break-word; font-size:12.5px; min-height:80px; max-height:340px; overflow:auto; margin:0; }
-  .mode { font-size:13px; color:var(--mut); }
+  .mode { font-size:12.5px; color:var(--mut); }
+  /* results side */
+  .topbar { display:flex; align-items:center; gap:10px; padding:10px 20px; border-bottom:1px solid var(--line); background:var(--card); flex-wrap:wrap; }
+  .steps { display:flex; gap:6px; flex-wrap:wrap; flex:1; min-width:0; }
+  .step { display:flex; align-items:center; gap:6px; font-size:12.5px; color:var(--mut); padding:3px 8px; border-radius:999px; border:1px solid var(--line); white-space:nowrap; }
+  .step i { width:8px; height:8px; border-radius:50%; background:var(--line); flex:none; }
+  .step.run { color:var(--fg); border-color:var(--acc); }
+  .step.run i { background:var(--acc); animation:pulse 1s infinite; }
+  .step.done { color:var(--fg); }
+  .step.done i { background:var(--ok); }
+  .step.fail { color:var(--err); border-color:var(--err); }
+  .step.fail i { background:var(--err); }
+  .step small { color:var(--mut); }
+  @keyframes pulse { 50% { opacity:.3; } }
+  #output { display:none; }
+  .rtabs { padding:0 20px; margin:0; background:var(--card); }
+  .rbody { flex:1; overflow:auto; padding:16px 20px 32px; min-height:0; }
+  #pv img { max-width:100%; max-height:calc(100vh - 220px); object-fit:contain; display:block; margin:0 auto; border:1px solid var(--line); border-radius:6px; background:#fff; }
+  .empty { color:var(--mut); padding:40px 0; text-align:center; }
+  pre { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px; white-space:pre-wrap; word-break:break-word; font-size:12.5px; margin:0; min-height:200px; }
   table { border-collapse:collapse; font-size:14px; width:100%; }
-  td, th { text-align:left; padding:4px 8px; border-bottom:1px solid var(--line); }
+  td, th { text-align:left; padding:5px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
   #results { display:none; }
-  #results img { max-width:100%; border:1px solid var(--line); border-radius:6px; background:#fff; margin-top:8px; }
-  a.btn { display:inline-block; background:var(--acc); color:#fff; padding:8px 14px; border-radius:6px; text-decoration:none; font-weight:600; }
+  #imgs img { max-width:100%; border:1px solid var(--line); border-radius:6px; background:#fff; margin:0 0 12px; display:block; }
+  a.btn { display:inline-block; background:var(--acc); color:#fff; padding:7px 14px; border-radius:6px; text-decoration:none; font-weight:600; }
   .err { color:var(--err); }
   td.cur { background:color-mix(in srgb, var(--acc) 18%, transparent); }
   .scroll { overflow-x:auto; }
-  .hint.err { color:var(--err); font-weight:600; }
   .hint { display:block; font-size:12px; line-height:1.35; color:var(--mut); margin:4px 0 0; font-weight:normal; }
+  .hint.err { color:var(--err); font-weight:600; }
   .lt { display:inline-flex; align-items:center; gap:2px; }
   .help { display:inline-flex; align-items:center; justify-content:center; width:16px; height:16px; margin-left:5px; border:1px solid var(--mut);
           border-radius:50%; font-size:11px; line-height:1; color:var(--mut); cursor:help; position:relative; vertical-align:middle; flex:none; font-weight:600; }
   .help:hover, .help:focus, .help.open { border-color:var(--acc); color:var(--acc); outline:none; }
   .help .tip { display:none; position:absolute; z-index:20; top:21px; left:-10px; width:min(320px, 84vw); padding:8px 10px; border:1px solid var(--line);
                border-radius:6px; background:var(--card); color:var(--fg); font-size:12.5px; line-height:1.4; font-weight:normal; text-align:left;
-               box-shadow:0 4px 14px rgba(0,0,0,.18); cursor:auto; }
+               box-shadow:0 4px 14px rgba(0,0,0,.18); cursor:auto; text-transform:none; letter-spacing:normal; }
   .help:hover .tip, .help:focus .tip, .help.open .tip { display:block; }
-  #pv { margin-top:12px; }
-  #pv img { max-width:100%; max-height:min(340px, 50vh); object-fit:contain; display:block; margin:0 auto; border:1px solid var(--line); border-radius:6px; background:#fff; }
   body.dragging::after { content:"Drop the STL to load it"; position:fixed; inset:8px; z-index:100; display:flex; align-items:center; justify-content:center;
                          border:3px dashed var(--acc); border-radius:12px; background:color-mix(in srgb, var(--bg) 80%, transparent); color:var(--fg);
                          font-size:22px; pointer-events:none; }
 </style>
 </head>
 <body>
-<main>
+<header>
   <h1>revit2print</h1>
-  <p class="sub">Revit STL export to cleaned, scaled, bed-sized print parts. Runs in this browser (Rust compiled to WebAssembly); the model never leaves this computer. Free software under the <a href="https://github.com/Scydact/revit2print">AGPL-3.0</a> (source on GitHub).</p>
-
-  <div class="card" id="setup">
+  <span class="sub">Revit STL export to cleaned, scaled, bed-sized print parts. Runs in this browser (Rust compiled to WebAssembly); the model never leaves this computer. Free software under the <a href="https://github.com/Scydact/revit2print">AGPL-3.0</a>.</span>
+  <span class="mode" id="mode"></span>
+</header>
+<div class="app">
+<aside id="setup">
+  <div class="scrollable">
     <div class="drop" id="drop"><span id="dq">Drop a Revit STL anywhere on this page or <u>choose a file</u></span><br><span id="fname"></span></div>
-    <div id="pv" style="display:none"><img id="pvimg" alt="The cleaned model at print size, next to the printer bed, with a scale bar"></div>
-    <p class="hint" id="drophint">Binary or ASCII STL exported from a Revit 3D view. Do not merge or simplify on export: the tool relies on Revit writing each element as its own block of triangles.</p>
+    <p class="hint" id="drophint">Binary or ASCII STL exported from a Revit 3D view. Do not merge or simplify on export: the tool relies on Revit writing each element as its own block of triangles. A model already scaled to print size also works (see Model).</p>
     <input type="file" id="file" accept=".stl,.STL" hidden>
-    <div class="grid" style="margin-top:14px">
-      <label>Scale 1:<input id="scale" type="number" value="100" min="0" step="any" list="scales">
-        <span class="hint">Architectural scale denominator: 75 means 1:75, 1 means full size. A bigger number gives a smaller model and fewer pieces.</span></label>
-      <datalist id="scales"><option>50</option><option>75</option><option>100</option><option>125</option><option>150</option><option>200</option><option>250</option><option>300</option></datalist>
-      <label>Printer<select id="bed">
-        <optgroup label="Generic bed (no all-plates 3MF)" id="generic">
-        <option value="bambu">Generic 256 x 256 x 256</option><option value="a1mini">Generic 180 x 180 x 180</option>
-        <option value="mk4">Generic 250 x 210 x 220</option><option value="core-one">Generic 250 x 220 x 270</option>
-        <option value="xl">Generic 360 x 360 x 360</option><option value="ender3">Generic 220 x 220 x 250</option>
-        <option value="custom">Custom size...</option></optgroup></select>
-        <span class="hint">A real printer (from OrcaSlicer's profiles) sets the bed size, minus no-go zones such as the Bambu cutter corner, and adds all_plates_orca_bambu.3mf, which opens with that printer's settings in OrcaSlicer or Bambu Studio. A generic bed only sets the size. Pieces are cut to fit, minus the brim margin on each side.</span></label>
-      <label>Export units<select id="units"><option>auto</option><option>m</option><option>mm</option><option>cm</option><option>ft</option><option>in</option></select>
-        <span class="hint">Units of the Revit export. Auto detects them from the floor-to-floor height; set them if the log shows a wrong guess.</span></label>
-      <label>File already at 1:<input id="from" type="number" min="0" step="any" placeholder="auto">
-        <span class="hint">For an STL that is already a scale model (in mm), its scale: it is scaled back to real size before cleaning and splitting, and kept at that scale unless you set another. Empty: auto, from the file name (e.g. _1-200) or the storey height, when units are auto.</span></label>
+    <nav class="tabs" id="stabs" role="tablist">
+      <button data-tab="print" class="on">Print</button><button data-tab="model">Model</button><button data-tab="split">Split</button><button data-tab="plates">Plates</button>
+    </nav>
+    <div data-panel="print" class="on">
+      <div class="fields">
+        <label class="wide">Scale 1:<input id="scale" type="number" value="100" min="0" step="any" list="scales">
+          <span class="hint">Architectural scale denominator: 75 means 1:75, 1 means full size. A bigger number gives a smaller model and fewer pieces.</span></label>
+        <datalist id="scales"><option>50</option><option>75</option><option>100</option><option>125</option><option>150</option><option>200</option><option>250</option><option>300</option></datalist>
+        <label class="wide">Printer<select id="bed">
+          <optgroup label="Generic bed (no all-plates 3MF)" id="generic">
+          <option value="bambu">Generic 256 x 256 x 256</option><option value="a1mini">Generic 180 x 180 x 180</option>
+          <option value="mk4">Generic 250 x 210 x 220</option><option value="core-one">Generic 250 x 220 x 270</option>
+          <option value="xl">Generic 360 x 360 x 360</option><option value="ender3">Generic 220 x 220 x 250</option>
+          <option value="custom">Custom size...</option></optgroup></select>
+          <span class="hint">A real printer (from OrcaSlicer's profiles) sets the bed size, minus no-go zones such as the Bambu cutter corner, and adds all_plates_orca_bambu.3mf, which opens with that printer's settings in OrcaSlicer or Bambu Studio. A generic bed only sets the size. Pieces are cut to fit, minus the brim margin on each side.</span></label>
+        <div id="custom" class="wide"><span class="mode">Bed W x D x H mm</span><input id="bw" type="number" value="256" aria-label="bed width"><input id="bd" type="number" value="256" aria-label="bed depth"><input id="bh" type="number" value="256" aria-label="bed height"></div>
+        <label>Brim margin, mm<input id="margin" type="number" value="5" step="0.5">
+          <span class="hint">Free space kept in X and Y on each side of a piece for brim or skirt. Default 5. A smaller margin lets more pieces, and whole levels, fit the bed.</span></label>
+      </div>
     </div>
-    <div class="grid" style="margin-top:10px">
-      <label>Split by floor<select id="floors"><option value="0">off</option><option value="1">every floor</option><option value="2">every 2 floors</option><option value="3">every 3 floors</option></select>
-        <span class="hint">Cuts between storeys so each floor lifts off. Floors are found from large horizontal slab faces. Cuts for the bed size in X and Y still apply, and a stack taller than the bed gets an extra cut.</span></label>
-      <label>Floor cut<select id="fcut" disabled><option value="under">under each slab</option><option value="top">on slab tops</option></select>
-        <span class="hint">Under: each piece carries its own floor slab and the storey below stays open on top, so lifting a floor shows the rooms below; pieces stand on their slab and print without supports. Top: the slab stays with the storey below as its ceiling.</span></label>
-      <div><label class="chk"><input type="checkbox" id="keepint"> Keep interior geometry</label>
-        <span class="hint">Keeps interior walls, rooms and furniture, not only what is visible from outside. With split by floor this makes floor-plan cross-sections. Parts too thin to print (min feature) are still removed.</span></div>
-    </div>
-    <div id="custom" class="row"><span class="mode">Bed W x D x H mm</span><input id="bw" type="number" value="256" aria-label="bed width"><input id="bd" type="number" value="256" aria-label="bed depth"><input id="bh" type="number" value="256" aria-label="bed height"></div>
-    <details><summary>Advanced</summary>
-      <div class="grid">
-        <label>Brim margin, mm<input id="margin" type="number" value="5" step="1">
-          <span class="hint">Free space kept in X and Y on each side of a piece for brim or skirt. Default 5.</span></label>
+    <div data-panel="model">
+      <div class="fields">
+        <label>Export units<select id="units"><option>auto</option><option>m</option><option>mm</option><option>cm</option><option>ft</option><option>in</option></select>
+          <span class="hint">Units of the Revit export. Auto detects them from the floor-to-floor height; set them if the log shows a wrong guess.</span></label>
+        <label>File already at 1:<input id="from" type="number" min="0" step="any" placeholder="auto">
+          <span class="hint">For an STL that is already a scale model (in mm), its scale: it is scaled back to real size before cleaning and splitting, and kept at that scale unless you set another. Empty: auto, from the file name (e.g. _1-200) or the storey height, when units are auto.</span></label>
+        <div class="wide"><label class="chk"><input type="checkbox" id="keepint"> Keep interior geometry</label>
+          <span class="hint">Keeps interior walls, rooms and furniture, not only what is visible from outside. With split by floor this makes floor-plan cross-sections. Parts too thin to print (min feature) are still removed.</span></div>
+      </div>
+      <div class="group">Cleaning</div>
+      <div class="fields">
         <label>Exterior threshold<input id="thr" type="number" value="0.04" step="0.01">
           <span class="hint">How much of the open sky an element must see to stay (0 to 1). Raise if interior walls survive; lower if exterior walls in light wells or courtyards disappear. Default 0.04.</span></label>
         <label>Min feature, mm<input id="minf" type="number" value="0.4" step="0.1">
           <span class="hint">Elements thinner than this at print scale are dropped (glass, railings, mullions). Use your nozzle width; 0 keeps everything.</span></label>
       </div>
-      <div class="grid" style="margin-top:10px">
+    </div>
+    <div data-panel="split">
+      <div class="fields">
+        <label>Split by floor<select id="floors"><option value="0">off</option><option value="1">every floor</option><option value="2">every 2 floors</option><option value="3">every 3 floors</option></select>
+          <span class="hint">Cuts between storeys so each floor lifts off. Floors are found from large horizontal slab faces. A level that fits the bed (turned on the plate if needed) stays whole; one that does not gets cuts in X and Y, and a stack taller than the bed gets an extra cut.</span></label>
+        <label>Floor cut<select id="fcut" disabled><option value="under">under each slab</option><option value="top">on slab tops</option></select>
+          <span class="hint">Under: each piece carries its own floor slab and the storey below stays open on top, so lifting a floor shows the rooms below; pieces stand on their slab and print without supports. Top: the slab stays with the storey below as its ceiling.</span></label>
+      </div>
+      <div class="group">Plan rotation</div>
+      <div class="fields">
         <label>Plan rotation, deg<input id="pang" type="number" step="any" placeholder="auto">
           <span class="hint">Turns the model about the vertical axis before cutting, so cuts and the bed follow the building's own walls. Empty: auto (main wall direction, kept only if it does not need more pieces). 0: off. A number: degrees counterclockwise. Floors and walls always stay level.</span></label>
-        <div><label class="chk"><input type="checkbox" id="norot"> Do not rotate in plan</label>
+        <div><label class="chk"><input type="checkbox" id="norot"> Do not rotate 90 degrees</label>
           <span class="hint">By default the model also turns 90 degrees in plan when that needs fewer pieces.</span></div>
+      </div>
+    </div>
+    <div data-panel="plates">
+      <div class="fields">
+        <div class="wide"><label class="chk"><input type="checkbox" id="opt"> Optimise plates</label>
+          <span class="hint">Prints each piece in the pose that needs the fewest supports (overhangs steeper than 45 degrees): upright unless another side down is clearly better and stands stable on the bed. Plates are then packed tallest first, so pieces of similar height share plates, and pieces turn 90 degrees in plan to fit more. The parts/ files stay in assembly position.</span></div>
+        <div class="wide"><label class="chk"><input type="checkbox" id="lay" checked disabled> Lay pieces down</label>
+          <span class="hint">With Optimise plates: lets a piece print on its side or upside down when that needs clearly fewer supports. Off: every piece upright, which usually fits more pieces per plate but needs more supports under slabs and roofs.</span></div>
+        <div class="wide"><label class="chk"><input type="checkbox" id="plab"> Label pieces on the plate</label>
+          <span class="hint">Prints each piece's name (P01, P02...) one layer high on the plate, in a free spot inside the piece's outline (or a strip in front of it), so pieces are easy to tell apart after printing even when they are too small to carry a name. In the 3MF files only.</span></div>
+      </div>
+      <div class="group">Files</div>
+      <div class="fields">
+        <div class="wide"><label class="chk"><input type="checkbox" id="tmf" checked> 3MF files</label>
+          <span class="hint">Adds plates/plate_NN.3mf (one per plate, any slicer). With a real printer also all_plates_orca_bambu.3mf: every plate in one project that opens with that printer's settings in OrcaSlicer or Bambu Studio, split into files of 36 plates when there are more (those slicers crash above 36).</span></div>
         <div><label class="chk"><input type="checkbox" id="expl" checked> Exploded view</label>
           <span class="hint">Adds exploded.png: the pieces pulled apart, one colour each.</span></div>
-        <div><label class="chk"><input type="checkbox" id="lbl" checked> Label pieces</label>
+        <div><label class="chk"><input type="checkbox" id="lbl" checked> Names in it</label>
           <span class="hint">Writes piece names (P01, P02...) on the exploded view.</span></div>
-        <div><label class="chk"><input type="checkbox" id="opt"> Optimise plates</label>
-          <span class="hint">Prints each piece in the pose that needs the fewest supports (overhangs steeper than 45 degrees): upright unless another side down is clearly better and stands stable on the bed. Plates are then packed tallest first, so pieces of similar height share plates, and pieces turn 90 degrees in plan to fit more. The parts/ files stay in assembly position.</span></div>
-        <div><label class="chk"><input type="checkbox" id="lay" checked disabled> Lay pieces down</label>
-          <span class="hint">With Optimise plates: lets a piece print on its side or upside down when that needs clearly fewer supports. Off: every piece upright, which usually fits more pieces per plate but needs more supports under slabs and roofs.</span></div>
-        <div><label class="chk"><input type="checkbox" id="plab"> Label pieces on the plate</label>
-          <span class="hint">Prints each piece's name (P01, P02...) one layer high on the plate, in front of the piece, so pieces are easy to tell apart after printing even when they are too small to carry a name. In the 3MF files only; the packer keeps an 8 mm strip in front of each piece for it.</span></div>
-        <div><label class="chk"><input type="checkbox" id="tmf" checked> 3MF files</label>
-          <span class="hint">Adds plates/plate_NN.3mf (one per plate, any slicer). With a real printer also all_plates_orca_bambu.3mf: every plate in one project that opens with that printer's settings in OrcaSlicer or Bambu Studio, split into files of 36 plates when there are more (those slicers crash above 36).</span></div>
       </div>
-    </details>
-    <div class="row">
-      <button id="go" class="pri">Clean, scale and split</button>
-      <button id="stop" style="display:none" title="Cancel the running step; the model is read again on the next run">Stop</button>
-      <button id="reset" title="Forget the saved settings and go back to the defaults">Reset settings</button>
-      <span class="mode" id="mode"></span>
+    </div>
+  </div>
+  <div class="runbar">
+    <button id="go" class="pri">Clean, scale and split</button>
+    <button id="stop" style="display:none" title="Cancel the running step; the model is read again on the next run">Stop</button>
+    <button id="reset" title="Forget the saved settings and go back to the defaults">Reset settings</button>
     <span class="hint" id="runhint">Checking is automatic: picking a file and every change of an option cleans the model and plans the cuts, and the preview and summary update. This button also cuts the pieces, packs the plates and gives you a ZIP. The slow part (reading and the exterior analysis) runs once per file; changing the export units or the file scale redoes it.</span>
-    </div>
   </div>
-
-  <pre id="log">Pick a Revit STL: it is analysed right away, then every change of scale, bed or options updates the preview and piece counts.</pre>
-
-  <div class="card" id="results" style="margin-top:14px">
-    <div id="summary"></div>
-    <p class="hint" id="live"></p>
-    <div id="output" style="display:none">
-      <div class="row" id="dlrow"></div>
-      <div id="imgs"></div>
-    </div>
+</aside>
+<section class="main">
+  <div class="topbar">
+    <div class="steps" id="steps"></div>
+    <div id="output"><span id="dlrow"></span></div>
   </div>
-</main>
+  <nav class="tabs rtabs" id="rtabs" role="tablist">
+    <button data-tab="preview" class="on">Preview</button><button data-tab="summary">Summary</button><button data-tab="images">Images</button><button data-tab="log">Log</button>
+  </nav>
+  <div class="rbody">
+    <div data-panel="preview" class="on">
+      <div id="pv" style="display:none"><img id="pvimg" alt="The cleaned model at print size, next to the printer bed, with a scale bar"></div>
+      <p class="empty" id="pvempty">Pick a Revit STL: it is analysed right away, and the preview shows the cleaned model at print size next to the printer bed, with a scale bar.</p>
+    </div>
+    <div data-panel="summary">
+      <div id="results"><div id="summary"></div></div>
+      <p class="hint" id="live"></p>
+    </div>
+    <div data-panel="images"><div id="imgs"><p class="empty">The exploded view and assembly map appear here after Clean, scale and split.</p></div></div>
+    <div data-panel="log"><pre id="log">Pick a Revit STL: it is analysed right away, then every change of scale, bed or options updates the preview and piece counts.</pre></div>
+  </div>
+</section>
+</div>
 <script>
 const q = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
@@ -281,12 +336,15 @@ function run(dry, src, preview = false) {
     $("log").textContent = `=== ${dry ? "Check" : "Run"}: ${name} ===\n`;
     if (!dry) { $("output").style.display = "none"; urls.forEach(URL.revokeObjectURL); urls = []; }
   }
+  stepsStart(dry);
   window.lastResult = null;
   // every way a run ends (result, error, worker crash, Stop) goes through here once
   let ended = false;
   const finish = (err) => {
     if (ended) return;
     ended = true;
+    stepsEnd(err);
+    if (err && !preview) showTab("rtabs", "summary");
     if (err) {
       $("log").innerHTML += `<span class="err">ERROR: ${esc(err)}</span>\n`;
       $("live").innerHTML = `<span class="err">${esc(err)}</span>`;
@@ -306,6 +364,7 @@ function run(dry, src, preview = false) {
   worker.onmessage = (e) => {
     const d = e.data;
     try {
+      if (d.log) stepsLog(d.log);
       if (d.log && !preview) { $("log").textContent += d.log + "\n"; $("log").scrollTop = 1e9; }
       if (d.error) finish(d.error);
       if (d.done) {
@@ -323,6 +382,65 @@ function run(dry, src, preview = false) {
 const planText = (p) => !p ? "" : p.source === "auto"
   ? `${p.deg ? `turned ${p.deg} deg` : "not turned"} (main walls at ${p.detected_deg} deg, ${p.method}${p.method === "walls" ? `, ${Math.round(p.confidence * 100)}% agree` : ""})`
   : p.source === "off" ? "off" : `turned ${p.deg} deg (given)`;
+// ---- tabs (settings and results); the last tab of each is remembered in this browser
+function showTab(bar, name) {
+  const nav = $(bar), host = nav.parentElement;
+  for (const b of nav.querySelectorAll("button")) b.classList.toggle("on", b.dataset.tab === name);
+  for (const p of host.querySelectorAll(":scope > [data-panel], :scope > .rbody > [data-panel]")) p.classList.toggle("on", p.dataset.panel === name);
+  try { localStorage.setItem("revit2print-tab-" + bar, name); } catch (e) {}
+}
+for (const bar of ["stabs", "rtabs"]) {
+  $(bar).addEventListener("click", (e) => { const b = e.target.closest("button[data-tab]"); if (b) showTab(bar, b.dataset.tab); });
+  let t = null;
+  try { t = localStorage.getItem("revit2print-tab-" + bar); } catch (e) {}
+  if (t && $(bar).querySelector(`[data-tab="${t}"]`)) showTab(bar, t);
+}
+
+// ---- live steps, driven by the worker's log lines
+const STEPS = [
+  ["read", "Read", /read in|model already loaded/],
+  ["analyse", "Analyse", /exterior: |exterior analysis reused|keep.interior|stairs kept/],
+  ["clean", "Clean", /kept \d+ elements/],
+  ["plan", "Plan cuts", /^\[[ \d.]+s\] z: |dry run, report written|needs about/],
+  ["cut", "Cut", /cut check:/],
+  ["plates", "Plates", /\d+ pieces on \d+ plate/],
+  ["files", "Files", null],
+];
+let stepState = null, stepT0 = 0;
+function drawSteps() {
+  $("steps").innerHTML = stepState ? STEPS.filter((st) => stepState.use.includes(st[0])).map(([k, name]) => {
+    const st = stepState[k] || "";
+    const t = stepState["t_" + k];
+    return `<span class="step ${st}"><i></i>${name}${t ? ` <small>${t}</small>` : ""}</span>`;
+  }).join("") : "";
+}
+function stepsStart(dry) {
+  stepState = { use: dry ? ["read", "analyse", "clean", "plan"] : STEPS.map((x) => x[0]) };
+  stepT0 = performance.now();
+  stepState[stepState.use[0]] = "run";
+  drawSteps();
+}
+function stepsLog(line) {
+  if (!stepState) return;
+  const i = STEPS.findIndex((st) => st[2] && st[2].test(line));
+  if (i < 0) return;
+  const t = ((performance.now() - stepT0) / 1000).toFixed(1) + " s";
+  for (const [k] of STEPS.slice(0, i + 1)) if (stepState.use.includes(k) && stepState[k] !== "done") { stepState[k] = "done"; stepState["t_" + k] = t; }
+  const next = stepState.use.find((k) => stepState[k] !== "done");
+  if (next) stepState[next] = "run";
+  drawSteps();
+}
+function stepsEnd(err) {
+  if (!stepState) return;
+  const t = ((performance.now() - stepT0) / 1000).toFixed(1) + " s";
+  for (const k of stepState.use) {
+    if (stepState[k] === "done") continue;
+    stepState[k] = err ? (stepState[k] === "run" ? "fail" : "") : "done";
+    if (!err) stepState["t_" + k] = t;
+  }
+  drawSteps();
+}
+
 let stopRun = null;
 function setBusy(on) {
   $("go").disabled = on;
@@ -338,6 +456,7 @@ function show(r, dry, root, preview, o) {
     const pu = URL.createObjectURL(new Blob([r["preview.png"]], { type: "image/png" }));
     $("pvimg").src = pu; $("pvimg").dataset.url = pu;
     $("pv").style.display = "block";
+    $("pvempty").style.display = "none";
   }
   window.lastResult = { report: r.report, total: r.total, mode: r.mode, memMB: r.memMB, zipBytes: r.zip ? r.zip.length : 0, preview };
   const rep = r.report;
@@ -363,15 +482,15 @@ function show(r, dry, root, preview, o) {
     runOpts = o;
     root = root.replace(/_print_1-[^_]+_/, `_print_${String(rep.scale).replace(":", "-")}_`);   // scale actually used
     const u = URL.createObjectURL(new Blob([r.zip], { type: "application/zip" })); urls.push(u);
-    $("dlrow").innerHTML = `<a class="btn" href="${u}" download="${root}.zip">Download ${root}.zip (${(r.zip.length / 1e6).toFixed(0)} MB)</a>
-      <span class="mode">plates/ (STL + 3MF) to print, all_plates_orca_bambu*.3mf, parts/, clean_full.stl, assembly.png, exploded.png, report.json</span>
-      <p id="stale" class="hint err" style="display:none">Settings changed since this ZIP was made: press <b>Clean, scale and split</b> to update it.</p>`;
+    $("dlrow").innerHTML = `<a class="btn" href="${u}" download="${root}.zip" title="plates/ (STL + 3MF) to print, all_plates_orca_bambu*.3mf, parts/, clean_full.stl, assembly.png, exploded.png, report.json">Download ZIP (${Math.max(1, Math.round(r.zip.length / 1e6))} MB)</a>
+      <span id="stale" class="hint err" style="display:none">Settings changed since this ZIP: run again to update it.</span>`;
     $("imgs").innerHTML = "";
     for (const k of ["exploded.png", "assembly.png"]) if (r[k]) {
       const iu = URL.createObjectURL(new Blob([r[k]], { type: "image/png" })); urls.push(iu);
       $("imgs").innerHTML += `<img src="${iu}" alt="${k}">`;
     }
     $("output").style.display = "block";
+    if (!preview) showTab("rtabs", "summary");
   }
   $("results").style.display = "block";
   markStale();

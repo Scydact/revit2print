@@ -36,10 +36,11 @@ only fits at an angle; only levels that fit at no angle get plan cuts (report.js
 `whole_levels`). A smaller `--margin` lets more levels fit.
 Every run (CLI, GUI, web) also writes `preview.png`: the cleaned model at print size in an
 iso view, the usable bed beside it and a map-style scale bar (real metres and printed mm).
-The web page checks automatically on file load and on every option change, shows that
-preview under the file picker and has one button, Clean, scale and split. Option help is
-behind (?) icons, and an STL can be dropped anywhere on the page. Results and timings: `../NOTES.md`,
-sections "Rust/WASM spike" and "Rust port".
+The web page is laid out for a desktop browser (it stacks on narrow screens): settings on the
+left in tabs (Print, Model, Split, Plates) with the file drop above and one button, Clean, scale and
+split, below; results on the right in tabs (Preview, Summary, Images, Log) under a live step strip
+(Read, Analyse, Clean, Plan cuts, Cut, Plates, Files). It checks automatically on file load and on
+every option change. Option help is behind (?) icons, and an STL can be dropped anywhere.
 
 ## Layout
 
