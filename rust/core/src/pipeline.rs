@@ -775,7 +775,8 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
                 let z = t.map(|v| pv[v as usize][2]);
                 z[0].min(z[1]).min(z[2]) < z1 - 0.05 && z[0].max(z[1]).max(z[2]) > z0 + 0.05
             }).flat_map(|t| t.map(|v| [pv[v as usize][0], pv[v as usize][1]])).collect();
-            *wl = crate::plates::fit_angle(&pts, bx, by_cut);
+            // the full bed: a whole level's label goes in a free spot of its box when it has one
+            *wl = crate::plates::fit_angle(&pts, bx, by);
         }
         let n = whole.iter().filter(|w| w.is_some()).count();
         log(&format!("floors: {n} of {ncz} level(s) fit the bed whole{}: no plan cuts there{}", if whole.iter().flatten().any(|&a| a != 0.0) { " (some turned on the plate)" } else { "" },
@@ -1000,38 +1001,64 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
         }
         print_box.push((lo, [0, 1, 2].map(|k| hi[k] - lo[k])));
     }
-    // plate labels (3MF only): the piece name, one layer, in a strip in front of the piece
-    // that the packer keeps free; pieces too big to keep a strip go without one
+    // plate labels (3MF only): the piece name, one layer high, in a free spot inside the
+    // piece's own box seen from above (an L, a courtyard, the corners of a turned level),
+    // else in a strip in front of the piece that the packer keeps free; else none
     use crate::plates::{label_tris, LABEL_STRIP};
-    let labels: Vec<Option<(Vec<Tri>, [f64; 2])>> = parts.iter().zip(&print_box).map(|(p, b)| {
+    struct Lab {
+        tris: Vec<Tri>,
+        size: [f64; 2],
+        /// Some(spot from the piece box's min corner) inside the box; None: strip in front
+        spot: Option<(f64, f64)>,
+    }
+    let labels: Vec<Option<Lab>> = parts.par_iter().zip(&print_tris).zip(&print_box).map(|((p, pt), b)| {
         if !(o.plate_labels && o.threemf) {
             return None;
         }
         let (t, ls) = label_tris(p.name.split('_').next().unwrap());
+        if let Some((sx, sy, turned)) = crate::plates::label_spot(pt, ls) {
+            if !turned {
+                return Some(Lab { tris: t, size: ls, spot: Some((sx, sy)) });
+            }
+            // text turned 90 degrees, moved back to the origin
+            let t = crate::plates::turned(&t, 90.0);
+            let (mx, my) = t.iter().flatten().fold((f32::INFINITY, f32::INFINITY), |a, v| (a.0.min(v[0]), a.1.min(v[1])));
+            let t: Vec<Tri> = t.iter().map(|q| q.map(|v| [v[0] - mx, v[1] - my, v[2]])).collect();
+            return Some(Lab { tris: t, size: [ls[1], ls[0]], spot: Some((sx, sy)) });
+        }
         let (w, d) = (b.1[0].max(ls[0]), b.1[1] + LABEL_STRIP);
-        ((w <= bx && d <= by) || (d <= bx && w <= by)).then_some((t, ls))
+        ((w <= bx && d <= by) || (d <= bx && w <= by)).then_some(Lab { tris: t, size: ls, spot: None })
     }).collect();
     if o.plate_labels && o.threemf {
         let n = labels.iter().filter(|l| l.is_some()).count();
-        log(&format!("plate labels: {n} of {} pieces labelled on the plate (3MF){}", parts.len(),
-            if n < parts.len() { "; the others leave no room for a label strip" } else { "" }));
-        rep.insert("plate_labels".into(), json!({"labelled": n, "pieces": parts.len()}));
+        let inside = labels.iter().flatten().filter(|l| l.spot.is_some()).count();
+        log(&format!("plate labels: {n} of {} pieces labelled on the plate (3MF), {inside} inside the piece's own box, {} in a strip in front{}", parts.len(), n - inside,
+            if n < parts.len() { "; the others leave no room for a label" } else { "" }));
+        rep.insert("plate_labels".into(), json!({"labelled": n, "pieces": parts.len(), "inside": inside}));
     }
-    // footprint the packer reserves: the piece, plus the label strip in front
+    // footprint the packer reserves: the piece, plus the label strip in front when used
     let item: Vec<(f64, f64, f64)> = print_box.iter().zip(&labels).map(|(b, l)| match l {
-        Some((_, ls)) => (b.1[0].max(ls[0]), b.1[1] + LABEL_STRIP, b.1[2]),
-        None => (b.1[0], b.1[1], b.1[2]),
+        Some(Lab { spot: None, size, .. }) => (b.1[0].max(size[0]), b.1[1] + LABEL_STRIP, b.1[2]),
+        _ => (b.1[0], b.1[1], b.1[2]),
     }).collect();
-    // bed position of the piece and of its label for a placement (turned items keep the
-    // strip in front of the piece in the item's own frame)
+    // bed position of the piece and of its label for a placement (a turned item turns its
+    // label with it)
     let place = |pc: &crate::split::Place| -> ((f64, f64), Option<(f64, f64)>) {
         let (x, y) = (pc.x + o.margin + origin[0], pc.y + o.margin + origin[1]);
+        let w = print_box[pc.piece].1[0];
         match &labels[pc.piece] {
             None => ((x, y), None),
-            Some((_, ls)) => {
-                let (w, iw) = (print_box[pc.piece].1[0], item[pc.piece].0);
+            Some(Lab { spot: Some((sx, sy)), size, .. }) => {
                 if pc.rot {
-                    ((x + LABEL_STRIP, y + iw - w), Some((x, y + iw - ls[0])))
+                    ((x, y), Some((x + sy, y + w - sx - size[0])))
+                } else {
+                    ((x, y), Some((x + sx, y + sy)))
+                }
+            }
+            Some(Lab { spot: None, size, .. }) => {
+                let iw = item[pc.piece].0;
+                if pc.rot {
+                    ((x + LABEL_STRIP, y + iw - w), Some((x, y + iw - size[0])))
                 } else {
                     ((x, y + LABEL_STRIP), Some((x, y)))
                 }
@@ -1044,9 +1071,9 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
             let (mn, sz) = print_box[pc.piece];
             let ((px, py), lab) = place(pc);
             let mut v = vec![crate::threemf::Obj { name: p.name.clone(), tris: &print_tris[pc.piece], min: mn, size: sz, x: px, y: py, rot: pc.rot, plate }];
-            if let (Some((lx, ly)), Some((lt, ls))) = (lab, &labels[pc.piece]) {
-                v.push(crate::threemf::Obj { name: format!("{} label", p.name.split('_').next().unwrap()), tris: lt, min: [0.0; 3],
-                    size: [ls[0], ls[1], crate::plates::LABEL_H], x: lx, y: ly, rot: pc.rot, plate });
+            if let (Some((lx, ly)), Some(l)) = (lab, &labels[pc.piece]) {
+                v.push(crate::threemf::Obj { name: format!("{} label", p.name.split('_').next().unwrap()), tris: &l.tris, min: [0.0; 3],
+                    size: [l.size[0], l.size[1], crate::plates::LABEL_H], x: lx, y: ly, rot: pc.rot, plate });
             }
             v
         }).collect()
@@ -1055,8 +1082,8 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
         let pl = crate::plates::pack_by_height(&item, bx, by, 5.0);
         // the same packer with every piece upright, so the support / plates trade-off is visible
         let up = crate::plates::pack_by_height(&base_size.iter().zip(&labels).map(|(p, l)| match l {
-            Some((_, ls)) => (p[0].max(ls[0]), p[1] + LABEL_STRIP, p[2]),
-            None => (p[0], p[1], p[2]),
+            Some(Lab { spot: None, size, .. }) => (p[0].max(size[0]), p[1] + LABEL_STRIP, p[2]),
+            _ => (p[0], p[1], p[2]),
         }).collect::<Vec<_>>(), bx, by, 5.0).len();
         if let Some(j) = rep.get_mut("plate_optimisation") {
             j["plates"] = json!(pl.len());

@@ -472,8 +472,13 @@ Design (core/src/plates.rs), option --optimise-plates (off by default):
   plates (was 26 on 20); margin 2.5 mm: 13 of 13 whole, 13 pieces on 13 plates; with plate
   labels the 8 mm strip takes the room back (7 whole). Plates manifold in Orca, inside the bed.
   Reference model floors: unchanged except 1:150 (one level whole, 13 pieces instead of 14).
-- Possible next step: put the label in a free corner of a turned piece's box instead of a
-  strip in front, so labels do not cost whole levels.
+- Labels inside the piece's box (done, same day): label_spot rasterises the piece's shadow
+  from above (1 mm), finds a free label rectangle with a 1 mm ring (either way round), nearest
+  the front; the strip in front stays as fallback. Whole levels are tested against the full
+  bed again. Tested: scale model 2.5 mm margin + labels: 13 of 13 levels whole, 13 labels all
+  inside; reference 1:75 optimised: 10 of 12 inside, 10 plates (11 with strips only);
+  1:75 floors: 26 of 40 inside; test house 1:25 floors (solid pieces): all 48 in strips.
+  Labels never touch a piece's shadow (3MF checked at 0.5 mm).
 
 ## Queue (user requests, 2026-12-03)
 1. Plate optimisation: done (see "Plate optimisation" above). Possible next steps: score poses

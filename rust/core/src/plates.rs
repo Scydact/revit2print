@@ -284,6 +284,81 @@ pub fn label_tris(text: &str) -> (Vec<Tri>, [f64; 2]) {
     (t, [gw as f64 * LABEL_PX, gh as f64 * LABEL_PX])
 }
 
+/// Where a label of plan size `ls` (mm) can lie inside a piece's own box without touching
+/// the piece seen from above (1 mm clearance): (x, y, turned 90 deg) from the box's min
+/// corner, as near the front (low y) as possible. `tris` are the piece in print position.
+pub fn label_spot(tris: &[Tri], ls: [f64; 2]) -> Option<(f64, f64, bool)> {
+    let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+    for v in tris.iter().flatten() {
+        for k in 0..2 {
+            lo[k] = lo[k].min(v[k] as f64);
+            hi[k] = hi[k].max(v[k] as f64);
+        }
+    }
+    let c = 1.0; // grid cell, mm
+    let (nx, ny) = (((hi[0] - lo[0]) / c).ceil() as usize + 1, ((hi[1] - lo[1]) / c).ceil() as usize + 1);
+    if nx * ny > 4_000_000 {
+        return None;
+    }
+    // cells the piece covers from above: every triangle's plan shadow, cell centres and corners
+    let mut occ = vec![false; nx * ny];
+    for t in tris {
+        let p: Vec<[f64; 2]> = t.iter().map(|v| [(v[0] as f64 - lo[0]) / c, (v[1] as f64 - lo[1]) / c]).collect();
+        let (x0, x1) = (p.iter().map(|q| q[0]).fold(f64::MAX, f64::min).floor().max(0.0) as usize, (p.iter().map(|q| q[0]).fold(f64::MIN, f64::max).ceil() as usize).min(nx - 1));
+        let (y0, y1) = (p.iter().map(|q| q[1]).fold(f64::MAX, f64::min).floor().max(0.0) as usize, (p.iter().map(|q| q[1]).fold(f64::MIN, f64::max).ceil() as usize).min(ny - 1));
+        let a2 = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[2][0] - p[0][0]) * (p[1][1] - p[0][1]);
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                if occ[y * nx + x] {
+                    continue;
+                }
+                // a cell is covered when the triangle reaches it: its centre inside, or (for
+                // thin shadows) the triangle's box overlapping a cell it barely spans
+                let (px, py) = (x as f64 + 0.5, y as f64 + 0.5);
+                let e = |a: [f64; 2], b: [f64; 2]| ((b[0] - a[0]) * (py - a[1]) - (b[1] - a[1]) * (px - a[0])) * a2.signum();
+                let inside = a2.abs() > 1e-12 && e(p[0], p[1]) >= 0.0 && e(p[1], p[2]) >= 0.0 && e(p[2], p[0]) >= 0.0;
+                let thin = (x1 - x0 <= 1) || (y1 - y0 <= 1);
+                if inside || thin {
+                    occ[y * nx + x] = true;
+                }
+            }
+        }
+    }
+    // free-cell prefix sums; a label needs its cells plus a 1 mm ring free
+    let mut ps = vec![0u32; (nx + 1) * (ny + 1)];
+    for y in 0..ny {
+        for x in 0..nx {
+            ps[(y + 1) * (nx + 1) + x + 1] = occ[y * nx + x] as u32 + ps[y * (nx + 1) + x + 1] + ps[(y + 1) * (nx + 1) + x] - ps[y * (nx + 1) + x];
+        }
+    }
+    let used = |x: usize, y: usize, w: usize, h: usize| ps[(y + h) * (nx + 1) + x + w] + ps[y * (nx + 1) + x] - ps[y * (nx + 1) + x + w] - ps[(y + h) * (nx + 1) + x];
+    let mut best: Option<(usize, usize, bool)> = None;
+    for turned in [false, true] {
+        let (lw, lh) = if turned { (ls[1], ls[0]) } else { (ls[0], ls[1]) };
+        let (w, h) = (((lw + 2.0) / c).ceil() as usize, ((lh + 2.0) / c).ceil() as usize);
+        if w > nx || h > ny {
+            continue;
+        }
+        'scan: for y in 0..=ny - h {
+            for x in 0..=nx - w {
+                if used(x, y, w, h) == 0 {
+                    if best.is_none_or(|b| y < b.1) {
+                        best = Some((x, y, turned));
+                    }
+                    break 'scan;
+                }
+            }
+        }
+    }
+    // within the piece's box: the label (without its ring) from the min corner
+    best.map(|(x, y, t)| {
+        let (lw, lh) = if t { (ls[1], ls[0]) } else { (ls[0], ls[1]) };
+        let fx = (x as f64 * c + 1.0).min((hi[0] - lo[0] - lw).max(0.0));
+        let fy = (y as f64 * c + 1.0).min((hi[1] - lo[1] - lh).max(0.0));
+        (fx, fy, t)
+    })
+}
+
 #[derive(Clone, Copy, Debug)]
 struct R {
     x: f64,
@@ -411,6 +486,17 @@ mod tests {
         // a square that fits as it is is not turned; a 300 x 300 one fits at no angle
         assert_eq!(fit_angle(&[[0.0, 0.0], [100.0, 0.0], [100.0, 100.0], [0.0, 100.0]], 228.0, 246.0), Some(0.0));
         assert_eq!(fit_angle(&[[0.0, 0.0], [300.0, 0.0], [300.0, 300.0], [0.0, 300.0]], 228.0, 246.0), None);
+    }
+
+    #[test]
+    fn label_spot_found_in_an_l_but_not_in_a_block() {
+        // an L of two 10 mm bars, 100 x 100 overall: lots of room in its inside corner
+        let mut l = boxm([0.0, 0.0, 0.0], [100.0, 10.0, 20.0]);
+        l.extend(boxm([0.0, 0.0, 0.0], [10.0, 100.0, 20.0]));
+        let (x, y, _) = label_spot(&l, [19.2, 6.4]).expect("room in the corner");
+        assert!(x >= 11.0 - 1e-9 && y >= 11.0 - 1e-9, "{x} {y}");
+        // a solid block has none
+        assert!(label_spot(&boxm([0.0, 0.0, 0.0], [100.0, 100.0, 20.0]), [19.2, 6.4]).is_none());
     }
 
     #[test]
