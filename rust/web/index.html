@@ -206,7 +206,7 @@ const $ = (id) => document.getElementById(id);
 $("mode").textContent = self.crossOriginIsolated ? `multithreaded (${navigator.hardwareConcurrency} cores)` : "single thread (page not cross-origin isolated)";
 let file = null, worker = null, urls = [];
 let busy = false, pending = false, timer = 0;
-let loadedKey = "", loadedUnits = "", loadedFrom = "", runOpts = null;
+let loadedKey = "", loadedUnits = "", loadedFrom = "", runOpts = null, lastFull = null;
 let scaleTouched = false;   // false: a scale model keeps its own scale   // model cached in the worker; options of the last ZIP
 const keyOf = (src) => src.file ? `file:${src.file.name}:${src.file.size}:${src.file.lastModified}` : `url:${src.url}`;
 const curSrc = () => (file && { file }) || window.testSrc || null;
@@ -326,6 +326,8 @@ function run(dry, src, preview = false) {
   if (!(o.scale >= 0)) { $("log").textContent = "Scale must be a positive number."; return; }
   const bedName = o.printer ? o.printer.replace(/ 0\.\d+ nozzle$/, "").replace(/[^A-Za-z0-9.-]+/g, "-") : o.bed;
   const root = `${name.replace(/\.stl$/i, "")}_print_1-${o.scale}_${bedName}`;
+  // a full run supersedes a live preview still waiting to start
+  if (!preview) clearTimeout(timer);
   busy = true; pending = false;
   setBusy(true);
   if (!preview) {
@@ -454,6 +456,11 @@ function show(r, dry, root, preview, o) {
     $("pv").style.display = "block";
     $("pvempty").style.display = "none";
   }
+  // a preview of the options the last full run used adds nothing: keep that run's summary
+  if (preview && runOpts && lastFull && sameOutput(runOpts, o)) {
+    window.lastResult = lastFull.result; $("summary").innerHTML = lastFull.summary;
+    $("live").textContent = "Live: up to date with the files below."; markStale(); return;
+  }
   window.lastResult = { report: r.report, total: r.total, mode: r.mode, memMB: r.memMB, zipBytes: r.zip ? r.zip.length : 0, preview };
   const rep = r.report;
   if (!preview) $("log").textContent += `total ${r.total.toFixed(1)} s (${r.mode}, wasm memory ${r.memMB} MB)\n`;
@@ -473,9 +480,11 @@ function show(r, dry, root, preview, o) {
     ${(rep.warnings || []).map((w) => `<p class="hint err">${esc(w.message)}</p>`).join("")}
     <p class="mode" style="margin:12px 0 4px">Pieces needed per scale (on this bed)</p><div class="scroll"><table><tr>${pbs}</tr></table></div>`;
   $("live").textContent = `Live: change scale, bed or the advanced options and this updates in about ${Math.max(0.1, r.total).toFixed(1)} s. Press Clean, scale and split to make the print files.`;
+  if (!dry) lastFull = { result: window.lastResult, summary: $("summary").innerHTML };
   if (preview && !dry) return;
   if (r.zip) {
-    runOpts = o;
+    // the options as the form now shows them: a scale model's own scale was just put in the field
+    runOpts = r.report.from_scale && !scaleTouched ? { ...o, scale: +$("scale").value } : o;
     root = root.replace(/_print_1-[^_]+_/, `_print_${String(rep.scale).replace(":", "-")}_`);   // scale actually used
     const u = URL.createObjectURL(new Blob([r.zip], { type: "application/zip" })); urls.push(u);
     $("dlrow").innerHTML = `<a class="btn" href="${u}" download="${root}.zip" title="plates/ (STL + 3MF) to print, all_plates_orca_bambu*.3mf, parts/, clean_full.stl, assembly.png, exploded.png, report.json">Download ZIP (${Math.max(1, Math.round(r.zip.length / 1e6))} MB)</a>
