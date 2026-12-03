@@ -113,8 +113,10 @@ if (!self.crossOriginIsolated && "serviceWorker" in navigator && self.isSecureCo
           <span class="hint">Elements thinner than this at print scale are dropped (glass, railings, mullions). Use your nozzle width; 0 keeps everything.</span></label>
       </div>
       <div class="grid" style="margin-top:10px">
+        <label>Plan rotation, deg<input id="pang" type="number" step="any" placeholder="auto">
+          <span class="hint">Turns the model about the vertical axis before cutting, so cuts and the bed follow the building's own walls. Empty: auto (main wall direction, kept only if it does not need more pieces). 0: off. A number: degrees counterclockwise. Floors and walls always stay level.</span></label>
         <div><label class="chk"><input type="checkbox" id="norot"> Do not rotate in plan</label>
-          <span class="hint">By default the model turns 90 degrees in plan when that needs fewer pieces.</span></div>
+          <span class="hint">By default the model also turns 90 degrees in plan when that needs fewer pieces.</span></div>
         <div><label class="chk"><input type="checkbox" id="expl" checked> Exploded view</label>
           <span class="hint">Adds exploded.png: the pieces pulled apart, one colour each.</span></div>
         <div><label class="chk"><input type="checkbox" id="lbl" checked> Label pieces</label>
@@ -225,7 +227,7 @@ function opts(dry) {
   const v = $("bed").value, printer = v.startsWith("p:") ? v.slice(2) : "";
   const bed = v === "custom" ? `${$("bw").value}x${$("bd").value}x${$("bh").value}` : printer ? "bambu" : v;
   return { scale: +$("scale").value, from_scale: +$("from").value || 0, scale_from_file: !scaleTouched, bed, printer, units: $("units").value, margin: +$("margin").value, threshold: +$("thr").value,
-           min_feature: +$("minf").value, keep_interior: $("keepint").checked, no_rotate: $("norot").checked,
+           min_feature: +$("minf").value, plan_angle: $("pang").value === "" ? "auto" : +$("pang").value, keep_interior: $("keepint").checked, no_rotate: $("norot").checked,
            dry_run: dry, exploded: $("expl").checked, labels: $("lbl").checked, threemf: $("tmf").checked,
            floors: +$("floors").value, floor_cut: $("fcut").value };
 }
@@ -244,7 +246,7 @@ function onOptionChange() {
   $("live").textContent = cached ? "updating..." : "analysing...";
   timer = setTimeout(() => run(true, src, cached), 250);
 }
-for (const id of ["scale", "bed", "bw", "bd", "bh", "margin", "thr", "minf", "keepint", "norot", "units", "floors", "fcut"])
+for (const id of ["scale", "bed", "bw", "bd", "bh", "margin", "thr", "minf", "pang", "keepint", "norot", "units", "floors", "fcut"])
   $(id).addEventListener(["keepint", "norot", "bed", "units", "floors", "fcut"].includes(id) ? "change" : "input", onOptionChange);
 $("from").addEventListener("change", onOptionChange);
 $("scale").addEventListener("input", () => { scaleTouched = true; });
@@ -310,6 +312,9 @@ function run(dry, src, preview = false) {
   worker.postMessage({ src, name, root, opts: o, forceSt: q.has("st") });
 }
 
+const planText = (p) => !p ? "" : p.source === "auto"
+  ? `${p.deg ? `turned ${p.deg} deg` : "not turned"} (main walls at ${p.detected_deg} deg, ${p.method}${p.method === "walls" ? `, ${Math.round(p.confidence * 100)}% agree` : ""})`
+  : p.source === "off" ? "off" : `turned ${p.deg} deg (given)`;
 let stopRun = null;
 function setBusy(on) {
   $("go").disabled = on;
@@ -336,6 +341,7 @@ function show(r, dry, root, preview, o) {
   $("summary").innerHTML = `<table>
     <tr><th>Model at ${cur}</th><td>${(rep.model_size_mm || []).join(" x ")} mm${rep.rotated_90 ? " (rotated 90 deg)" : ""}</td></tr>
     <tr><th>Units</th><td>${rep.units ? `${esc(rep.units.unit)}: ${esc(rep.units.reason)}` : ""}</td></tr>
+    <tr><th>Plan rotation</th><td>${planText(rep.plan_rotation)}</td></tr>
     <tr><th>Bed</th><td>${rep.printer ? esc(rep.printer) + ", usable " : "generic "}${(rep.bed_mm || []).join(" x ")} mm</td></tr>
     <tr><th>Elements kept</th><td>${rep.clean.elements_out} of ${rep.clean.elements_in} (${rep.clean.stairs_kept} stairs, ${rep.clean.thin_dropped} too thin)</td></tr>
     <tr><th>Pieces</th><td><b>${dry ? rep.pieces : `${rep.parts.length} on ${rep.plates} plate(s)`}</b></td></tr>
@@ -366,7 +372,7 @@ function show(r, dry, root, preview, o) {
 $("go").onclick = () => run(false);
 
 // ---- settings: every option is saved in this browser and restored on the next visit
-const SAVED = ["scale", "bed", "bw", "bd", "bh", "units", "margin", "thr", "minf", "keepint", "norot", "expl", "lbl", "tmf", "floors", "fcut"];
+const SAVED = ["scale", "bed", "bw", "bd", "bh", "units", "margin", "thr", "minf", "pang", "keepint", "norot", "expl", "lbl", "tmf", "floors", "fcut"];
 const SKEY = "revit2print-settings-v1";
 let defaults = null;
 const readForm = () => Object.fromEntries(SAVED.map((id) => [id, $(id).type === "checkbox" ? $(id).checked : $(id).value]));

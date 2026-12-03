@@ -5,6 +5,7 @@
 pub mod bvh;
 pub mod cut;
 pub mod mesh;
+pub mod orient;
 pub mod pipeline;
 pub mod printers;
 pub mod render;

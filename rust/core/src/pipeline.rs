@@ -43,6 +43,9 @@ pub struct Opts {
     pub scale_from_file: bool,
     /// write preview.png: the cleaned model at print size with a scale bar and the bed
     pub preview: bool,
+    /// plan rotation about Z before cutting, degrees: None = auto (align the main walls
+    /// with X and Y), Some(0) = off, Some(a) = turn the model by a (counterclockwise)
+    pub plan_angle: Option<f64>,
     pub bed: [f64; 3],
     pub units: String,
     pub margin: f64,
@@ -78,6 +81,7 @@ impl Default for Opts {
             from_scale: 0.0,
             scale_from_file: false,
             preview: true,
+            plan_angle: None,
             bed: BEDS[0].1,
             units: "auto".into(),
             margin: 5.0,
@@ -211,6 +215,161 @@ impl Prepared {
         }
         self.scores.as_ref().unwrap()
     }
+}
+
+/// Pieces and plates a layout would need, without cutting: the model (metres) turned by
+/// `deg` in plan, scaled, given the same 90 degree choice and cut planning as the real run
+/// (floor cuts left out), each cell's footprint taken from the bounds of the triangles in
+/// it, then packed like the real plates. Floor mode: the floor cuts in Z, taller stacks
+/// split evenly. None when the grid is too big to be worth it.
+#[allow(clippy::too_many_arguments)]
+fn layout_estimate(pv: &[[f64; 3]], f: &[[u32; 3]], est: &[usize], zcuts: Option<&[f64]>, deg: f64, s: f64, bed: [f64; 3], no_rotate: bool) -> Option<(usize, usize)> {
+    let (sn, cs) = deg.to_radians().sin_cos();
+    let mut q: Vec<[f64; 3]> = pv.iter().map(|p| [(p[0] * cs - p[1] * sn) * s, (p[0] * sn + p[1] * cs) * s, p[2] * s]).collect();
+    let mut lo = [f64::INFINITY; 3];
+    for p in &q {
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+        }
+    }
+    let mut size = [0f64; 3];
+    for p in q.iter_mut() {
+        for k in 0..3 {
+            p[k] -= lo[k];
+            size[k] = size[k].max(p[k]);
+        }
+    }
+    if count(size, bed).min(count([size[1], size[0], size[2]], bed)) > 2000 {
+        return None;
+    }
+    if !no_rotate && count([size[1], size[0], size[2]], bed) < count(size, bed) {
+        for p in q.iter_mut() {
+            *p = [p[1], size[0] - p[0], p[2]];
+        }
+        size = [size[1], size[0], size[2]];
+    }
+    let nk = est.len() - 1;
+    let mut mn = vec![[f64::INFINITY; 3]; nk];
+    let mut mx = vec![[f64::NEG_INFINITY; 3]; nk];
+    for b in 0..nk {
+        for t in &f[est[b]..est[b + 1]] {
+            for &v in t {
+                for k in 0..3 {
+                    mn[b][k] = mn[b][k].min(q[v as usize][k]);
+                    mx[b][k] = mx[b][k].max(q[v as usize][k]);
+                }
+            }
+        }
+    }
+    let w: Vec<f64> = (0..nk).map(|b| 1.0 + (est[b + 1] - est[b]) as f64 / 5000.0).collect();
+    let edges: Vec<Vec<f64>> = (0..3).map(|ax| {
+        if let (2, Some(fc)) = (ax, zcuts) {
+            // floor mode: storey cuts, and stacks taller than the bed split evenly
+            let mut e = vec![0.0];
+            let mut pts: Vec<f64> = fc.to_vec();
+            pts.push(size[2]);
+            for z in pts {
+                let a = *e.last().unwrap();
+                let k = ((z - a) / bed[2] - 1e-9).ceil().max(1.0) as usize;
+                for i in 1..=k {
+                    e.push(a + (z - a) * i as f64 / k as f64);
+                }
+            }
+            return e;
+        }
+        let (l, h): (Vec<f64>, Vec<f64>) = (mn.iter().map(|v| v[ax]).collect(), mx.iter().map(|v| v[ax]).collect());
+        let (c, _) = plan_cuts(&l, &h, size[ax], bed[ax], &w);
+        let mut e = vec![0.0];
+        e.extend(c);
+        e.push(size[ax]);
+        e
+    }).collect();
+    let n = [edges[0].len() - 1, edges[1].len() - 1, edges[2].len() - 1];
+    let cell = |ax: usize, x: f64| edges[ax][1..edges[ax].len() - 1].partition_point(|&e| e <= x);
+    let mut boxes = vec![([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]); n[0] * n[1] * n[2]];
+    for t in f {
+        let (mut a, mut b) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+        for &v in t {
+            for k in 0..3 {
+                a[k] = a[k].min(q[v as usize][k]);
+                b[k] = b[k].max(q[v as usize][k]);
+            }
+        }
+        let r: Vec<(usize, usize)> = (0..3).map(|ax| (cell(ax, a[ax]), cell(ax, b[ax]))).collect();
+        for iz in r[2].0..=r[2].1 {
+            for iy in r[1].0..=r[1].1 {
+                for ix in r[0].0..=r[0].1 {
+                    let bx = &mut boxes[ix + n[0] * (iy + n[1] * iz)];
+                    for (k, i) in [(0, ix), (1, iy)] {
+                        bx.0[k] = bx.0[k].min(a[k].max(edges[k][i]));
+                        bx.1[k] = bx.1[k].max(b[k].min(edges[k][i + 1]));
+                    }
+                }
+            }
+        }
+    }
+    let sizes: Vec<(f64, f64)> = boxes.iter().filter(|b| b.0[0].is_finite()).map(|b| ((b.1[0] - b.0[0]).max(0.0), (b.1[1] - b.0[1]).max(0.0))).collect();
+    Some((sizes.len(), pack_plates(&sizes, bed[0], bed[1]).len()))
+}
+
+/// Plan rotation to apply (degrees, counterclockwise about Z) and its report entry.
+/// Auto: the main wall direction of the kept model (kakudai-orient), a candidate when the
+/// walls agree (at least half of the wall area within 2 degrees) or, for a shape without
+/// clear walls, when the footprint rectangle at that angle is at least 5% smaller. The
+/// candidate is used when its estimated layout needs no more plates (then no more pieces)
+/// than the model as exported; aligned walls also give cleaner seams.
+#[allow(clippy::too_many_arguments)]
+fn plan_turn(pv: &[[f64; 3]], f: &[[u32; 3]], est: &[usize], zcuts: Option<&[f64]>, opt: Option<f64>, bed: [f64; 3], s: f64, no_rotate: bool, log: &mut dyn FnMut(&str)) -> (f64, Value) {
+    if let Some(a) = opt {
+        if a != 0.0 {
+            log(&format!("plan rotation: {} deg (given)", g((a * 100.0).round() / 100.0)));
+        }
+        return (a, json!({"deg": a, "source": if a == 0.0 { "off" } else { "given" }}));
+    }
+    let v32: Vec<[f32; 3]> = pv.iter().map(|p| p.map(|x| x as f32)).collect();
+    let r = crate::orient::dominant_z_rotation(&v32, f, 0.3);
+    let walls = r.method == crate::orient::Method::Walls;
+    let turn = -r.angle_deg;
+    let area = |deg: f64| {
+        let (sn, cs) = deg.to_radians().sin_cos();
+        let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for p in pv {
+            let q = [p[0] * cs - p[1] * sn, p[0] * sn + p[1] * cs];
+            for k in 0..2 {
+                lo[k] = lo[k].min(q[k]);
+                hi[k] = hi[k].max(q[k]);
+            }
+        }
+        (hi[0] - lo[0]) * (hi[1] - lo[1])
+    };
+    let agree = if walls { r.confidence >= 0.5 } else { area(turn) <= 0.95 * area(0.0) };
+    let how = if walls { format!("walls, {:.0}% of the wall area agrees", 100.0 * r.confidence) } else { "footprint rectangle".to_string() };
+    let mut j = json!({"source": "auto", "detected_deg": (r.angle_deg * 100.0).round() / 100.0,
+        "method": if walls { "walls" } else { "footprint" }, "confidence": (r.confidence * 1000.0).round() / 1000.0});
+    let mut a = 0.0;
+    if r.angle_deg.abs() < 0.05 {
+        log(&format!("plan rotation: main walls at {:.2} deg ({how}): already aligned", r.angle_deg));
+    } else if !agree {
+        log(&format!("plan rotation: main walls at {:.2} deg ({how}): not turned, walls disagree", r.angle_deg));
+    } else {
+        let (e0, e1) = (layout_estimate(pv, f, est, zcuts, 0.0, s, bed, no_rotate), layout_estimate(pv, f, est, zcuts, turn, s, bed, no_rotate));
+        let better = match (e0, e1) {
+            (Some((p0, l0)), Some((p1, l1))) => (l1, p1) <= (l0, p0),
+            _ => true,
+        };
+        let est_txt = |e: Option<(usize, usize)>| e.map_or("?".to_string(), |(p, l)| format!("{p} pieces on {l} plates"));
+        log(&format!("plan rotation: main walls at {:.2} deg ({how}); estimate turned {:.2} deg: {}, as exported: {}: {}",
+            r.angle_deg, turn, est_txt(e1), est_txt(e0), if better { "turned" } else { "not turned" }));
+        if let (Some(x), Some(y)) = (e0, e1) {
+            j["estimate_as_exported"] = json!({"pieces": x.0, "plates": x.1});
+            j["estimate_turned"] = json!({"pieces": y.0, "plates": y.1});
+        }
+        if better {
+            a = turn;
+        }
+    }
+    j["deg"] = json!((a * 100.0).round() / 100.0);
+    (a, j)
 }
 
 /// Run everything on a welded mesh in its export units.
@@ -363,7 +522,25 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
     rep.insert("clean".into(), json!({"elements_in": nc, "stairs_kept": stairs.len(), "thin_dropped": thin_dropped,
         "elements_out": nk, "triangles_out": f.len(), "triangles_in": n0}));
 
-    // ---- 2. scale, sit on z = 0, min corner at origin
+    // ---- 2. plan rotation about Z: cuts and bed fit follow the building's own axes;
+    // floors and walls stay level and plumb (Z is never tilted)
+    // floor cuts (model mm from the base) for the layout estimate; Z is the same either way
+    let zcuts: Option<Vec<f64>> = slabs_m.as_ref().map(|sl| {
+        let z0 = pv.iter().map(|p| p[2]).fold(f64::INFINITY, f64::min);
+        let h = (pv.iter().map(|p| p[2]).fold(f64::NEG_INFINITY, f64::max) - z0) * s;
+        let slabs: Vec<Slab> = sl.iter().map(|x| Slab { under: x.under.map(|z| (z - z0) * s), top: (x.top - z0) * s }).collect();
+        floor_cuts(&slabs, h, 1000.0 / o.scale, o.floors, !o.floor_cut_top).0
+    });
+    let turn = plan_turn(&pv, &f, &est, zcuts.as_deref(), o.plan_angle, [bx, by, bz], s, o.no_rotate, log);
+    rep.insert("plan_rotation".into(), turn.1);
+    if turn.0 != 0.0 {
+        let (sn, cs) = turn.0.to_radians().sin_cos();
+        for p in pv.iter_mut() {
+            *p = [p[0] * cs - p[1] * sn, p[0] * sn + p[1] * cs, p[2]];
+        }
+    }
+
+    // ---- 3. scale, sit on z = 0, min corner at origin
     let mut base = [f64::INFINITY; 3];
     for p in &pv {
         for k in 0..3 {

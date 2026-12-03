@@ -14,6 +14,12 @@ No Python, Embree or PyInstaller needed.
 The slow part (reading and the exterior analysis) is cached per file in the GUI and the
 web page (`pipeline::Prepared`), so after a Check, Run and any change of scale, bed,
 threshold or min feature take well under a second. Changing export units redoes it.
+Plan rotation (`--plan-angle auto|off|DEG`, GUI and web "Plan rotation"): auto finds the
+main wall direction (`core/src/orient.rs`, copied from kakudai's kakudai-orient crate) and turns
+the model about Z to it when an estimate of the layout (same cut planning and plate packing,
+on per-cell footprints, floor cuts included) needs no more plates and pieces than the model as
+exported. Z is never tilted, so floors stay level. The thin-element check measures each
+element across its own footprint rectangle, so panes and railings count as thin at any angle.
 Every run (CLI, GUI, web) also writes `preview.png`: the cleaned model at print size in an
 iso view, the usable bed beside it and a map-style scale bar (real metres and printed mm).
 The web page checks automatically on file load and on every option change, shows that

@@ -25,6 +25,7 @@ const H_BED: &str = "A real printer (from OrcaSlicer's profiles) sets the bed si
 const GENERIC: &str = "Generic";
 const H_CUSTOM: &str = "Custom bed: usable width, depth and height in mm.";
 const H_UNITS: &str = "Units of the Revit export. Auto detects them from the floor-to-floor height; set them if the log shows a wrong guess.";
+const H_PLAN: &str = "Turns the model about the vertical axis before cutting, so cuts and the bed follow the building's own walls. Empty: auto (main wall direction; kept only if it does not need more pieces). 0: off. A number: degrees counterclockwise. Floors and walls always stay level.";
 const H_FROM: &str = "For an STL that is already a scale model (in mm), its scale: it is scaled back to real size before cleaning and splitting, and kept at that scale unless you set another. Empty: auto, from the file name (e.g. _1-200) or the storey height, when units are auto.";
 const H_MARGIN: &str = "Free space kept in X and Y on each side of a piece for brim or skirt. Default 5.";
 const H_THR: &str = "How much of the open sky an element must see to stay (0 to 1). Raise if interior walls survive; lower if exterior walls in light wells or courtyards disappear. Default 0.04.";
@@ -75,6 +76,8 @@ struct App {
     units: String,
     /// scale of an STL that is already a scale model; empty = detect
     from_scale: String,
+    /// plan rotation about Z: empty = auto, 0 = off, else degrees
+    plan_angle: String,
     /// STL path for which the user set the scale (otherwise a scale model keeps its own)
     scale_for: String,
     /// STL path the file-specific fields belong to
@@ -115,6 +118,7 @@ impl Default for App {
             custom: ["256".into(), "256".into(), "256".into()],
             units: "auto".into(),
             from_scale: String::new(),
+            plan_angle: String::new(),
             scale_for: String::new(),
             last_input: String::new(),
             margin: "5".into(),
@@ -159,7 +163,7 @@ impl App {
         serde_json::json!({
             "scale": self.scale, "vendor": self.vendor, "printer": self.printer, "bed": self.bed, "custom": self.custom,
             "units": self.units, "margin": self.margin, "threshold": self.threshold, "min_feature": self.min_feature,
-            "keep_interior": self.keep_interior, "no_rotate": self.no_rotate, "exploded": self.exploded, "labels": self.labels,
+            "keep_interior": self.keep_interior, "no_rotate": self.no_rotate, "plan_angle": self.plan_angle, "exploded": self.exploded, "labels": self.labels,
             "threemf": self.threemf, "floors": self.floors, "floor_cut_top": self.floor_cut_top,
         })
     }
@@ -179,6 +183,7 @@ impl App {
             }
         }
         s("units", &mut self.units);
+        s("plan_angle", &mut self.plan_angle);
         s("margin", &mut self.margin);
         s("threshold", &mut self.threshold);
         s("min_feature", &mut self.min_feature);
@@ -252,6 +257,11 @@ impl App {
             printer,
             seed: 0,
             from_scale,
+            plan_angle: match self.plan_angle.trim() {
+                "" | "auto" => None,
+                "off" => Some(0.0),
+                a => Some(num("Plan rotation", a)?),
+            },
             scale_from_file: self.scale_for != self.input,
             ..Opts::default()
         };
@@ -584,6 +594,10 @@ impl eframe::App for App {
                 ui.add_space(12.0);
                 ui.label("File already at 1 :").on_hover_text(H_FROM);
                 ui.add(egui::TextEdit::singleline(&mut self.from_scale).desired_width(50.0).hint_text("auto")).on_hover_text(H_FROM);
+                ui.add_space(12.0);
+                ui.label("Plan rotation").on_hover_text(H_PLAN);
+                ui.add(egui::TextEdit::singleline(&mut self.plan_angle).desired_width(50.0).hint_text("auto")).on_hover_text(H_PLAN);
+                ui.label("deg");
             });
             ui.horizontal_wrapped(|ui| {
                 ui.label("Split by floor").on_hover_text(H_FLOORS);

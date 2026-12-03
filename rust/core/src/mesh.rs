@@ -364,18 +364,20 @@ pub fn find_stairs(m: &Mesh, starts: &[u32]) -> Vec<u32> {
 pub fn thin_elements(m: &Mesh, starts: &[u32], scale: f64, min_feature: f64) -> Vec<bool> {
     (0..starts.len() - 1)
         .map(|e| {
-            let mut lo = [f32::INFINITY; 3];
-            let mut hi = [f32::NEG_INFINITY; 3];
+            // height, and plan thickness from the element's own minimum-area rectangle, so a
+            // pane or railing counts as thin at any angle in plan (Z is never tilted)
+            let (mut zlo, mut zhi) = (f32::INFINITY, f32::NEG_INFINITY);
+            let mut xy: Vec<[f64; 2]> = vec![];
             for t in &m.f[starts[e] as usize..starts[e + 1] as usize] {
                 for &v in t {
                     let p = m.p[v as usize];
-                    for k in 0..3 {
-                        lo[k] = lo[k].min(p[k]);
-                        hi[k] = hi[k].max(p[k]);
-                    }
+                    zlo = zlo.min(p[2]);
+                    zhi = zhi.max(p[2]);
+                    xy.push([p[0] as f64, p[1] as f64]);
                 }
             }
-            let t = (0..3).map(|k| (hi[k] - lo[k]) as f64).fold(f64::INFINITY, f64::min);
+            let r = crate::orient::min_area_rect(&xy);
+            let t = r.size[0].min(r.size[1]).min((zhi - zlo) as f64);
             t * 1000.0 / scale < min_feature
         })
         .collect()

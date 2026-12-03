@@ -388,6 +388,25 @@ all-plates file with a full config injected) and an edge-topology script. Refere
      facing is read from its largest triangle.
 - Result: 0 of 26 pieces open, all 26 parts manifold in Orca. Tested.
 
+## Plan rotation (2026-12-03)
+- core/src/orient.rs: kakudai-orient copied from kakudai commit cd0e01f (same author,
+  AGPL-3.0-or-later); switch to a pinned git dependency when kakudai is published.
+- Auto (default): dominant_z_rotation on the kept model; candidate when >= 50% of the wall area
+  agrees (or the footprint rectangle is >= 5% smaller for wall-less shapes). Used when
+  layout_estimate (real plan_cuts + pack_plates on per-cell triangle-bound footprints, floor
+  cuts included) gives no more plates, then pieces, than the unturned model; a tie goes to the
+  aligned frame. report.json plan_rotation: deg, detected_deg, method, confidence, estimates.
+- Tested: test house turned 7, 17, 33, -25, 60 deg -> turned back exactly, same size and
+  pieces as unturned (unit test); web: 23 deg house -> 202.5 x 122.5 mm, 0 = off.
+- Reference model (walls at 3.74 deg, 100% agree), plates auto vs before: 1:50 16/16,
+  1:75 8/8 (estimate 10 vs 8 turned, so not turned), 1:75 floors 24/24, 1:50 floors 53/53,
+  1:150 floors 13/13, 1:75 floors + interior 21/22 (better), 1:100 floors 14/13 (estimate
+  tie, real run one plate worse). 0 open pieces in all.
+- User scale model: walls at 0.16 deg, 47% agree: not turned, 26 pieces / 26 plates as before.
+- thin_elements now uses each element's minimum-area footprint rectangle (was the XY bounding
+  box, so thin parts of a building off the axes were kept): reference 1:75 floors + interior
+  drops 4426 elements (was 4376), with or without plan rotation.
+
 ## Queue (user requests, 2026-12-03)
 1. Plate optimisation option: fit as many pieces of similar height on one plate as
    possible, rotating them when needed. Rotations must be structurally sound and minimise
@@ -395,10 +414,8 @@ all-plates file with a full config injected) and an edge-topology script. Refere
 2. Piece labels on the plate: the part name printed beside each piece on the bed, one layer
    of text, 3MF only (pieces may be too small to emboss). Goes with item 1 (several labelled
    parts per plate).
-3. Plan rotation at any angle (today: 0 or 90 deg) for the fewest pieces and best fit, about
-   Z only so floors and walls stay level for assembly. Goal: printer throughput and easy
-   assembly. Reuse kakudai's orient crate (dominant_z_rotation, min_area_rect) once it is
-   committed there; on hold until then.
+3. Plan rotation at any angle: done (see "Plan rotation" above). Possible next step: try a
+   few more candidate angles (footprint rectangle, 45 deg) through layout_estimate.
 4. Group the web options into clearer sections (deferred).
 
 ## tools/ caveat (now `_archive/debug_tools` and `python/tools`)

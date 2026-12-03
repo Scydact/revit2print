@@ -176,3 +176,48 @@ fn scale_from_name() {
     assert_eq!(scale_from_name("house.stl"), None);
     assert_eq!(scale_from_name("x11-200.stl"), None);
 }
+
+/// Auto plan rotation: the test house turned by any angle in plan is turned back to
+/// its own axes, giving the same model size and pieces as the unrotated house.
+#[test]
+fn plan_rotation_undoes_a_turned_house() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/models/test_house_3storey_mm.stl");
+    let bytes = std::fs::read(path).expect("test model");
+    let load = |deg: f64| {
+        let mut m = pipeline::load(bytes.len() as u64, &mut |f| {
+            f(&bytes);
+            Ok(())
+        })
+        .unwrap();
+        let (s, c) = deg.to_radians().sin_cos();
+        for p in m.p.iter_mut() {
+            let (x, y) = (p[0] as f64, p[1] as f64);
+            p[0] = (x * c - y * s) as f32;
+            p[1] = (x * s + y * c) as f32;
+        }
+        m
+    };
+    let o = Opts { scale: 50.0, dry_run: true, ..Default::default() };
+    let want = pipeline::run(load(0.0), "house.stl", &o, &mut Mem::default(), &mut |_| {}).unwrap();
+    assert_eq!(want["plan_rotation"]["deg"], 0.0);
+    let size = |r: &serde_json::Value| {
+        let mut v: Vec<f64> = r["model_size_mm"].as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect();
+        v[..2].sort_by(|a, b| a.partial_cmp(b).unwrap());
+        v
+    };
+    for deg in [7.0, 17.0, 33.0, -25.0, 60.0] {
+        let rep = pipeline::run(load(deg), "house.stl", &o, &mut Mem::default(), &mut |_| {}).unwrap();
+        let turned = rep["plan_rotation"]["deg"].as_f64().unwrap();
+        let back = (deg + turned).rem_euclid(90.0);
+        assert!(back < 0.05 || back > 89.95, "{deg}: turned {turned}");
+        let (a, b) = (size(&rep), size(&want));
+        assert!(a.iter().zip(&b).all(|(x, y)| (x - y).abs() < 0.2), "{deg}: {a:?} vs {b:?}");
+        assert_eq!(rep["pieces"], want["pieces"], "{deg}");
+    }
+    // off, and a given angle
+    let off = pipeline::run(load(33.0), "house.stl", &Opts { plan_angle: Some(0.0), ..o.clone() }, &mut Mem::default(), &mut |_| {}).unwrap();
+    assert_eq!(off["plan_rotation"]["source"], "off");
+    assert!(size(&off)[1] > size(&want)[1] + 10.0);
+    let given = pipeline::run(load(33.0), "house.stl", &Opts { plan_angle: Some(-33.0), ..o.clone() }, &mut Mem::default(), &mut |_| {}).unwrap();
+    assert!(size(&given).iter().zip(&size(&want)).all(|(x, y)| (x - y).abs() < 0.2));
+}

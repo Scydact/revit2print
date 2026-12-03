@@ -34,6 +34,8 @@ Options
   --threshold T      exterior visibility cut-off (default 0.04)
   --min-feature MM   drop elements thinner than this at print scale (default 0.4, 0 = off)
   --keep-interior    skip exterior-only cleanup
+  --plan-angle A     plan rotation about Z before cutting: auto (default: align the main
+                     walls with X and Y), off, or degrees counterclockwise
   --no-rotate        do not try 90 deg rotation in plan
   --floors N         split by floor: one piece per N storeys (X/Y bed cuts still apply)
   --floor-cut C      under (default): cut under each slab, so a piece carries its floor
@@ -124,6 +126,14 @@ fn main() {
             "--no-3mf" => o.threemf = false,
             "--threads" => threads = num(val()) as usize,
             "--seed" => o.seed = num(val()) as u64,
+            "--plan-angle" => {
+                let a = val();
+                o.plan_angle = match a.as_str() {
+                    "auto" => None,
+                    "off" => Some(0.0),
+                    x => Some(x.parse::<f64>().ok().filter(|v| v.is_finite()).unwrap_or_else(|| fail("--plan-angle: auto, off or degrees"))),
+                };
+            }
             "--max-pieces" => o.max_pieces = num(val()).max(0.0) as usize,
             s if s.starts_with("--") => fail(&format!("unknown option {s}")),
             s => stl = Some(s.to_string()),
