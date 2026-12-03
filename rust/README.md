@@ -64,7 +64,7 @@ every option change. Option help is behind (?) icons, and an STL can be dropped 
 | `cli/` | `revit2print` CLI, plus `r2p-clean` (clean step only, `--dump` for comparisons) |
 | `gui/` | `revit2print-gui` desktop app |
 | `wasm/` | wasm-bindgen wrapper (`Session`), feature `threads` = wasm-bindgen-rayon |
-| `web/` | `index.html`, `worker.js`, `coi-sw.js` (isolation service worker for GitHub Pages); `pkg-st/`, `pkg-mt/` are build output |
+| `web/` | `index.html`, `worker.js`, `coi-serviceworker.js` (isolation service worker for GitHub Pages, third party, MIT); `pkg-st/`, `pkg-mt/` are build output |
 | `serve_coi.py` | Local server for `web/` with COOP/COEP headers |
 | `build_wasm.sh` | Builds both WASM variants |
 | `compare_outputs.py`, `compare_dumps.py` | Python vs Rust checks (run with `../.venv/bin/python`) |
@@ -120,7 +120,8 @@ python3 serve_coi.py                     # http://127.0.0.1:8766
 - Deploy: `.github/workflows/pages.yml` builds and publishes `web/` to GitHub Pages on every
   push to main. Any other static host works too: copy `web/` with `pkg-st/` and `pkg-mt/`.
 - Threads need cross-origin isolation (COOP/COEP headers). `serve_coi.py` sends them.
-  GitHub Pages cannot, so `coi-sw.js` (registered by the page, one reload) adds them.
+  GitHub Pages cannot, so `coi-serviceworker.js` (coi-serviceworker 0.1.7, loaded first in the
+  page head; it reloads the page once) adds them.
   Without isolation the page falls back to the single-thread build.
 - The threaded build needs explicit linker flags on current nightly
   (`--shared-memory`, `--import-memory`, TLS exports); see `build_wasm.sh`.

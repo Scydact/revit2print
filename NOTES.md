@@ -9,7 +9,10 @@
   run with a tag name; `ci.yml` also uploads both builds as artifacts on every push (30 days).
   Free on public repos (standard runners). Inferred until the first run on GitHub.
 - Threads on Pages: `rust/web/coi-sw.js` service worker adds COOP/COEP; the page registers it and
-  reloads once. Tested on a plain static server without headers: isolated, 24 threads, full run. Tested.
+  reloads once. Replaced 2026-12-03 by coi-serviceworker 0.1.7 (MIT, as in kakudai): the old
+  check `!navigator.serviceWorker.controller` never reloaded on a first visit, because
+  clients.claim() gives the page a controller at once while the document was loaded without
+  the headers, so a first visit ran single-threaded. Seen on the live site in a fresh state. Tested on a plain static server without headers: isolated, 24 threads, full run. Tested.
 - `_archive/` (git-ignored, local only): former `artifacts/` (reference outputs, early images, legacy
   scripts), debug helpers that hardcode the reference model, stray Orca logs. Paths below that start
   with `artifacts/` or `tools/` now live there, except the tools listed in `python/tools/`.

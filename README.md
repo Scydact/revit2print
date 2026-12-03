@@ -112,3 +112,6 @@ test results are in [NOTES.md](NOTES.md).
 [GNU Affero General Public License v3.0 or later](LICENSE) (AGPL-3.0-or-later).
 The printer list (`rust/core/src/printers.json`) is derived from the printer profiles of
 [OrcaSlicer](https://github.com/OrcaSlicer/OrcaSlicer), which are also AGPL-3.0.
+`rust/web/coi-serviceworker.js` is [coi-serviceworker](https://github.com/gzuidhof/coi-serviceworker)
+0.1.7 by Guido Zuidhof and contributors, MIT licence (header kept in the file); it gives the web
+app cross-origin isolation, and so threads, on GitHub Pages.
