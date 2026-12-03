@@ -58,7 +58,7 @@ every option change. Option help is behind (?) icons, and an STL can be dropped 
 | `core/src/split.rs` | Cut planning and plate packing |
 | `core/src/cut.rs` | Axis-aligned plane cut with caps (earcut), watertight check |
 | `core/src/render.rs` | assembly.png and exploded.png |
-| `core/src/pipeline.rs` | Orchestration, report.json, output sink (folder or ZIP) |
+| `core/src/pipeline/` | Orchestration (`mod.rs`: options, `run_prepared` calling the stages in order), one file per stage: `prepare` (cached analysis), `clean`, `layout` (plan rotation, scale, floors, cut grid), `cutting` (pieces, slivers), `plating` (pose, labels, packing), `output` (files, images, report parts) |
 | `core/src/threemf.rs` | 3MF export: one per plate (any slicer) and one Orca/Bambu project with all plates |
 | `core/src/zip.rs` | ZIP writer (stored or deflated) for 3MF and the browser download |
 | `cli/` | `revit2print` CLI, plus `r2p-clean` (clean step only, `--dump` for comparisons) |
