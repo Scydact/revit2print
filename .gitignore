@@ -21,3 +21,6 @@ rust/web/printers.json
 *_print/
 *_print_1-*/
 *.log
+
+# OrcaSlicer CLI status file (written to the working folder by checks)
+result.json
