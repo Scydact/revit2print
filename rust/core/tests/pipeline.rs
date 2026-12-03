@@ -59,12 +59,16 @@ fn test_house_on_p1s() {
     assert_eq!(rep["bed_mm"], serde_json::json!([238, 256, 250]));
     assert_eq!(rep["pieces"], 2);
     assert!(out.0.contains_key("all_plates_orca_bambu.3mf"));
-    // plate STL starts right of the excluded strip (18 mm + 5 mm margin)
+    // plate STL inside the usable area right of the excluded strip (x 18..256), the
+    // pieces centred in it: equal space left and right
     let stl = &out.0["plates/plate_01.stl"];
     let n = u32::from_le_bytes(stl[80..84].try_into().unwrap()) as usize;
-    let minx = (0..n).flat_map(|i| (0..3).map(move |v| 84 + 50 * i + 12 + 12 * v))
-        .map(|o| f32::from_le_bytes(stl[o..o + 4].try_into().unwrap())).fold(f32::INFINITY, f32::min);
-    assert!((minx - 23.0).abs() < 0.01, "{minx}");
+    let xs: Vec<f32> = (0..n).flat_map(|i| (0..3).map(move |v| 84 + 50 * i + 12 + 12 * v))
+        .map(|o| f32::from_le_bytes(stl[o..o + 4].try_into().unwrap())).collect();
+    let (minx, maxx) = xs.iter().fold((f32::INFINITY, f32::MIN), |a, &x| (a.0.min(x), a.1.max(x)));
+    assert!(minx >= 20.49 && maxx <= 253.51 && ((minx - 18.0) - (256.0 - maxx)).abs() < 0.05, "{minx} {maxx}");
+    // room to spare: no brim warning
+    assert!(rep.get("edge_warning").is_none(), "{}", rep["edge_warning"]);
 }
 
 #[test]
@@ -297,15 +301,37 @@ fn whole_levels_turn_to_fit() {
     assert!(wl.iter().all(|w| w["turn_deg"].as_f64().unwrap() != 0.0), "{wl:?}");
     assert_eq!(rep["parts"].as_array().unwrap().len(), wl.len());
     assert_eq!(rep["cut_check"]["open_pieces"], 0);
-    // P1S usable area: x 18..256, y 0..256, minus the 5 mm margin
+    // P1S usable area: x 18..256, y 0..256, minus the 2.5 mm margin
     for (name, data) in out.0.iter().filter(|(k, _)| k.starts_with("plates/") && k.ends_with(".stl")) {
         let n = u32::from_le_bytes(data[80..84].try_into().unwrap()) as usize;
         for i in 0..n {
             for k in 0..3 {
                 let at = 84 + 50 * i + 12 + 12 * k;
                 let p: Vec<f32> = (0..2).map(|j| f32::from_le_bytes(data[at + 4 * j..at + 4 * j + 4].try_into().unwrap())).collect();
-                assert!(p[0] >= 22.99 && p[0] <= 251.01 && p[1] >= 4.99 && p[1] <= 251.01, "{name}: {p:?}");
+                assert!(p[0] >= 20.49 && p[0] <= 253.51 && p[1] >= 2.49 && p[1] <= 253.51, "{name}: {p:?}");
             }
         }
     }
+}
+
+/// The default 2.5 mm margin lets a piece that barely fits stay whole; then the report
+/// warns that a normal brim may run off the bed. A 5 mm margin splits it instead.
+#[test]
+fn brim_warning_when_tight() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/models/test_house_3storey_mm.stl");
+    let bytes = std::fs::read(path).expect("test model");
+    let load = || pipeline::load(bytes.len() as u64, &mut |f| {
+        f(&bytes);
+        Ok(())
+    })
+    .unwrap();
+    // 202.5 x 122.5 mm at 1:100 on a 208 x 128 bed
+    let o = Opts { scale: 100.0, bed: [208.0, 128.0, 200.0], exploded: false, threemf: false, ..Default::default() };
+    let rep = pipeline::run(load(), "house.stl", &o, &mut Mem::default(), &mut |_| {}).unwrap();
+    assert_eq!(rep["pieces"], 1);
+    let e = rep["edge_warning"]["min_edge_mm"].as_f64().expect("brim warning");
+    assert!((2.5..3.0).contains(&e), "{e}");
+    let rep = pipeline::run(load(), "house.stl", &Opts { margin: 5.0, ..o }, &mut Mem::default(), &mut |_| {}).unwrap();
+    assert!(rep["pieces"].as_u64().unwrap() > 1);
+    assert!(rep.get("edge_warning").is_none());
 }

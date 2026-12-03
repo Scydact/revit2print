@@ -30,7 +30,8 @@ Options
   --from-scale N     the STL is already a scale model in mm at 1:N: it is scaled back to
                      real size before cleaning and splitting. Auto (units auto) reads it
                      from the file name (_1-200) or the storey height
-  --margin MM        XY margin per side for brim/skirt (default 5)
+  --margin MM        XY margin per side for brim/skirt (default 2.5, so more levels print
+                     whole; a warning names plates with pieces within 5 mm of the edge)
   --threshold T      exterior visibility cut-off (default 0.04)
   --min-feature MM   drop elements thinner than this at print scale (default 0.4, 0 = off)
   --keep-interior    skip exterior-only cleanup

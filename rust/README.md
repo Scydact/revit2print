@@ -33,7 +33,9 @@ there is one, else in an 8 mm strip in front that the packer keeps free. Plan cu
 a bed 8 mm shallower so every piece has room; whole levels are tested against the full bed.
 Split by floor keeps each level whole when it fits the bed, turned in plan on the plate when it
 only fits at an angle; only levels that fit at no angle get plan cuts (report.json
-`whole_levels`). A smaller `--margin` lets more levels fit.
+`whole_levels`). A smaller `--margin` lets more levels fit; the default is 2.5 mm. Each plate's
+pieces are centred on the bed, and report.json `edge_warning` names plates whose pieces still come
+within 5 mm of the edge, where a normal slicer brim may not fit.
 Plates are also packed by outline (`core/src/nest.rs`): each piece's shadow from above, label
 included, as a 1 mm bitmap, placed lowest-leftmost with quarter turns on plate bitmaps that keep
 the 5 mm gap, so pieces use the empty parts of L shapes, courtyards and turned levels. The

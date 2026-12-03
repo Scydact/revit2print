@@ -121,8 +121,8 @@ if (!self.crossOriginIsolated && "serviceWorker" in navigator && self.isSecureCo
           <option value="custom">Custom size...</option></optgroup></select>
           <span class="hint">A real printer (from OrcaSlicer's profiles) sets the bed size, minus no-go zones such as the Bambu cutter corner, and adds all_plates_orca_bambu.3mf, which opens with that printer's settings in OrcaSlicer or Bambu Studio. A generic bed only sets the size. Pieces are cut to fit, minus the brim margin on each side.</span></label>
         <div id="custom" class="wide"><span class="mode">Bed W x D x H mm</span><input id="bw" type="number" value="256" aria-label="bed width"><input id="bd" type="number" value="256" aria-label="bed depth"><input id="bh" type="number" value="256" aria-label="bed height"></div>
-        <label>Brim margin, mm<input id="margin" type="number" value="5" step="0.5">
-          <span class="hint">Free space kept in X and Y on each side of a piece for brim or skirt. Default 5. A smaller margin lets more pieces, and whole levels, fit the bed.</span></label>
+        <label>Brim margin, mm<input id="margin" type="number" value="2.5" step="0.5">
+          <span class="hint">Free space kept in X and Y on each side of a piece for brim or skirt. Default 2.5, so more levels print whole; keep the slicer brim within it (a warning says when pieces sit that close to the edge). 5 leaves room for a normal brim but may split more pieces.</span></label>
       </div>
     </div>
     <div data-panel="model">
@@ -474,6 +474,7 @@ function show(r, dry, root, preview, o) {
     <tr><th>Pieces</th><td><b>${dry ? rep.pieces : `${rep.parts.length} on ${rep.plates} plate(s)`}</b>${rep.packing && rep.packing.used === "outline" ? ` (packed by outline: ${rep.packing.by_boxes - rep.packing.by_outline} plate(s) fewer than by boxes)` : ""}${rep.plate_optimisation ? `; optimised: ${rep.plate_optimisation.pieces_turned} turned, supports ${rep.plate_optimisation.support_cm2_upright} cm<sup>2</sup> upright, ${rep.plate_optimisation.support_cm2_printed} cm<sup>2</sup> as printed${rep.plate_optimisation.plates_all_upright !== rep.plate_optimisation.plates ? `; all upright: ${rep.plate_optimisation.plates_all_upright} plates` : ""}` : ""}</td></tr>
     <tr><th>Cuts, mm</th><td>${cuts}</td></tr>${rep.floors ? `
     <tr><th>Floors</th><td>${rep.floors.slabs_mm.length} slab(s) found; floor cuts at ${rep.floors.floor_cuts_mm.length ? rep.floors.floor_cuts_mm.join(", ") : "none"} mm (${rep.floors.cut_at})${rep.whole_levels ? `; ${rep.whole_levels.length} of ${rep.floors.floor_cuts_mm.length + 1} levels print whole${rep.whole_levels.some((w) => w.turn_deg) ? " (some turned on the plate)" : ""}` : ""}</td></tr>` : ""}</table>
+    ${rep.edge_warning ? `<p class="hint err">Brim: ${esc(rep.edge_warning.message)}</p>` : ""}
     ${rep.too_many_pieces ? `<p class="hint err">${esc(rep.too_many_pieces)}</p>` : ""}
     <p class="mode" style="margin:12px 0 4px">Pieces needed per scale (on this bed)</p><div class="scroll"><table><tr>${pbs}</tr></table></div>`;
   $("live").textContent = `Live: change scale, bed or the advanced options and this updates in about ${Math.max(0.1, r.total).toFixed(1)} s. Press Clean, scale and split to make the print files.`;

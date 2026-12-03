@@ -30,7 +30,7 @@ const H_LAY: &str = "With Optimise plates: lets a piece print on its side or ups
 const H_PLAB: &str = "Prints each piece's name (P01, P02...) one layer high on the plate, in front of the piece, so pieces are easy to tell apart after printing even when they are too small to carry a name. In the 3MF files only; the packer keeps an 8 mm strip in front of each piece for it.";
 const H_PLAN: &str = "Turns the model about the vertical axis before cutting, so cuts and the bed follow the building's own walls. Empty: auto (main wall direction; kept only if it does not need more pieces). 0: off. A number: degrees counterclockwise. Floors and walls always stay level.";
 const H_FROM: &str = "For an STL that is already a scale model (in mm), its scale: it is scaled back to real size before cleaning and splitting, and kept at that scale unless you set another. Empty: auto, from the file name (e.g. _1-200) or the storey height, when units are auto.";
-const H_MARGIN: &str = "Free space kept in X and Y on each side of a piece for brim or skirt. Default 5.";
+const H_MARGIN: &str = "Free space kept in X and Y on each side of a piece for brim or skirt. Default 2.5, so more levels print whole; keep the slicer brim within it (the log warns when pieces sit that close to the edge). 5 leaves room for a normal brim but may split more pieces.";
 const H_THR: &str = "How much of the open sky an element must see to stay (0 to 1). Raise if interior walls survive; lower if exterior walls in light wells or courtyards disappear. Default 0.04.";
 const H_MINF: &str = "Elements thinner than this at print scale are dropped (glass, railings, mullions). Use your nozzle width; 0 keeps everything.";
 const H_KEEP: &str = "Keeps interior walls, rooms and furniture, not only what is visible from outside. With split by floor this makes floor-plan cross-sections. Parts too thin to print (min feature) are still removed.";
@@ -127,7 +127,7 @@ impl Default for App {
             plan_angle: String::new(),
             scale_for: String::new(),
             last_input: String::new(),
-            margin: "5".into(),
+            margin: "2.5".into(),
             threshold: "0.04".into(),
             min_feature: "0.4".into(),
             keep_interior: false,

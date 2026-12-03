@@ -518,6 +518,25 @@ Design (core/src/plates.rs), option --optimise-plates (off by default):
 - Not done: Orca's BridgeDetector idea (bridged spans need no support) for the support
   estimate; Orca 3MF per-object settings (no supports or brim on label objects).
 
+## 2.5 mm default margin, brim warning, centred plates (2026-12-03)
+- User request: the margin that keeps every level of the 1:200 scale model whole (2.5 mm) is
+  the default, still adjustable, with a warning. CLI, web, desktop GUI and Python all default
+  to 2.5 (`pipeline::DEFAULT_MARGIN`).
+- Each plate's pieces are centred in the usable bed (half the slack each side), so pieces only
+  sit near the edge when they need the room. Then the report warns: report.json `edge_warning`
+  {plates, min_edge_mm, message} for plates with pieces (labels included) closer than 5 mm
+  (`EDGE_SAFE`) to the usable bed edge; log line and web summary show it. Advice: slicer brim
+  at most that wide, or none, or margin 5.
+- Tested: 1:200 model, P1S floors + labels: 13 of 13 levels whole, 13 pieces on 13 plates,
+  warning on 6 plates (3.2 mm); 1:250 tower scale model floors: 15 pieces on 5 plates, warning on 3
+  (2.6 mm); test house 1:50 P1S: centred, 5.5 mm, no warning. 3MF placement checked inside
+  the usable bed, no outline overlaps; Orca reads all objects manifold.
+- Our 3MF sets no brim; Bambu presets use auto brim (up to 5 mm). Writing the brim width per
+  object into the project 3MF (with the per-object label settings) would make this automatic.
+- A 1:250 tower scale model was read as feet (16 mm storeys = 16 ft); a 1:N in the name that gives 2-7 m
+  storeys now wins (353af14). Open: under-slab floor cuts leave 0.4-0.6 mm slivers (beam
+  drops) floating at the top of 11 of its 15 pieces; asked the user how to handle them.
+
 ## Queue (user requests, 2026-12-03)
 1. Plate optimisation: done (see "Plate optimisation" above). Possible next steps: score poses
    by support volume (area x height) instead of area; check against a slicer; part strength

@@ -63,7 +63,7 @@ and keep the brim margin at least as wide as any skirt or brim your slicer adds.
 | `--printer` | none | A real printer from OrcaSlicer's profiles (408 models, `--list-printers [text]`), e.g. `"Bambu Lab P1S"`. Sets the bed (minus no-go zones such as the Bambu cutter corner) and enables the all-plates 3MF |
 | `--bed` | `bambu` (256 cube) | Generic bed instead of a printer: `a1mini`, `mk4`, `core-one`, `xl`, `ender3`, `k1`, or `WxDxH` in mm. No all-plates 3MF |
 | `--units` | auto | When the detected units are wrong (`m mm cm ft in`) |
-| `--margin` | 5 mm | XY space kept free per side for brim or skirt |
+| `--margin` | 2.5 mm | XY space kept free per side for brim or skirt; a warning names plates with pieces within 5 mm of the bed edge |
 | `--threshold` | 0.04 | Raise if interior walls survive; lower if exterior walls in light wells disappear |
 | `--min-feature` | 0.4 mm | Your nozzle width; `0` keeps everything |
 | `--keep-interior` | off | Keep interior walls and furniture: cutaways, and with `--floors` floor-plan cross-sections. Too-thin parts are still removed |

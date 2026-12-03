@@ -98,7 +98,7 @@ impl Default for Opts {
             lay_down: true,
             bed: BEDS[0].1,
             units: "auto".into(),
-            margin: 5.0,
+            margin: DEFAULT_MARGIN,
             threshold: 0.04,
             min_feature: 0.4,
             keep_interior: false,
@@ -1135,11 +1135,12 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
             }
         }
     };
-    let plate_objs = |parts: &[Part], pl: &[crate::split::Place], plate: usize| -> Vec<crate::threemf::Obj> {
+    let plate_objs = |parts: &[Part], pl: &[crate::split::Place], plate: usize, sh: (f64, f64)| -> Vec<crate::threemf::Obj> {
         pl.iter().flat_map(|pc| {
             let p = &parts[pc.piece];
             let (mn, sz) = print_box[pc.piece];
             let ((px, py), lab) = place(pc);
+            let ((px, py), lab) = ((px + sh.0, py + sh.1), lab.map(|(lx, ly)| (lx + sh.0, ly + sh.1)));
             let mut v = vec![crate::threemf::Obj { name: p.name.clone(), tris: &print_tris[pc.piece], min: mn, size: sz, x: px, y: py, rot: pc.rot, plate }];
             if let (Some((lx, ly)), Some(l)) = (lab, &labels[pc.piece]) {
                 v.push(crate::threemf::Obj { name: format!("{} label", p.name.split('_').next().unwrap()), tris: &l.tris, min: [0.0; 3],
@@ -1148,6 +1149,9 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
             v
         }).collect()
     };
+    let mut edge: Vec<(usize, f64)> = vec![];
+    // each plate's pieces are centred in the free bed, away from the edges where they can be
+    let mut shift: Vec<(f64, f64)> = vec![];
     for (pi, pl) in plates.iter().enumerate() {
         let mut tris: Vec<Tri> = vec![];
         for pc in pl {
@@ -1161,14 +1165,51 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
                 }));
             }
         }
+        let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+        for v in tris.iter().flatten() {
+            for d in 0..2 {
+                lo[d] = lo[d].min(v[d] as f64);
+                hi[d] = hi[d].max(v[d] as f64);
+            }
+        }
+        // labels in a strip in front of a piece lie outside it
+        for pc in pl {
+            if let (((_, _), Some((lx, ly))), Some(l)) = (place(pc), &labels[pc.piece]) {
+                let (w, d) = if pc.rot { (l.size[1], l.size[0]) } else { (l.size[0], l.size[1]) };
+                lo = [lo[0].min(lx), lo[1].min(ly)];
+                hi = [hi[0].max(lx + w), hi[1].max(ly + d)];
+            }
+        }
+        // half the slack on each side; never past the margin it was packed in
+        let sh: Vec<f64> = (0..2).map(|d| (((origin[d] + bed[d] - hi[d]) - (lo[d] - origin[d])) / 2.0).max(0.0)).collect();
+        for v in tris.iter_mut().flatten() {
+            v[0] += sh[0] as f32;
+            v[1] += sh[1] as f32;
+        }
+        shift.push((sh[0], sh[1]));
+        // distance from the plate's pieces to the usable bed edge
+        let (lo, hi) = ([lo[0] + sh[0], lo[1] + sh[1]], [hi[0] + sh[0], hi[1] + sh[1]]);
+        let e = (lo[0] - origin[0]).min(lo[1] - origin[1]).min(origin[0] + bed[0] - hi[0]).min(origin[1] + bed[1] - hi[1]);
+        if e < EDGE_SAFE - 0.05 {
+            edge.push((pi + 1, e));
+        }
         sink.put(&format!("plates/plate_{:02}.stl", pi + 1), stl_bytes(&tris))?;
         if o.threemf {
-            let objs = plate_objs(&parts, pl, pi + 1);
+            let objs = plate_objs(&parts, pl, pi + 1, shift[pi]);
             sink.put(&format!("plates/plate_{:02}.3mf", pi + 1), crate::threemf::plate_3mf(&objs, &format!("{input_name} plate {}", pi + 1)))?;
         }
         for pc in pl {
             parts[pc.piece].plate = pi + 1;
         }
+    }
+    if !edge.is_empty() {
+        let min = edge.iter().map(|e| e.1).fold(f64::MAX, f64::min).max(0.0);
+        let list: Vec<String> = edge.iter().map(|e| e.0.to_string()).collect();
+        let m = format!("pieces on {} of {} plates (plate {}) come within {:.1} mm of the bed edge: in the slicer use a brim \
+            of at most {:.1} mm, or none, or set the brim margin to {} mm (CLI --margin {}), which may split more pieces",
+            edge.len(), plates.len(), list.join(", "), min, min, g(EDGE_SAFE), g(EDGE_SAFE));
+        log(&format!("warning: {m}"));
+        rep.insert("edge_warning".into(), json!({"plates": edge.iter().map(|e| e.0).collect::<Vec<_>>(), "min_edge_mm": r1(min), "message": m}));
     }
     if let (true, Some(p)) = (o.threemf, prn) {
         // slicers crash on projects with more than MAX_PLATES plates: split
@@ -1176,7 +1217,7 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
         let mut names = vec![];
         for (ci, chunk) in plates.chunks(max).enumerate() {
             let first = ci * max + 1;
-            let objs: Vec<crate::threemf::Obj> = chunk.iter().enumerate().flat_map(|(pi, pl)| plate_objs(&parts, pl, pi + 1)).collect();
+            let objs: Vec<crate::threemf::Obj> = chunk.iter().enumerate().flat_map(|(pi, pl)| plate_objs(&parts, pl, pi + 1, shift[ci * max + pi])).collect();
             let name = if plates.len() <= max {
                 "all_plates_orca_bambu.3mf".to_string()
             } else {
@@ -1217,6 +1258,13 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
     sink.put("report.json", report_bytes(&rep))?;
     Ok(rep)
 }
+
+/// Default XY margin per side, mm: small enough that levels of a typical scale model
+/// print whole; a slicer brim must then stay within it (see EDGE_SAFE).
+pub const DEFAULT_MARGIN: f64 = 2.5;
+/// Pieces closer than this to the bed edge get a warning: a typical 5 mm brim or skirt
+/// could run off the bed.
+pub const EDGE_SAFE: f64 = 5.0;
 
 pub fn report_bytes(v: &Value) -> Vec<u8> {
     use serde::Serialize;
