@@ -361,6 +361,8 @@ mod tests {
         if std::env::var("R2P_UPDATE").is_ok() {
             std::fs::write(path, &want).unwrap();
         }
-        assert_eq!(std::fs::read_to_string(path).unwrap_or_default(), want, "web/options.js is out of date: R2P_UPDATE=1 cargo test");
+        // Windows checkouts may turn line ends into CRLF
+        let have = std::fs::read_to_string(path).unwrap_or_default().replace('\r', "");
+        assert_eq!(have, want, "web/options.js is out of date: R2P_UPDATE=1 cargo test");
     }
 }
