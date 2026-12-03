@@ -1,6 +1,6 @@
 //! Full revit2print pipeline: clean, scale, split, write. `run_prepared` runs the stages
 //! in order; each stage is a module and they pass small structs (Bed, Model, Grid, Layout).
-//! Output names and report.json keys match revit2print.py.
+//! Output names and the base report.json keys started from revit2print.py (now frozen).
 
 mod clean;
 mod cutting;

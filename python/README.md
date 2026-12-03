@@ -1,7 +1,12 @@
 # revit2print, Python reference version
 
-The original implementation. The Rust version in `../rust` has the same options and
-outputs, is about 7x faster and needs no Python; see the main README. Run these
+**Frozen reference, not maintained (2026-12-03).** The original implementation of the
+base pipeline: clean, scale, split by bed size, shelf packing. Everything added later is in
+the Rust version only (`../rust`, about 7x faster, no Python needed): printer profiles,
+scale models (1:N files), plan rotation, split by floor and whole levels, floating
+slivers, plate optimisation, plate labels, outline packing, 3MF files, the brim warning
+and the web app. Use the Rust version; this one stays for reading the algorithms in a
+short form. Run these
 commands from this `python/` folder.
 
 One command takes a Revit STL export at any unit and any scale and produces

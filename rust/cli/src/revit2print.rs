@@ -1,5 +1,5 @@
 //! revit2print: Revit STL export -> cleaned, scaled, bed-sized print parts.
-//! Same options and outputs as revit2print.py.
+//! Options come from r2p_core::options (one table for every front end).
 
 use r2p_core::pipeline::{self, Opts, Sink};
 use std::io::Read;

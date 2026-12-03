@@ -9,7 +9,7 @@ split (min pieces, cuts that cross fewest elements, plate packing).
 
 ## Files
 - `rust/` main implementation: core crate, CLI `revit2print`, egui GUI, WASM web app (`rust/web`, deployed to GitHub Pages by `.github/workflows/pages.yml`). See `rust/README.md`
-- `python/revit2print.py` reference pipeline, CLI, `main(argv)` returns report dict
+- `python/revit2print.py` frozen reference of the first version (not maintained; new features go to Rust only)
 - `python/revit2print_gui.py` Tkinter GUI; `python/*.bat` Windows venv launcher / PyInstaller build
 - `skill/revit2print/SKILL.md` Claude skill for this workflow
 - `python/tools/` helpers: exploded render, stair cutaway

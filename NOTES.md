@@ -559,6 +559,29 @@ Design (core/src/plates.rs), option --optimise-plates (off by default):
   and a 0.4 mm speck). Web: default attach, summary warning, drop reaches the pipeline.
 - Python reference pipeline: not implemented.
 
+## Codebase cleanup (2026-12-03)
+- Why: run_prepared was one 900-line function, and each new option touched about 8 places
+  across CLI, WASM, desktop app and web page. Goal: add features without threading state
+  through one body.
+- Steps, one commit each, each checked against 13 golden runs (test house, both client
+  scale models, reference model; 472 output files and all log lines byte-identical, report
+  keys equal apart from the new warnings list):
+  1. core/src/pipeline/ split into stages (prepare, clean, layout, cutting, plating,
+     output) passing Bed, Model, Grid, Layout (0203320).
+  2. Packers in core/src/pack/ (shelf, by_height, outline), one Place, GAP (eb01b8a).
+  3. report.json `warnings` [{code, message}] via warn(); web and desktop list it (d1df0c8).
+  4. core/src/options.rs: Opts, defaults, OPTIONS table; CLI flags and help, WASM, desktop
+     app and web hints (web/options.js, generated, test-checked) from it (be1392f).
+  5. Removed r2p-clean, the clean() spike API, R2P_CORPUS hook and debug examples
+     (11b4af5; local copies in _archive/removed_2026-12-03).
+  6. Python frozen as the reference of the first version (margin default back to 5 mm,
+     since it has no centring or brim warning).
+- Golden check script (local): scratchpad golden/run.sh; worth keeping as a habit for
+  refactors: run before and after, diff sha256 and logs.
+- Left as is: the desktop app's own fields and settings save/load (GUI work is deferred);
+  output.rs placement of labels (place closure) still mixes rotation cases, a candidate for
+  baking rotation into the printed geometry when the 3MF per-object settings change it.
+
 ## Queue (user requests, 2026-12-03)
 1. Plate optimisation: done (see "Plate optimisation" above). Possible next steps: score poses
    by support volume (area x height) instead of area; check against a slicer; part strength

@@ -2,6 +2,10 @@
 """
 revit2print.py - Revit STL export -> cleaned, scaled, bed-sized print parts.
 
+FROZEN REFERENCE (2026-12-03), not maintained: the base pipeline only. The Rust version
+(../rust) has every later feature (printers, scale models, floors, slivers, plate
+optimisation, labels, 3MF, web app); use that.
+
   1. CLEAN  keep only elements visible from outside (+ stairs), drop features
             too thin to print at the chosen scale
   2. SCALE  detect export units (m/mm/cm/ft/in), scale to model millimetres
@@ -48,7 +52,7 @@ def build_parser():
     ap.add_argument("--scale", type=float, required=True, help="denominator, e.g. 75 for 1:75")
     ap.add_argument("--bed", default="bambu", help=f"preset {list(BEDS)} or WxDxH in mm")
     ap.add_argument("--units", default="auto", choices=["auto"] + list(UNITS))
-    ap.add_argument("--margin", type=float, default=2.5, help="XY margin per side for brim/skirt, mm")
+    ap.add_argument("--margin", type=float, default=5.0, help="XY margin per side for brim/skirt, mm")
     ap.add_argument("--threshold", type=float, default=0.04, help="exterior visibility cut-off")
     ap.add_argument("--min-feature", type=float, default=0.4, help="drop elements thinner than this at print scale, mm (0=off)")
     ap.add_argument("--keep-interior", action="store_true", help="skip exterior-only cleanup")

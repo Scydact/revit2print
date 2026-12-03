@@ -83,7 +83,7 @@ cargo test --release
 ```
 
 Web app, Windows cross-compiling and developer notes: [rust/README.md](rust/README.md).
-The original Python implementation is in [python/](python/README.md). Design notes and
+The original Python implementation, frozen and not maintained, is in [python/](python/README.md). Design notes and
 test results are in [NOTES.md](NOTES.md).
 
 ## Known limits
@@ -101,7 +101,7 @@ test results are in [NOTES.md](NOTES.md).
 | Path | What |
 |---|---|
 | `rust/` | Main implementation: core library, CLI, desktop GUI, WebAssembly web app |
-| `python/` | Reference implementation (Python, trimesh) |
+| `python/` | Frozen reference of the first version (Python, trimesh), not maintained |
 | `tests/` | Small synthetic test model and its generator |
 | `docs/images/` | Screenshots |
 | `skill/` | Claude skill describing the workflow |

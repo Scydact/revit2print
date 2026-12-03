@@ -78,7 +78,7 @@ class App(tk.Tk):
         self._bed_changed()
 
         adv = ttk.LabelFrame(self, text="Advanced"); adv.pack(fill="x", **pad)
-        self.v_margin, self.v_thr, self.v_minf = tk.StringVar(value="2.5"), tk.StringVar(value="0.04"), tk.StringVar(value="0.4")
+        self.v_margin, self.v_thr, self.v_minf = tk.StringVar(value="5"), tk.StringVar(value="0.04"), tk.StringVar(value="0.4")
         self.v_keepint, self.v_norot, self.v_expl, self.v_lbl = tk.BooleanVar(), tk.BooleanVar(), tk.BooleanVar(value=True), tk.BooleanVar(value=True)
         for i, (lbl, v, tip) in enumerate((("Brim margin mm", self.v_margin, ""),
                                            ("Exterior threshold", self.v_thr, "raise if interior walls survive"),
