@@ -45,24 +45,16 @@ pub(super) fn cut_pieces(model: Model, mn: &[[f64; 3]], mx: &[[f64; 3]], grid: &
             let mut st = ClipStats::default();
             let mut res = vec![];
             let (v0, mut v1, mut nopen) = (if cap { sub.volume() } else { 0.0 }, 0.0, 0);
-            let corpus = std::env::var("R2P_CORPUS").ok();
-            let mut seq = String::new();
             for &(iz, rx, ry) in &rs {
                 for iy in ry.0..=ry.1 {
                     for ix in rx.0..=rx.1 {
                         let idx = [ix, iy, iz];
                         let mut mm = sub.clone();
-                        if corpus.is_some() {
-                            seq.push_str("p\n");
-                        }
                         for ax in 0..3 {
                             let e = if ax == 2 { &edges[2] } else { &lay[iz][ax] };
                             for (val, sign) in [(e[idx[ax]], 1.0), (e[idx[ax] + 1], -1.0)] {
                                 if mn[b][ax] + tol < val && val < mx[b][ax] - tol && !mm.t.is_empty() {
                                     mm = mm.clip(ax, val, sign, cap, &mut st);
-                                    if corpus.is_some() {
-                                        seq.push_str(&format!("c {ax} {val:.17} {sign}\n"));
-                                    }
                                 }
                             }
                         }
@@ -76,13 +68,6 @@ pub(super) fn cut_pieces(model: Model, mn: &[[f64; 3]], mx: &[[f64; 3]], grid: &
                         }
                     }
                 }
-            }
-            // debug: R2P_CORPUS=DIR dumps every capped element with its cuts, for
-            // core/examples/corpus.rs (replays them with the current clip code)
-            if let (true, Some(dir)) = (cap, &corpus) {
-                let body = sub.v.iter().map(|p| format!("{:.17} {:.17} {:.17}\n", p[0], p[1], p[2])).collect::<String>()
-                    + &sub.t.iter().map(|t| format!("t {} {} {}\n", t[0], t[1], t[2])).collect::<String>() + &seq;
-                let _ = std::fs::write(format!("{dir}/e{b:05}_{}.txt", if nopen > 0 { "bad" } else { "ok" }), body);
             }
             (true, st.open_loops, cap.then_some((v0, v1, nopen)), res)
         })

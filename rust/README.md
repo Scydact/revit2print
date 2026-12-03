@@ -62,7 +62,7 @@ every option change. Option help is behind (?) icons, and an STL can be dropped 
 | `core/src/pipeline/` | Orchestration (`mod.rs`: options, `run_prepared` calling the stages in order), one file per stage: `prepare` (cached analysis), `clean`, `layout` (plan rotation, scale, floors, cut grid), `cutting` (pieces, slivers), `plating` (pose, labels, packing), `output` (files, images, report parts) |
 | `core/src/threemf.rs` | 3MF export: one per plate (any slicer) and one Orca/Bambu project with all plates |
 | `core/src/zip.rs` | ZIP writer (stored or deflated) for 3MF and the browser download |
-| `cli/` | `revit2print` CLI, plus `r2p-clean` (clean step only, `--dump` for comparisons) |
+| `cli/` | `revit2print` CLI |
 | `gui/` | `revit2print-gui` desktop app |
 | `wasm/` | wasm-bindgen wrapper (`Session`), feature `threads` = wasm-bindgen-rayon |
 | `web/` | `index.html`, `worker.js`, `options.js` (generated option help), `coi-serviceworker.js` (isolation service worker for GitHub Pages, third party, MIT); `pkg-st/`, `pkg-mt/` are build output |

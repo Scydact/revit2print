@@ -4,10 +4,6 @@ version = "0.1.0"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 
-[[bin]]
-name = "r2p-clean"
-path = "src/main.rs"
-
 [dependencies]
 r2p-core = { path = "../core" }
 rayon = "1.10"

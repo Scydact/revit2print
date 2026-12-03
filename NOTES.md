@@ -329,8 +329,8 @@ all-plates file with a full config injected) and an edge-topology script. Refere
      also report such elements as reversed faces. report.json: inside_out_fixed.
   Snap tolerance for on-plane vertices raised from 1e-5 to 1e-3 mm (f32 noise reached
   1.5e-5 mm at 1:50). Corpus check: 12,066 cut pieces from 18 scale/mode combinations, all
-  closed (was 74 open). Debug tools: core/examples/corpus.rs replays R2P_CORPUS dumps,
-  corpus1.rs one element step by step, clipdbg.rs one plane. Tested.
+  closed (was 74 open). Debug tools (corpus.rs replaying R2P_CORPUS dumps, corpus1.rs,
+  clipdbg.rs) were removed in the 2026-12-03 cleanup; local copies in _archive/. Tested.
 - Left as is: edges shared by 4 triangles where separate Revit elements touch (about 51k in
   the default run). Orca accepts them (manifold = yes) and slices them; removing them would
   need a boolean union of the elements per piece.
