@@ -82,11 +82,53 @@ pub fn plan_cuts(lo: &[f64], hi: &[f64], l: f64, b: f64, w: &[f64]) -> (Vec<f64>
 }
 
 /// One floor slab of the scaled model, in model mm: its top face and, when a
-/// big downward face sits just below it, its underside.
+/// big downward face sits just below it, its underside; `beams`: the bottom of the
+/// deepest beams hanging under it (the lowest big downward face below the underside).
 #[derive(Clone, Copy, Debug)]
 pub struct Slab {
     pub under: Option<f64>,
+    pub beams: Option<f64>,
     pub top: f64,
+}
+
+impl Slab {
+    /// The same slab with every height mapped by `f`.
+    pub fn map(&self, f: impl Fn(f64) -> f64) -> Slab {
+        Slab { under: self.under.map(&f), beams: self.beams.map(&f), top: f(self.top) }
+    }
+}
+
+/// Where floor cuts go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum FloorCut {
+    /// at slab undersides: beams under a slab stay with the storey below
+    #[default]
+    Under,
+    /// under the beams below each slab (else its underside): a piece carries its floor
+    /// with its beams; the storey below ends in columns, nothing across its top. For frame
+    /// models; on masonry models lintels and window heads read as beams (Tested: more
+    /// overhangs on the reference model), so not the default
+    Beams,
+    /// at slab tops: the slab is the ceiling of the storey below
+    Top,
+}
+
+impl FloorCut {
+    pub fn parse(s: &str) -> Result<FloorCut, String> {
+        match s {
+            "beams" => Ok(FloorCut::Beams),
+            "under" => Ok(FloorCut::Under),
+            "top" => Ok(FloorCut::Top),
+            _ => Err("floor_cut: beams, under or top".into()),
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            FloorCut::Beams => "beams",
+            FloorCut::Under => "under",
+            FloorCut::Top => "top",
+        }
+    }
 }
 
 /// Floor slabs from big horizontal faces, like the unit detection: a level is
@@ -102,8 +144,7 @@ pub fn find_slabs(pt: &dyn Fn(u32) -> [f64; 3], f: &[[u32; 3]], foot: f64, mpm: 
         let Some((dir, z, area)) = horizontal(pt, t) else { continue };
         *planes[dir].entry((z * q).round() as i64).or_default() += area;
     }
-    let min_area = 0.15 * foot;
-    let levels = |m: &HashMap<i64, f64>| -> Vec<f64> {
+    let levels = |m: &HashMap<i64, f64>, min_area: f64| -> Vec<f64> {
         let mut p: Vec<(f64, f64)> = m.iter().map(|(&k, &a)| (k as f64 / q, a)).collect();
         p.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
         let mut out = vec![];
@@ -122,13 +163,17 @@ pub fn find_slabs(pt: &dyn Fn(u32) -> [f64; 3], f: &[[u32; 3]], foot: f64, mpm: 
         }
         out
     };
-    let (ups, downs) = (levels(&planes[0]), levels(&planes[1]));
+    let (ups, downs) = (levels(&planes[0], 0.15 * foot), levels(&planes[1], 0.15 * foot));
+    // beam bottoms: downward faces of a smaller total area (a grid of beams)
+    let beam_levels = levels(&planes[1], 0.05 * foot);
     let mut prev_top = f64::NEG_INFINITY;
     ups.iter()
         .map(|&top| {
             let under = downs.iter().rev().find(|&&d| d < top && d > prev_top && top - d <= 1.2 * mpm).copied();
+            // the lowest beam bottom below the underside, within the same 1.2 m of the top
+            let beams = under.and_then(|u| beam_levels.iter().find(|&&d| d < u - 0.02 * mpm && d > prev_top && top - d <= 1.2 * mpm).copied());
             prev_top = top;
-            Slab { under, top }
+            Slab { under, beams, top }
         })
         .collect()
 }
@@ -166,16 +211,21 @@ pub fn slab_elements(pt: &dyn Fn(u32) -> [f64; 3], f: &[[u32; 3]], starts: &[u32
         .collect()
 }
 
-/// Floor cut heights (model mm) for `every` storeys per piece. `under`: cut at
-/// slab undersides, so each piece carries its floor slab and the storey below
-/// stays open (lift-off model); otherwise cut at slab tops. Cuts less than
-/// 0.5 m real above the base, or with no storey above them, are skipped.
-/// Returns (cuts, notes for the log).
-pub fn floor_cuts(slabs: &[Slab], height: f64, mpm: f64, every: usize, under: bool) -> (Vec<f64>, Vec<String>) {
+/// Floor cut heights (model mm) for `every` storeys per piece. Beams: under the beams
+/// below each slab (its underside when it has none); under: at slab undersides; in both
+/// each piece carries its floor slab and the storey below stays open (lift-off model);
+/// top: at slab tops. Cuts less than 0.5 m real above the base, or with no storey above
+/// them, are skipped. Returns (cuts, notes for the log).
+pub fn floor_cuts(slabs: &[Slab], height: f64, mpm: f64, every: usize, mode: FloorCut) -> (Vec<f64>, Vec<String>) {
     let mut notes = vec![];
     let mut all: Vec<f64> = vec![];
+    let under = mode != FloorCut::Top;
     for s in slabs {
-        let z = if under {
+        let z = if let (FloorCut::Beams, Some(b)) = (mode, s.beams) {
+            // a hair below the beam bottoms: a cut plane on their faces could not be capped,
+            // and 0.05 mm of column under the beams is less than a layer
+            b - 0.05
+        } else if under {
             s.under.unwrap_or_else(|| {
                 notes.push(format!("slab top at {:.1} mm has no underside found: cut at its top", s.top));
                 s.top

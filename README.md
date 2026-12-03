@@ -73,7 +73,7 @@ floating slivers get supports.
 | `--no-rotate` | off | Do not turn the model 90 degrees in plan |
 | `--floors N` | off | Split by floor: one piece per N storeys, for a lift-off model. X/Y cuts for the bed still apply |
 | `--slivers` | `attach` | Bodies left touching only a cut above them (beam drops under a slab) would print in mid-air: `attach` moves them to the piece above (dropped if that piece would no longer fit), `drop` removes them, `keep` leaves them. A warning says when there are any |
-| `--floor-cut` | `under` | `under`: cut under each slab, so a piece carries its floor and the storey below is open on top. `top`: cut on slab tops |
+| `--floor-cut` | `under` | `under`: cut under each slab, so a piece carries its floor and the storey below is open on top (beams under the slab stay with the storey below). `beams`: for frame models, cut under the beams, so each storey ends in columns with nothing across their tops. `top`: cut on slab tops |
 | `--no-exploded`, `--no-labels`, `--no-3mf` | off | Skip outputs |
 | `--dry-run` | off | Report only |
 

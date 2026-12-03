@@ -605,6 +605,26 @@ Design (core/src/plates.rs), option --optimise-plates (off by default):
   40 plates that have one stay on the bed (closest 0.78 mm from the edge, none in the
   cutter corner). Before: d8 did not slice (empty first layer / G-code conflicts).
 
+## Floor cut under the beams (2026-12-03)
+- Client frame model (1:200, beams under every slab, columns): with the cut at slab
+  undersides each storey kept the beam ring of the floor above across its top, a
+  horizontal "ceiling line" printed over air. User: only vertical bars at the top.
+- Slab detection also finds `beams`: the lowest downward level (at least 5% of the plan
+  footprint) below the underside, within 1.2 m real of the slab top. `--floor-cut beams`
+  (web/desktop: "under the beams (frames)") cuts 0.05 mm below it (a cut on the beams'
+  own faces left open outlines); slabs without beams fall back to their underside.
+- 1:200 model: levels at 22.0 top / 20.5 underside / 18.8 beam bottom (mm); cuts move from
+  20.5 to 18.7. Downward faces in the top 2 mm of each piece: about 4,000 to 5,000 mm2 per
+  storey with the cut under the slab, 0 with the cut under the beams (79 on one piece; the
+  roof piece keeps its own slab). Trade-off: the slab between the beams now starts 1.7 mm
+  above the bed, about 2,600 mm2 per piece to bridge or support low.
+- Not the default (Tested): on the reference model (masonry) lintels and window heads read
+  as beams: top overhangs 2,027 to 11,668 mm2, all lifted overhangs 143k to 798k mm2. d8:
+  tops better (20.6k to 12.7k), total worse (82.8k to 96.1k).
+- Cut audit: a piece counts as not closed only when its open edges enclose 0.01 mm2 or
+  more. The 1:200 beams cuts left 4 pieces with hair-thin gaps (a ramp meeting the cut
+  almost tangentially; 0.0007 mm wide slivers) that Orca reads as manifold.
+
 ## Queue (user requests, 2026-12-03)
 1. Plate optimisation: done (see "Plate optimisation" above). Possible next steps: score poses
    by support volume (area x height) instead of area; check against a slicer; part strength

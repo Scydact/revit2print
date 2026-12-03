@@ -89,7 +89,7 @@ fn test_house_split_by_floor() {
     assert_eq!(rep["pieces"], 8);
     assert_eq!(rep["cut_check"]["open_pieces"], 0);
     // on slab tops: no cut on the roof
-    let o = Opts { scale: 50.0, floors: 1, floor_cut_top: true, ..Default::default() };
+    let o = Opts { scale: 50.0, floors: 1, floor_cut: r2p_core::split::FloorCut::Top, ..Default::default() };
     let rep = pipeline::run(load(), "house.stl", &o, &mut Mem::default(), &mut |_| {}).unwrap();
     assert_eq!(rep["cuts_mm"]["z"], serde_json::json!([68.0, 128.0]));
     // every 2 storeys
@@ -388,4 +388,54 @@ fn floating_slivers() {
     let low = pipeline::run(build(), "block.stl", &o, &mut Mem::default(), &mut |_| {}).unwrap();
     assert_eq!(low["slivers"]["attached"], 0, "{}", low["slivers"]);
     assert_eq!(low["slivers"]["dropped"], 1);
+}
+
+/// Floor cuts on a frame (slabs with beams under them, columns between): under the slab by
+/// default, so the beams stay with the storey below; under the beams on request, so each
+/// storey ends in columns with nothing across their tops.
+#[test]
+fn floor_cut_under_the_beams() {
+    use r2p_core::split::FloorCut;
+    use r2p_core::Mesh;
+    let build = || {
+        let mut m = Mesh { p: vec![], f: vec![] };
+        let mut boxm = |lo: [f32; 3], s: [f32; 3]| {
+            let n = m.p.len() as u32;
+            for i in 0..8u32 {
+                m.p.push([lo[0] + (i & 1) as f32 * s[0], lo[1] + ((i >> 1) & 1) as f32 * s[1], lo[2] + ((i >> 2) & 1) as f32 * s[2]]);
+            }
+            for q in [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]] {
+                m.f.push([n + q[0], n + q[1], n + q[2]]);
+                m.f.push([n + q[0], n + q[2], n + q[3]]);
+            }
+        };
+        // levels every 3 m (mm units): 200 slab, three 300 x 300 beams under it, columns
+        for k in 0..4 {
+            let z = k as f32 * 3000.0;
+            boxm([0.0, 0.0, z], [12000.0, 8000.0, 200.0]);
+            if k > 0 {
+                for y in [0.0, 3850.0, 7700.0] {
+                    boxm([0.0, y, z - 300.0], [12000.0, 300.0, 300.0]);
+                }
+            }
+            if k < 3 {
+                for (x, y) in [(0.0, 0.0), (11700.0, 0.0), (0.0, 7700.0), (11700.0, 7700.0)] {
+                    boxm([x, y, z + 200.0], [300.0, 300.0, 2500.0]);
+                }
+            }
+        }
+        m
+    };
+    let cuts = |mode: FloorCut| {
+        let o = Opts { scale: 100.0, floors: 1, keep_interior: true, floor_cut: mode, dry_run: true, ..Default::default() };
+        let rep = pipeline::run(build(), "frame.stl", &o, &mut Mem::default(), &mut |_| {}).unwrap();
+        rep["floors"]["floor_cuts_mm"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect::<Vec<f64>>()
+    };
+    let near = |a: &[f64], b: &[f64]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() < 0.11);
+    // slab undersides at 30, 60, 90 mm (1:100)
+    let u = cuts(FloorCut::Under);
+    assert!(near(&u, &[30.0, 60.0, 90.0]), "{u:?}");
+    // beam bottoms 3 mm lower, cut a hair below them
+    let b = cuts(FloorCut::Beams);
+    assert!(near(&b, &[27.0, 57.0, 87.0]), "{b:?}");
 }

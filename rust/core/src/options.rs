@@ -68,8 +68,8 @@ pub struct Opts {
     pub threemf: bool,
     /// split by floor: 0 off, N = one piece per N storeys (X/Y bed splitting still applies)
     pub floors: usize,
-    /// floor cuts at slab tops instead of slab undersides
-    pub floor_cut_top: bool,
+    /// where floor cuts go: at slab undersides (default), under the beams below each slab, or at slab tops
+    pub floor_cut: crate::split::FloorCut,
     /// real printer (Orca preset or model name): sets the bed from its profile and
     /// enables all_plates_orca_bambu.3mf. None: generic `bed`, no all-plates file.
     pub printer: Option<String>,
@@ -108,7 +108,7 @@ impl Default for Opts {
             labels: true,
             threemf: true,
             floors: 0,
-            floor_cut_top: false,
+            floor_cut: crate::split::FloorCut::Under,
             printer: None,
             seed: 0,
             max_pieces: MAX_PIECES,
@@ -154,7 +154,7 @@ pub const OPTIONS: &[OptInfo] = &[
     opt("threshold", "--threshold", "T", "How much of the open sky an element must see to stay (0 to 1). Raise if interior walls survive; lower if exterior walls in light wells or courtyards disappear. Default 0.04."),
     opt("min_feature", "--min-feature", "MM", "Elements thinner than this at print scale are dropped (glass, railings, mullions). Use your nozzle width; 0 keeps everything. Default 0.4."),
     opt("floors", "--floors", "N", "Cuts between storeys so each floor lifts off: one piece per N storeys (0 off). Floors are found from large horizontal slab faces. A level that fits the bed (turned on the plate if needed) stays whole; one that does not gets cuts in X and Y, and a stack taller than the bed gets an extra cut."),
-    opt("floor_cut", "--floor-cut", "C", "Under (default): each piece carries its own floor slab and the storey below stays open on top, so lifting a floor shows the rooms below; pieces stand on their slab and print without supports. Top: the slab stays with the storey below as its ceiling."),
+    opt("floor_cut", "--floor-cut", "C", "Under the slab (under, default): each piece carries its own floor slab and the storey below stays open on top, so lifting a floor shows the rooms below; pieces stand on their slab. Beams under a slab stay with the storey below, as a ring across its top. Under the beams (beams): for frame models, the beams go with the floor above, so each storey ends in columns with nothing across their tops to support; the slab between the beams then starts a beam depth above the bed. Top: the slab stays with the storey below as its ceiling."),
     opt("slivers", "--slivers", "M", "Bodies that hang below a slab (beam drops, soffits) and end up in the piece under the cut, touching only the cut plane: printed upright they start in mid-air. Attach (default): moved to the piece above, or dropped when that piece would no longer fit the bed. Drop: removed. Keep: left loose. A warning says when there are any."),
     opt("plan_angle", "--plan-angle", "A", "Turns the model about the vertical axis before cutting, so cuts and the bed follow the building's own walls. Auto (default, empty): main wall direction, kept only if it does not need more pieces. Off or 0: off. A number: degrees counterclockwise. Floors and walls always stay level."),
     switch("no_rotate", "--no-rotate", true, "By default the model also turns 90 degrees in plan when that needs fewer pieces; this keeps it as it is.", ""),
@@ -300,13 +300,7 @@ impl Opts {
             "lay_down" => self.lay_down = boolean(key, v)?,
             "plate_labels" => self.plate_labels = boolean(key, v)?,
             "floors" => self.floors = num(key, v)?.max(0.0) as usize,
-            "floor_cut" => {
-                self.floor_cut_top = match t().as_str() {
-                    "under" => false,
-                    "top" => true,
-                    _ => return Err("floor_cut: under or top".into()),
-                }
-            }
+            "floor_cut" => self.floor_cut = crate::split::FloorCut::parse(&t())?,
             "slivers" => self.slivers = crate::sliver::SliverMode::parse(&t())?,
             "max_pieces" => self.max_pieces = num(key, v)?.max(0.0) as usize,
             "seed" => self.seed = num(key, v)?.max(0.0) as u64,
@@ -350,7 +344,7 @@ mod tests {
         let a = Opts::from_json(&serde_json::json!({"scale": 75, "floors": 1, "floor_cut": "top", "plan_angle": "auto", "slivers": "drop", "keep_interior": true})).unwrap();
         let b = Opts::from_json(&serde_json::json!({"scale": "75", "floors": "1", "floor_cut": "top", "slivers": "drop", "keep_interior": "true"})).unwrap();
         assert_eq!(format!("{a:?}"), format!("{b:?}"));
-        assert!(a.floor_cut_top && a.plan_angle.is_none() && a.scale == 75.0);
+        assert!(a.floor_cut == crate::split::FloorCut::Top && a.plan_angle.is_none() && a.scale == 75.0);
         assert!(Opts::from_json(&serde_json::json!({"nope": 1})).is_err());
     }
 

@@ -80,7 +80,7 @@ struct App {
     lay_down: bool,
     plate_labels: bool,
     floors: usize,
-    floor_cut_top: bool,
+    floor_cut: String,
     slivers: String,
     log: String,
     rx: Option<Receiver<Msg>>,
@@ -123,7 +123,7 @@ impl Default for App {
             lay_down: true,
             plate_labels: false,
             floors: 0,
-            floor_cut_top: false,
+            floor_cut: "under".into(),
             slivers: "attach".into(),
             log: "Pick a Revit STL (or drop it on this window), choose scale and bed, then run Check first to see piece counts per scale.\n".into(),
             rx: None,
@@ -158,7 +158,7 @@ impl App {
             "scale": self.scale, "vendor": self.vendor, "printer": self.printer, "bed": self.bed, "custom": self.custom,
             "units": self.units, "margin": self.margin, "threshold": self.threshold, "min_feature": self.min_feature,
             "keep_interior": self.keep_interior, "no_rotate": self.no_rotate, "plan_angle": self.plan_angle, "exploded": self.exploded, "labels": self.labels,
-            "threemf": self.threemf, "optimise_plates": self.optimise_plates, "lay_down": self.lay_down, "plate_labels": self.plate_labels, "floors": self.floors, "floor_cut_top": self.floor_cut_top, "slivers": self.slivers,
+            "threemf": self.threemf, "optimise_plates": self.optimise_plates, "lay_down": self.lay_down, "plate_labels": self.plate_labels, "floors": self.floors, "floor_cut": self.floor_cut, "slivers": self.slivers,
         })
     }
 
@@ -190,7 +190,7 @@ impl App {
         b("optimise_plates", &mut self.optimise_plates);
         b("lay_down", &mut self.lay_down);
         b("plate_labels", &mut self.plate_labels);
-        b("floor_cut_top", &mut self.floor_cut_top);
+        s("floor_cut", &mut self.floor_cut);
         if let Some(n) = v.get("floors").and_then(|x| x.as_u64()) {
             self.floors = (n as usize).min(3);
         }
@@ -245,7 +245,7 @@ impl App {
             "plan_angle": self.plan_angle.trim(), "keep_interior": self.keep_interior, "no_rotate": self.no_rotate,
             "dry_run": dry, "exploded": self.exploded, "labels": self.labels, "threemf": self.threemf,
             "optimise_plates": self.optimise_plates, "lay_down": self.lay_down, "plate_labels": self.plate_labels,
-            "floors": self.floors, "floor_cut": if self.floor_cut_top { "top" } else { "under" }, "slivers": self.slivers,
+            "floors": self.floors, "floor_cut": self.floor_cut, "slivers": self.slivers,
         }))?;
         let out = if self.output.trim().is_empty() {
             let stem = stl.file_stem().unwrap_or_default().to_string_lossy().to_string();
@@ -595,8 +595,9 @@ impl eframe::App for App {
                 }).response.on_hover_text(help("floors"));
                 ui.add_enabled_ui(self.floors > 0, |ui| {
                     ui.label("cut").on_hover_text(help("floor_cut")).on_disabled_hover_text(help("floor_cut"));
-                    ui.radio_value(&mut self.floor_cut_top, false, "under slab").on_hover_text(help("floor_cut")).on_disabled_hover_text(help("floor_cut"));
-                    ui.radio_value(&mut self.floor_cut_top, true, "on slab top").on_hover_text(help("floor_cut")).on_disabled_hover_text(help("floor_cut"));
+                    ui.radio_value(&mut self.floor_cut, "under".to_string(), "under slab").on_hover_text(help("floor_cut")).on_disabled_hover_text(help("floor_cut"));
+                    ui.radio_value(&mut self.floor_cut, "beams".to_string(), "under beams (frames)").on_hover_text(help("floor_cut")).on_disabled_hover_text(help("floor_cut"));
+                    ui.radio_value(&mut self.floor_cut, "top".to_string(), "on slab top").on_hover_text(help("floor_cut")).on_disabled_hover_text(help("floor_cut"));
                 });
                 ui.add_space(12.0);
                 ui.label("Floating slivers").on_hover_text(help("slivers"));

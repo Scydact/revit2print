@@ -206,8 +206,8 @@ pub(super) fn orient_and_scale(model: &mut Model, slabs_m: &Option<Vec<Slab>>, o
     let zcuts: Option<Vec<f64>> = slabs_m.as_ref().map(|sl| {
         let z0 = pv.iter().map(|p| p[2]).fold(f64::INFINITY, f64::min);
         let h = (pv.iter().map(|p| p[2]).fold(f64::NEG_INFINITY, f64::max) - z0) * s;
-        let slabs: Vec<Slab> = sl.iter().map(|x| Slab { under: x.under.map(|z| (z - z0) * s), top: (x.top - z0) * s }).collect();
-        floor_cuts(&slabs, h, 1000.0 / o.scale, o.floors, !o.floor_cut_top).0
+        let slabs: Vec<Slab> = sl.iter().map(|x| x.map(|z| (z - z0) * s)).collect();
+        floor_cuts(&slabs, h, 1000.0 / o.scale, o.floors, o.floor_cut).0
     });
     let turn = plan_turn(&pv, &f, &est, zcuts.as_deref(), o.plan_angle, [bx, by_cut, bz], s, o.no_rotate, log);
     rep.insert("plan_rotation".into(), turn.1);
@@ -306,19 +306,25 @@ pub(super) fn floor_levels(slabs_m: &Option<Vec<Slab>>, placed: &Placed, o: &Opt
     // floor mode: storey cuts in z (each storey stack taller than the bed gets extra z cuts)
     let fl = if let Some(sl) = &slabs_m {
         // metres -> model mm, relative to the base of the kept model
-        let slabs: Vec<Slab> = sl.iter().map(|x| Slab { under: x.under.map(|z| (z - base[2]) * s), top: (x.top - base[2]) * s }).collect();
-        let (fc, notes) = floor_cuts(&slabs, size[2], mpm, o.floors, !o.floor_cut_top);
+        let slabs: Vec<Slab> = sl.iter().map(|x| x.map(|z| (z - base[2]) * s)).collect();
+        let (fc, notes) = floor_cuts(&slabs, size[2], mpm, o.floors, o.floor_cut);
         for n in &notes {
             log(n);
         }
-        log(&format!("floors: {} slab(s) found (tops at [{}] mm); {} floor cut(s) {} slab {}, every {} storey(s)",
-            slabs.len(), slabs.iter().map(|s| format!("{:.1}", s.top)).collect::<Vec<_>>().join(", "), fc.len(),
-            if o.floor_cut_top { "on" } else { "under" }, if o.floor_cut_top { "tops" } else { "undersides" }, o.floors));
+        use crate::split::FloorCut;
+        let nb = slabs.iter().filter(|s| s.beams.is_some()).count();
+        let at = match o.floor_cut {
+            FloorCut::Top => "on slab tops".to_string(),
+            FloorCut::Under => "under slab undersides".to_string(),
+            FloorCut::Beams => format!("under the beams ({nb} slab(s) with beams under them; the others at their underside)"),
+        };
+        log(&format!("floors: {} slab(s) found (tops at [{}] mm); {} floor cut(s) {at}, every {} storey(s)",
+            slabs.len(), slabs.iter().map(|s| format!("{:.1}", s.top)).collect::<Vec<_>>().join(", "), fc.len(), o.floors));
         if fc.is_empty() {
             warn(rep, log, "no_floors", "floors: no floor levels found, splitting by bed size only");
         }
-        rep.insert("floors".into(), json!({"every": o.floors, "cut_at": if o.floor_cut_top { "slab top" } else { "slab underside" },
-            "slabs_mm": slabs.iter().map(|s| json!({"underside": s.under.map(r1), "top": r1(s.top)})).collect::<Vec<_>>(),
+        rep.insert("floors".into(), json!({"every": o.floors, "cut_at": match o.floor_cut { FloorCut::Top => "slab top", FloorCut::Under => "slab underside", FloorCut::Beams => "under the beams" },
+            "slabs_mm": slabs.iter().map(|s| json!({"underside": s.under.map(r1), "beams": s.beams.map(r1), "top": r1(s.top)})).collect::<Vec<_>>(),
             "floor_cuts_mm": fc.iter().map(|&z| r1(z)).collect::<Vec<_>>()}));
         Some(fc)
     } else {

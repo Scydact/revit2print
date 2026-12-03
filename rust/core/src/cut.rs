@@ -53,6 +53,34 @@ impl Sub {
         !c.is_empty() && c.values().all(|&n| n == 0)
     }
 
+    /// Area the open edges enclose (mm2): 0 for a closed mesh, tiny for hair-thin gaps that
+    /// slicers close when they load the file, larger for a real hole.
+    pub fn open_area(&self) -> f64 {
+        let mut c: HashMap<(u32, u32), i32> = HashMap::with_capacity(self.t.len() * 2);
+        for t in &self.t {
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                if a < b {
+                    *c.entry((a, b)).or_insert(0) += 1;
+                } else {
+                    *c.entry((b, a)).or_insert(0) -= 1;
+                }
+            }
+        }
+        // each loop of open edges as a polygon: half the summed cross products
+        let mut s = [0f64; 3];
+        for (&(a, b), &n) in &c {
+            if n == 0 {
+                continue;
+            }
+            let (p, q) = (self.v[a as usize], self.v[b as usize]);
+            let x = [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+            for k in 0..3 {
+                s[k] += n as f64 * x[k];
+            }
+        }
+        0.5 * (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt()
+    }
+
     /// Signed volume (meaningful for closed, consistently oriented meshes).
     pub fn volume(&self) -> f64 {
         self.t.iter().map(|t| {

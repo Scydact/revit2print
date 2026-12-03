@@ -61,7 +61,8 @@ pub(super) fn cut_pieces(model: Model, mn: &[[f64; 3]], mx: &[[f64; 3]], grid: &
                         if !mm.t.is_empty() {
                             if cap {
                                 v1 += mm.volume();
-                                nopen += !mm.is_closed() as usize;
+                                // hair-thin gaps (under 0.01 mm2 in all) are closed by slicers
+                                nopen += (!mm.is_closed() && mm.open_area() >= 0.01) as usize;
                             }
                             let tris: Vec<Tri> = mm.t.iter().map(|t| t.map(|v| mm.v[v as usize].map(|x| x as f32))).collect();
                             res.push((cell_id(idx), tris));
