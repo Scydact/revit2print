@@ -153,8 +153,15 @@ fn project_config(p: &Printer) -> String {
     s
 }
 
-/// Every plate in one Bambu Studio / OrcaSlicer project file.
-pub fn project_3mf(objs: &[Obj], n_plates: usize, printer: &Printer, title: &str) -> Vec<u8> {
+/// Most plates one project may hold: Bambu Studio 2.9 and OrcaSlicer 2.5 crash
+/// opening a file with more (out-of-range plate index; tested).
+pub const MAX_PLATES: usize = 36;
+
+/// Plates 1..=n_plates (obj.plate) in one Bambu Studio / OrcaSlicer project
+/// file, at most MAX_PLATES. `first` is the number shown for plate 1, so a
+/// project split over several files keeps the plate numbers of plates/.
+pub fn project_3mf(objs: &[Obj], n_plates: usize, first: usize, printer: &Printer, title: &str) -> Vec<u8> {
+    debug_assert!(n_plates <= MAX_PLATES);
     let g = printer.grid();
     let bed = [g[0], g[1], printer.height];
     let mut z = ZipWriter::default();
@@ -184,7 +191,7 @@ pub fn project_3mf(objs: &[Obj], n_plates: usize, printer: &Printer, title: &str
         let _ = writeln!(cfg, "  <object id=\"{obj_id}\">\n    <metadata key=\"name\" value=\"{name}\"/>\n    <metadata key=\"extruder\" value=\"1\"/>\n    <part id=\"{mesh_id}\" subtype=\"normal_part\">\n      <metadata key=\"name\" value=\"{name}\"/>\n      <metadata key=\"matrix\" value=\"1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1\"/>\n    </part>\n  </object>");
     }
     for p in 1..=n_plates {
-        let _ = writeln!(cfg, "  <plate>\n    <metadata key=\"plater_id\" value=\"{p}\"/>\n    <metadata key=\"plater_name\" value=\"Plate {p}\"/>\n    <metadata key=\"locked\" value=\"false\"/>");
+        let _ = writeln!(cfg, "  <plate>\n    <metadata key=\"plater_id\" value=\"{p}\"/>\n    <metadata key=\"plater_name\" value=\"Plate {}\"/>\n    <metadata key=\"locked\" value=\"false\"/>", first + p - 1);
         for (i, o) in objs.iter().enumerate() {
             if o.plate == p {
                 let _ = writeln!(cfg, "    <model_instance>\n      <metadata key=\"object_id\" value=\"{}\"/>\n      <metadata key=\"instance_id\" value=\"0\"/>\n    </model_instance>", 2 * (i + 1));
@@ -223,7 +230,7 @@ mod tests {
         assert_eq!(c["printer_settings_id"], "Bambu Lab P1S 0.4 nozzle");
         assert_eq!(c["print_settings_id"], "0.20mm Standard @BBL X1C");
         assert_eq!(c["printable_area"][2], "256x256");
-        let z = super::project_3mf(std::slice::from_ref(&o), 1, p, "t");
+        let z = super::project_3mf(std::slice::from_ref(&o), 1, 1, p, "t");
         let n = b"Metadata/project_settings.config";
         assert!(z.windows(n.len()).any(|w| w == n));
     }

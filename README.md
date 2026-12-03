@@ -45,7 +45,7 @@ remember your options (Reset settings brings back the defaults).
 | File | Use |
 |---|---|
 | `plates/plate_NN.stl`, `plates/plate_NN.3mf` | One bed each, pieces already laid out. The 3MF opens in any slicer |
-| `all_plates_orca_bambu.3mf` | Only with a real printer: every plate in one project that opens with that printer's settings in OrcaSlicer or Bambu Studio |
+| `all_plates_orca_bambu.3mf` | Only with a real printer: every plate in one project that opens with that printer's settings in OrcaSlicer or Bambu Studio. Over 36 plates (the most those slicers open) it is split: `all_plates_orca_bambu_01-36.3mf`, `_37-72`, ... |
 | `parts/PNN_xXyYzZ.stl` | Single pieces in assembled position (reprints, custom layouts) |
 | `assembly.png` | Plan and elevation: which piece goes where and on which plate |
 | `exploded.png` | The pieces pulled apart, one colour each |

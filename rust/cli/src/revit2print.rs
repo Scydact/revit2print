@@ -42,7 +42,8 @@ Options
   --threads N        worker threads (default all cores)
 
 Output folder: clean_full.stl, parts/*.stl, plates/plate_NN.stl + .3mf,
-all_plates_orca_bambu.3mf (printer only), assembly.png, exploded.png, report.json";
+all_plates_orca_bambu.3mf (printer only; over 36 plates split into
+all_plates_orca_bambu_01-36.3mf, _37-72, ..., the most Bambu Studio / Orca open), assembly.png, exploded.png, report.json";
 
 pub struct DirSink(pub PathBuf);
 

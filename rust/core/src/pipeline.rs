@@ -641,9 +641,24 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
         }
     }
     if let (true, Some(p)) = (o.threemf, prn) {
-        let all: Vec<crate::threemf::Obj> = plates.iter().enumerate().flat_map(|(pi, pl)| plate_objs(&parts, pl, pi + 1)).collect();
-        sink.put("all_plates_orca_bambu.3mf", crate::threemf::project_3mf(&all, plates.len(), p, input_name))?;
-        log(&format!("3MF: plates/plate_NN.3mf (any slicer) and all_plates_orca_bambu.3mf ({} plates, {} in OrcaSlicer / Bambu Studio)", plates.len(), p.model));
+        // slicers crash on projects with more than MAX_PLATES plates: split
+        let max = crate::threemf::MAX_PLATES;
+        let mut names = vec![];
+        for (ci, chunk) in plates.chunks(max).enumerate() {
+            let first = ci * max + 1;
+            let objs: Vec<crate::threemf::Obj> = chunk.iter().enumerate().flat_map(|(pi, pl)| plate_objs(&parts, pl, pi + 1)).collect();
+            let name = if plates.len() <= max {
+                "all_plates_orca_bambu.3mf".to_string()
+            } else {
+                format!("all_plates_orca_bambu_{:02}-{:02}.3mf", first, first + chunk.len() - 1)
+            };
+            sink.put(&name, crate::threemf::project_3mf(&objs, chunk.len(), first, p, input_name))?;
+            names.push(name);
+        }
+        log(&format!("3MF: plates/plate_NN.3mf (any slicer) and {} ({} plates, {} in OrcaSlicer / Bambu Studio)", names.join(", "), plates.len(), p.model));
+        if names.len() > 1 {
+            log(&format!("{} plates: split over {} project files, since Bambu Studio and OrcaSlicer crash on more than {max} plates in one", plates.len(), names.len()));
+        }
     } else if o.threemf {
         log("3MF: plates/plate_NN.3mf (any slicer); no all-plates project for a generic bed (choose a real printer for it)");
     }

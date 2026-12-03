@@ -105,7 +105,7 @@ if (!self.crossOriginIsolated && "serviceWorker" in navigator && self.isSecureCo
         <div><label class="chk"><input type="checkbox" id="lbl" checked> Label pieces</label>
           <span class="hint">Writes piece names (P01, P02...) on the exploded view.</span></div>
         <div><label class="chk"><input type="checkbox" id="tmf" checked> 3MF files</label>
-          <span class="hint">Adds plates/plate_NN.3mf (one per plate, any slicer). With a real printer also all_plates_orca_bambu.3mf: every plate in one project that opens with that printer's settings in OrcaSlicer or Bambu Studio.</span></div>
+          <span class="hint">Adds plates/plate_NN.3mf (one per plate, any slicer). With a real printer also all_plates_orca_bambu.3mf: every plate in one project that opens with that printer's settings in OrcaSlicer or Bambu Studio, split into files of 36 plates when there are more (those slicers crash above 36).</span></div>
       </div>
     </details>
     <div class="row">
@@ -251,7 +251,7 @@ function show(r, dry, root, preview, o) {
     runOpts = o;
     const u = URL.createObjectURL(new Blob([r.zip], { type: "application/zip" })); urls.push(u);
     $("dlrow").innerHTML = `<a class="btn" href="${u}" download="${root}.zip">Download ${root}.zip (${(r.zip.length / 1e6).toFixed(0)} MB)</a>
-      <span class="mode">plates/ (STL + 3MF) to print, all_plates_orca_bambu.3mf, parts/, clean_full.stl, assembly.png, exploded.png, report.json</span>
+      <span class="mode">plates/ (STL + 3MF) to print, all_plates_orca_bambu*.3mf, parts/, clean_full.stl, assembly.png, exploded.png, report.json</span>
       <p id="stale" class="hint err" style="display:none">Settings changed since this ZIP was made: press <b>2. Clean, scale and split</b> to update it.</p>`;
     $("imgs").innerHTML = "";
     for (const k of ["exploded.png", "assembly.png"]) if (r[k]) {

@@ -281,6 +281,9 @@ Rust only; the Python reference is not updated.
   18 x 28 mm cutter corner -> 238 x 256, origin x 18; printable height 250 (not 256). Tested.
 - Pieces are placed at the usable origin (+ margin) in plate STL/3MF and in the project 3MF.
   The plate grid uses the full printable_area size, as Orca does. Inferred from Orca source.
+- Bambu Studio 2.9.2 (segfault) and OrcaSlicer 2.5.3 (assert: plate index out of range) crash on a
+  project with more than 36 plates (Tested: 36 opens, 37 crashes). Over 36 plates the project is
+  written as all_plates_orca_bambu_01-36.3mf, _37-72, ...; plate names keep the global number.
 - all_plates_orca_bambu.3mf only for a real printer. Its project config names the machine,
   default process and default filament (fallback "Generic PLA @System"), plus nozzle,
   printable_area and printable_height in case the slicer lacks the preset. Generic beds
