@@ -373,6 +373,34 @@ all-plates file with a full config injected) and an edge-topology script. Refere
   Tested in the browser pane, desktop and 375 px: 16 tips all inside, no page scroll.
 - Later: group the options into clearer sections (user request, deferred).
 
+## Open edges where cut planes meet (2026-12-03)
+- User scale model (one connected body of touching elements), floor mode: 14 of 26 pieces not
+  closed; OrcaSlicer 2.5.3 --info: e.g. 136 and 58 open edges. Input itself manifold. Tested.
+- Causes, all on the line where a floor cut meets the earlier y cut's cap:
+  1. earcut drops outline points collinear with their neighbours, so a cap triangle spans an
+     edge that the faces beside it split there (coincident slab underside / beam top, each
+     triangulated differently): T-junctions. Fix: heal_t_junctions after capping splits an
+     unmatched on-plane edge at the unmatched on-plane vertices lying on it.
+  2. Two points at the same spot on the plane (an original vertex and a crossing point):
+     zero-length edges never pair. Fix: weld_on_plane (1e-7 mm) on faces and cap segments.
+  3. Cap triangles were faced by the sign of their own area; for a sub-micron sliver that is
+     noise, so one came out reversed. Fix: earcut winds a polygon's triangles alike; the
+     facing is read from its largest triangle.
+- Result: 0 of 26 pieces open, all 26 parts manifold in Orca. Tested.
+
+## Queue (user requests, 2026-12-03)
+1. Plate optimisation option: fit as many pieces of similar height on one plate as
+   possible, rotating them when needed. Rotations must be structurally sound and minimise
+   supports (hanging roofs, overhangs, vertical diagonals): research first.
+2. Piece labels on the plate: the part name printed beside each piece on the bed, one layer
+   of text, 3MF only (pieces may be too small to emboss). Goes with item 1 (several labelled
+   parts per plate).
+3. Plan rotation at any angle (today: 0 or 90 deg) for the fewest pieces and best fit, about
+   Z only so floors and walls stay level for assembly. Goal: printer throughput and easy
+   assembly. Reuse kakudai's orient crate (dominant_z_rotation, min_area_rect) once it is
+   committed there; on hold until then.
+4. Group the web options into clearer sections (deferred).
+
 ## tools/ caveat (now `_archive/debug_tools` and `python/tools`)
 Debug helpers from this session, not polished: some hardcode the reference model's
 bounding box (render_views.py) or expect lab.npy/score.npy from older runs

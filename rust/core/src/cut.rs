@@ -170,6 +170,9 @@ impl Sub {
             }
         }
         if cap {
+            weld_on_plane(&mut out, &mut seg, &remap, &d);
+        }
+        if cap {
             // edges between original vertices lying on the plane: a cap edge wherever
             // the kept faces leave such an edge open (faces on the plane were dropped,
             // or the face across it went to the other side)
@@ -201,8 +204,126 @@ impl Sub {
         }
         if cap && !seg.is_empty() {
             st.open_loops += add_caps(&mut out, &seg, ax, -sign);
+            heal_t_junctions(&mut out, &remap, &d, ax);
         }
         out
+    }
+}
+
+/// Points on the cut plane at the same spot (an original vertex and a crossing point, or
+/// crossing points of two edges through one vertex of an earlier cap) become one vertex;
+/// otherwise zero-length edges between them never pair up. Faces that collapse are dropped.
+fn weld_on_plane(out: &mut Sub, seg: &mut Vec<(u32, u32)>, remap: &[u32], d: &[f64]) {
+    let mut on = vec![true; out.v.len()];
+    for (i, &r) in remap.iter().enumerate() {
+        if r != u32::MAX && d[i] != 0.0 {
+            on[r as usize] = false;
+        }
+    }
+    let q = |x: f64| (x * 1e7).round() as i64; // 1e-7 mm
+    let mut first: HashMap<[i64; 3], u32> = HashMap::new();
+    let mut to: Vec<u32> = (0..out.v.len() as u32).collect();
+    let mut any = false;
+    for i in 0..out.v.len() {
+        if on[i] {
+            let k = out.v[i].map(q);
+            let e = *first.entry(k).or_insert(i as u32);
+            if e != i as u32 {
+                to[i] = e;
+                any = true;
+            }
+        }
+    }
+    if any {
+        for t in out.t.iter_mut() {
+            *t = t.map(|v| to[v as usize]);
+        }
+        out.t.retain(|t| t[0] != t[1] && t[1] != t[2] && t[2] != t[0]);
+        for e in seg.iter_mut() {
+            *e = (to[e.0 as usize], to[e.1 as usize]);
+        }
+        seg.retain(|e| e.0 != e.1);
+    }
+}
+
+/// T-junctions on the cut plane. The cap triangulation (earcut) drops outline points that
+/// are collinear with their neighbours, so a cap triangle can span an edge that the faces
+/// next to it split at those points: open edges. It happens where an earlier cut's cap
+/// meets this plane along a line with extra vertices (touching Revit elements, e.g. a slab
+/// underside on a beam top). A cap or face edge on the plane that is unmatched and has
+/// other unmatched on-plane vertices lying on it is split at those vertices.
+fn heal_t_junctions(out: &mut Sub, remap: &[u32], d: &[f64], ax: usize) {
+    // on the plane: original vertices with d == 0 and every crossing point
+    let mut on = vec![true; out.v.len()];
+    for (i, &r) in remap.iter().enumerate() {
+        if r != u32::MAX && d[i] != 0.0 {
+            on[r as usize] = false;
+        }
+    }
+    let (u, w) = ((ax + 1) % 3, (ax + 2) % 3);
+    for _ in 0..4 {
+        let mut cnt: HashMap<(u32, u32), i32> = HashMap::new();
+        for t in &out.t {
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                if on[a as usize] && on[b as usize] {
+                    if a < b { *cnt.entry((a, b)).or_insert(0) += 1 } else { *cnt.entry((b, a)).or_insert(0) -= 1 }
+                }
+            }
+        }
+        let open: Vec<(u32, u32)> = cnt.iter().filter(|(_, n)| **n != 0).map(|(&(a, b), &n)| if n > 0 { (a, b) } else { (b, a) }).collect();
+        if open.is_empty() {
+            return;
+        }
+        let mut ends: Vec<u32> = open.iter().flat_map(|&(a, b)| [a, b]).collect();
+        ends.sort_unstable();
+        ends.dedup();
+        // each over-used directed edge a -> b: the unmatched vertices strictly inside it
+        let mut split: HashMap<(u32, u32), Vec<u32>> = HashMap::new();
+        for &(a, b) in &open {
+            let (pa, pb) = (out.v[a as usize], out.v[b as usize]);
+            let (dx, dy) = (pb[u] - pa[u], pb[w] - pa[w]);
+            let l2 = dx * dx + dy * dy;
+            if l2 < 1e-18 {
+                continue;
+            }
+            let mut mid: Vec<(f64, u32)> = ends.iter().copied().filter(|&m| m != a && m != b).filter_map(|m| {
+                let pm = out.v[m as usize];
+                let (ex, ey) = (pm[u] - pa[u], pm[w] - pa[w]);
+                let t = (ex * dx + ey * dy) / l2;
+                let off = (ex * dy - ey * dx).abs() / l2.sqrt();
+                (t > 1e-9 && t < 1.0 - 1e-9 && off < 1e-6).then_some((t, m))
+            }).collect();
+            if !mid.is_empty() {
+                mid.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap());
+                split.insert((a, b), mid.into_iter().map(|x| x.1).collect());
+            }
+        }
+        if split.is_empty() {
+            return;
+        }
+        let mut done = 0;
+        let mut add: Vec<[u32; 3]> = vec![];
+        for t in out.t.iter_mut() {
+            for k in 0..3 {
+                let (a, b, c) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
+                if split.get(&(a, b)).is_some_and(|m| !m.contains(&c)) {
+                    let m = split.remove(&(a, b)).unwrap();
+                    // a, m1, .., mn, b fanned from c
+                    let chain: Vec<u32> = std::iter::once(a).chain(m).chain(std::iter::once(b)).collect();
+                    *t = [chain[0], chain[1], c];
+                    for p in chain[1..].windows(2) {
+                        add.push([p[0], p[1], c]);
+                    }
+                    done += 1;
+                    break;
+                }
+            }
+        }
+        out.t.extend(add);
+        out.t.retain(|t| t[0] != t[1] && t[1] != t[2] && t[2] != t[0]);
+        if done == 0 {
+            return;
+        }
     }
 }
 
@@ -333,11 +454,15 @@ fn add_caps(out: &mut Sub, seg: &[(u32, u32)], ax: usize, dir: f64) -> usize {
             }
         }
         let Ok(tris) = earcutr::earcut(&flat, &hole_idx, 2) else { continue };
+        // earcut gives every triangle of a polygon the same winding: read it from the
+        // largest one (the sign of a sliver's area is rounding noise) and face all up
+        let cr = |t: &[usize]| {
+            let (pa, pb, pc) = ([flat[2 * t[0]], flat[2 * t[0] + 1]], [flat[2 * t[1]], flat[2 * t[1] + 1]], [flat[2 * t[2]], flat[2 * t[2] + 1]]);
+            (pb[0] - pa[0]) * (pc[1] - pa[1]) - (pb[1] - pa[1]) * (pc[0] - pa[0])
+        };
+        let flip = tris.chunks_exact(3).map(cr).max_by(|x, y| x.abs().partial_cmp(&y.abs()).unwrap()).is_some_and(|c| c < 0.0);
         for t in tris.chunks_exact(3) {
-            let (a, b, c) = (t[0], t[1], t[2]);
-            let (pa, pb, pc) = ([flat[2 * a], flat[2 * a + 1]], [flat[2 * b], flat[2 * b + 1]], [flat[2 * c], flat[2 * c + 1]]);
-            let cr = (pb[0] - pa[0]) * (pc[1] - pa[1]) - (pb[1] - pa[1]) * (pc[0] - pa[0]);
-            let tri = if cr >= 0.0 { [ids[a], ids[b], ids[c]] } else { [ids[a], ids[c], ids[b]] };
+            let tri = if flip { [ids[t[0]], ids[t[2]], ids[t[1]]] } else { [ids[t[0]], ids[t[1]], ids[t[2]]] };
             push_tri(out, tri);
         }
     }
@@ -386,6 +511,44 @@ mod tests {
         assert!(p.is_watertight());
         assert!((volume(&p) - 0.5 * 0.75 * 0.6).abs() < 1e-9);
         assert_eq!(st.open_loops, 0);
+    }
+
+    fn net_open(s: &Sub) -> usize {
+        let mut c: HashMap<(u32, u32), i32> = HashMap::new();
+        for t in &s.t {
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                if a < b { *c.entry((a, b)).or_insert(0) += 1 } else { *c.entry((b, a)).or_insert(0) -= 1 }
+            }
+        }
+        c.values().filter(|n| **n != 0).count()
+    }
+
+    #[test]
+    fn t_junction_on_plane_is_split() {
+        // on z = 0: A-B is one edge of face F1 but split at M by F2, F3 (the cap of a cut
+        // whose triangulation dropped M as collinear); a flat diamond A C B D, closed by an
+        // under sheet without M.
+        let v = vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [1.0, 1.0, 0.0], [1.0, -1.0, 0.0], [1.0, 0.0, 0.0]];
+        let (a, b, c, d, m) = (0u32, 1, 2, 3, 4);
+        let mut s = Sub { v, t: vec![[a, b, c], [m, a, d], [b, m, d]] };
+        s.t.extend([[a, c, b], [a, b, d]]);
+        assert!(net_open(&s) > 0);
+        let remap = vec![u32::MAX; 0];
+        heal_t_junctions(&mut s, &remap, &[], 2);
+        assert_eq!(net_open(&s), 0, "{:?}", s.t);
+    }
+
+    #[test]
+    fn duplicate_points_on_plane_are_welded() {
+        // two faces meeting at M, but one uses a second vertex M2 at the same spot
+        let v = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.5, 1.0, 0.0], [0.5, -1.0, 0.0]];
+        let mut s = Sub { v, t: vec![[0, 1, 3], [2, 0, 4], [0, 3, 1], [0, 4, 2]] };
+        let before = net_open(&s);
+        let mut seg = vec![(0u32, 2u32)];
+        weld_on_plane(&mut s, &mut seg, &[], &[]);
+        assert!(before > 0);
+        assert_eq!(seg, vec![(0, 1)]);
+        assert!(s.t.iter().all(|t| !t.contains(&2)));
     }
 
     #[test]
