@@ -231,6 +231,32 @@ impl Prepared {
     }
 }
 
+/// Intervals along axis `ax` for the cut planner: one per element (weight `w`), plus, for an
+/// element longer than the bed `b` (a whole building exported as one solid, a scale model),
+/// one per triangle with the element's weight shared among them. Every cut crosses such an
+/// element, so its triangles steer the cut to where its section is smallest (between two
+/// towers rather than through one); crossing fewer elements still comes first.
+#[allow(clippy::too_many_arguments)]
+fn cut_intervals(p: &[[f64; 3]], f: &[[u32; 3]], est: &[usize], mn: &[[f64; 3]], mx: &[[f64; 3]], w: &[f64], ax: usize, b: f64) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    let mut lo: Vec<f64> = mn.iter().map(|v| v[ax]).collect();
+    let mut hi: Vec<f64> = mx.iter().map(|v| v[ax]).collect();
+    let mut ww = w.to_vec();
+    for e in 0..mn.len() {
+        if mx[e][ax] - mn[e][ax] <= b {
+            continue;
+        }
+        let tris = &f[est[e]..est[e + 1]];
+        let share = w[e] / tris.len().max(1) as f64;
+        for t in tris {
+            let v = t.map(|i| p[i as usize][ax]);
+            lo.push(v[0].min(v[1]).min(v[2]));
+            hi.push(v[0].max(v[1]).max(v[2]));
+            ww.push(share);
+        }
+    }
+    (lo, hi, ww)
+}
+
 /// Pieces and plates a layout would need, without cutting: the model (metres) turned by
 /// `deg` in plan, scaled, given the same 90 degree choice and cut planning as the real run
 /// (floor cuts left out), each cell's footprint taken from the bounds of the triangles in
@@ -291,8 +317,8 @@ fn layout_estimate(pv: &[[f64; 3]], f: &[[u32; 3]], est: &[usize], zcuts: Option
             }
             return e;
         }
-        let (l, h): (Vec<f64>, Vec<f64>) = (mn.iter().map(|v| v[ax]).collect(), mx.iter().map(|v| v[ax]).collect());
-        let (c, _) = plan_cuts(&l, &h, size[ax], bed[ax], &w);
+        let (l, h, ww) = cut_intervals(&q, f, est, &mn, &mx, &w, ax, bed[ax]);
+        let (c, _) = plan_cuts(&l, &h, size[ax], bed[ax], &ww);
         let mut e = vec![0.0];
         e.extend(c);
         e.push(size[ax]);
@@ -700,8 +726,7 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
     let mut cuts: Vec<Vec<f64>> = vec![];
     let mut cuts_j = Map::new();
     for (ax, bm, name) in [(0, bx, "x"), (1, by_cut, "y"), (2, bz, "z")] {
-        let lo: Vec<f64> = mn.iter().map(|v| v[ax]).collect();
-        let hi: Vec<f64> = mx.iter().map(|v| v[ax]).collect();
+        let (lo, hi, w) = cut_intervals(&pv, &f, &est, &mn, &mx, &w, ax, bm);
         let (c, cost) = match (&fl, ax) {
             (Some(fc), 2) => {
                 // floor cuts, plus the fewest-crossing cuts inside any stack taller than the bed

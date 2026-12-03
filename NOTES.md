@@ -449,6 +449,18 @@ Design (core/src/plates.rs), option --optimise-plates (off by default):
   model 26/26 (26 plates), reference 1:75 optimised 12/12 (11 plates vs 10), 1:75 floors
   optimised 40/40 (24 plates vs 20). OrcaSlicer: label objects 0.2 mm, manifold.
 
+## Cuts through a model exported as one solid (2026-12-03)
+- User report on the 1:200 scale model, floor mode: levels "also divided". The file is one
+  connected solid (elements 1), so the planner, which avoids cutting elements, saw one element
+  everywhere and cut at the even split, y = 140 mm, just inside one tower (a sliver of it went
+  with the other piece). A level is 174 x 280 mm, larger than the P1S usable bed, so one split
+  per level is needed. (Their earlier run predated scale-model detection, so no floors at all.)
+- Fix: cut_intervals adds, for an element longer than the bed along the axis, one interval per
+  triangle carrying a share of its weight, so the cut seeks the smallest section. Tested: the
+  cut moves to y = 170 (crossing count 828 -> 462 triangles), through the beams bridging the
+  two towers; 13 levels x 2 towers = 26 pieces, now on 20 plates (was 26). Reference model:
+  same pieces and plates in 6 runs, 0 open pieces.
+
 ## Queue (user requests, 2026-12-03)
 1. Plate optimisation: done (see "Plate optimisation" above). Possible next steps: score poses
    by support volume (area x height) instead of area; check against a slicer; part strength
