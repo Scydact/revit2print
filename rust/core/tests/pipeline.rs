@@ -390,9 +390,9 @@ fn floating_slivers() {
     assert_eq!(low["slivers"]["dropped"], 1);
 }
 
-/// Floor cuts on a frame (slabs with beams under them, columns between): under the slab by
-/// default, so the beams stay with the storey below; under the beams on request, so each
-/// storey ends in columns with nothing across their tops.
+/// Floor cuts on a frame (slabs with beams under them, columns between): under the slab,
+/// the beams stay with the storey below; under the beams (the default), each storey ends in
+/// columns with nothing across their tops.
 #[test]
 fn floor_cut_under_the_beams() {
     use r2p_core::split::FloorCut;
@@ -438,6 +438,7 @@ fn floor_cut_under_the_beams() {
     // beam bottoms 3 mm lower, cut a hair below them
     let b = cuts(FloorCut::Beams);
     assert!(near(&b, &[27.0, 57.0, 87.0]), "{b:?}");
+    assert_eq!(Opts::default().floor_cut, FloorCut::Beams);
     // auto: a full slab over three beams is mostly slab underside, not a frame: under the slab
     let a = cuts(FloorCut::Auto);
     assert!(near(&a, &u), "{a:?}");
@@ -474,8 +475,7 @@ fn floor_cut_auto_finds_a_frame() {
             }
         }
     }
-    let o = Opts { scale: 100.0, floors: 1, keep_interior: true, dry_run: true, ..Default::default() };
-    assert_eq!(o.floor_cut, FloorCut::Auto);
+    let o = Opts { scale: 100.0, floors: 1, keep_interior: true, dry_run: true, floor_cut: FloorCut::Auto, ..Default::default() };
     let rep = pipeline::run(m, "frame.stl", &o, &mut Mem::default(), &mut |_| {}).unwrap();
     let c: Vec<f64> = rep["floors"]["floor_cuts_mm"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
     // the model starts at the ground beams' bottom: slab undersides at 34, 64, 94 mm (1:100),

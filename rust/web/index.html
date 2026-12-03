@@ -138,7 +138,7 @@
       <div class="fields">
         <label>Split by floor<select id="floors"><option value="0">off</option><option value="1">every floor</option><option value="2">every 2 floors</option><option value="3">every 3 floors</option></select>
           <span class="hint" data-opt="floors"></span></label>
-        <label>Floor cut<select id="fcut" disabled><option value="auto">auto (beams of a frame go up)</option><option value="under">under each slab</option><option value="beams">under the beams (frames)</option><option value="top">on slab tops</option></select>
+        <label>Floor cut<select id="fcut" disabled><option value="beams">under the beams</option><option value="auto">auto (beams of a frame go up)</option><option value="under">under each slab</option><option value="top">on slab tops</option></select>
           <span class="hint" data-opt="floor_cut"></span></label>
         <label>Floating slivers<select id="sliv"><option value="attach">attach to the piece above</option><option value="drop">drop</option><option value="keep">keep, loose</option></select>
           <span class="hint" data-opt="slivers"></span></label>
@@ -479,7 +479,7 @@ function show(r, dry, root, preview, o) {
     <tr><th>Plan rotation</th><td>${planText(rep.plan_rotation)}</td></tr>
     <tr><th>Bed</th><td>${rep.printer ? esc(rep.printer) + ", usable " : "generic "}${(rep.bed_mm || []).join(" x ")} mm</td></tr>
     <tr><th>Elements kept</th><td>${rep.clean.elements_out} of ${rep.clean.elements_in} (${rep.clean.stairs_kept} stairs, ${rep.clean.thin_dropped} too thin)</td></tr>
-    <tr><th>Pieces</th><td><b>${dry ? rep.pieces : `${rep.parts.length} on ${rep.plates} plate(s)`}</b>${rep.packing && rep.packing.used === "outline" ? ` (packed by outline: ${rep.packing.by_boxes - rep.packing.by_outline} plate(s) fewer than by boxes)` : ""}${rep.plate_optimisation ? `; optimised: ${rep.plate_optimisation.pieces_turned} turned, supports ${rep.plate_optimisation.support_cm2_upright} cm<sup>2</sup> upright, ${rep.plate_optimisation.support_cm2_printed} cm<sup>2</sup> as printed${rep.plate_optimisation.plates_all_upright !== rep.plate_optimisation.plates ? `; all upright: ${rep.plate_optimisation.plates_all_upright} plates` : ""}` : ""}</td></tr>
+    <tr><th>Pieces</th><td><b>${dry ? rep.pieces : `${rep.parts.length} on ${rep.plates} plate(s)`}</b>${rep.packing && rep.packing.used !== "boxes" ? ` (packed by ${esc(rep.packing.used)}; by boxes: ${rep.packing.by_boxes} plates)` : ""}${rep.plate_optimisation ? `; optimised: ${rep.plate_optimisation.pieces_turned} turned, supports ${rep.plate_optimisation.support_cm2_upright} cm<sup>2</sup> upright, ${rep.plate_optimisation.support_cm2_printed} cm<sup>2</sup> as printed${rep.plate_optimisation.plates_all_upright !== rep.plate_optimisation.plates ? `; all upright: ${rep.plate_optimisation.plates_all_upright} plates` : ""}` : ""}</td></tr>
     <tr><th>Cuts, mm</th><td>${cuts}</td></tr>${rep.floors ? `
     <tr><th>Floors</th><td>${rep.floors.slabs_mm.length} slab(s) found; floor cuts at ${rep.floors.floor_cuts_mm.length ? rep.floors.floor_cuts_mm.join(", ") : "none"} mm (${rep.floors.cut_at})${rep.whole_levels ? `; ${rep.whole_levels.length} of ${rep.floors.floor_cuts_mm.length + 1} levels print whole${rep.whole_levels.some((w) => w.turn_deg) ? " (some turned on the plate)" : ""}` : ""}</td></tr>` : ""}</table>
     ${(rep.warnings || []).map((w) => `<p class="hint err">${esc(w.message)}</p>`).join("")}

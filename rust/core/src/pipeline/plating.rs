@@ -163,11 +163,29 @@ pub(super) fn plates(parts: &mut [Part], piece_tris: &[Vec<Tri>], grid: &Grid, o
             }
             (it, b.1[2])
         }).collect();
-        let nested = crate::pack::outline(&items, bx, by, crate::pack::GAP);
-        log(&format!("plate packing: {} plates by outline, {} by boxes", nested.len(), plates.len()));
-        rep.insert("packing".into(), json!({"by_outline": nested.len(), "by_boxes": plates.len(),
-            "used": if nested.len() < plates.len() { "outline" } else { "boxes" }}));
-        if nested.len() < plates.len() {
+        // tallest first; and in piece order (first plate with room, or only the newest plate)
+        // so consecutive pieces share plates. Fewest plates wins, then fewest gaps in the
+        // piece numbers on a plate; plate optimisation keeps its order (similar heights)
+        use crate::pack::Order;
+        let orders: &[Order] = if o.optimise_plates { &[Order::Tallest] } else { &[Order::Tallest, Order::InOrder, Order::Sequential] };
+        let packs = crate::pack::outline_orders(&items, bx, by, crate::pack::GAP, orders);
+        let gaps = |p: &[Vec<usize>]| crate::pack::number_gaps(p);
+        let ids = |p: &Vec<Vec<(usize, f64, f64, u8)>>| p.iter().map(|pl| pl.iter().map(|x| x.0).collect()).collect::<Vec<Vec<usize>>>();
+        let boxes: Vec<Vec<usize>> = plates.iter().map(|pl| pl.iter().map(|x| x.piece).collect()).collect();
+        // candidates: (plates, gaps, which); boxes first so a tie keeps them
+        let mut cand = vec![(plates.len(), gaps(&boxes), usize::MAX)];
+        for (k, p) in packs.iter().enumerate() {
+            cand.push((p.len(), gaps(&ids(p)), k));
+        }
+        let pick = cand.iter().min_by_key(|c| (c.0, c.1)).unwrap().2;
+        let name = |k: usize| if k == usize::MAX { "boxes" } else { match orders[k] { Order::Tallest => "outline", Order::InOrder => "outline, in piece order", Order::Sequential => "outline, piece runs" } };
+        log(&format!("plate packing: {} plates by boxes, {} by outline{}; used: {} ({} gaps in piece numbers on plates)", plates.len(), packs[0].len(),
+            packs.iter().skip(1).zip(orders.iter().skip(1)).map(|(p, o)| format!(", {} {}", p.len(), if *o == Order::InOrder { "in piece order" } else { "as piece runs" })).collect::<String>(),
+            name(pick), cand.iter().find(|c| c.2 == pick).unwrap().1));
+        rep.insert("packing".into(), json!({"by_outline": packs[0].len(), "by_boxes": plates.len(), "used": name(pick)}));
+        let in_order = pick != usize::MAX;
+        let nested = if in_order { packs.into_iter().nth(pick).unwrap() } else { vec![] };
+        if in_order {
             let mut new_plates = vec![];
             for pl in &nested {
                 let mut v = vec![];
@@ -195,5 +213,11 @@ pub(super) fn plates(parts: &mut [Part], piece_tris: &[Vec<Tri>], grid: &Grid, o
             plates = new_plates;
         }
     }
+    // plates in piece order: each plate's pieces ascending, plates by their lowest piece, so
+    // plate 1 carries P01 and the numbers rise together (packing itself is unchanged)
+    for pl in plates.iter_mut() {
+        pl.sort_by_key(|pc| pc.piece);
+    }
+    plates.sort_by_key(|pl| pl.first().map_or(usize::MAX, |pc| pc.piece));
     Layout { print_tris, print_box, labels, item, plates }
 }

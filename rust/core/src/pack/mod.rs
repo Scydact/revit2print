@@ -12,7 +12,7 @@ mod outline;
 mod shelf;
 
 pub use height::by_height;
-pub use outline::{outline, quarter, shadow, CELL};
+pub use outline::{number_gaps, outline, outline_orders, quarter, shadow, Order, CELL};
 pub use shelf::shelf;
 
 /// Gap between pieces on a plate, mm.

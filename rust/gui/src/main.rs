@@ -123,7 +123,7 @@ impl Default for App {
             lay_down: true,
             plate_labels: false,
             floors: 0,
-            floor_cut: "auto".into(),
+            floor_cut: "beams".into(),
             slivers: "attach".into(),
             log: "Pick a Revit STL (or drop it on this window), choose scale and bed, then run Check first to see piece counts per scale.\n".into(),
             rx: None,
@@ -595,9 +595,9 @@ impl eframe::App for App {
                 }).response.on_hover_text(help("floors"));
                 ui.add_enabled_ui(self.floors > 0, |ui| {
                     ui.label("cut").on_hover_text(help("floor_cut")).on_disabled_hover_text(help("floor_cut"));
+                    ui.radio_value(&mut self.floor_cut, "beams".to_string(), "under beams").on_hover_text(help("floor_cut")).on_disabled_hover_text(help("floor_cut"));
                     ui.radio_value(&mut self.floor_cut, "auto".to_string(), "auto").on_hover_text(help("floor_cut")).on_disabled_hover_text(help("floor_cut"));
                     ui.radio_value(&mut self.floor_cut, "under".to_string(), "under slab").on_hover_text(help("floor_cut")).on_disabled_hover_text(help("floor_cut"));
-                    ui.radio_value(&mut self.floor_cut, "beams".to_string(), "under beams (frames)").on_hover_text(help("floor_cut")).on_disabled_hover_text(help("floor_cut"));
                     ui.radio_value(&mut self.floor_cut, "top".to_string(), "on slab top").on_hover_text(help("floor_cut")).on_disabled_hover_text(help("floor_cut"));
                 });
                 ui.add_space(12.0);

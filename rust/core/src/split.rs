@@ -105,14 +105,14 @@ impl Slab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum FloorCut {
     /// per slab, under the beams when that leaves less overhang (frames), else under the slab
-    #[default]
     Auto,
     /// at slab undersides: beams under a slab stay with the storey below
     Under,
     /// under the beams below each slab (else its underside): a piece carries its floor
     /// with its beams; the storey below ends in columns, nothing across its top. For frame
     /// models; on masonry models lintels and window heads read as beams (Tested: more
-    /// overhangs on the reference model), so not the default
+    /// overhangs on the reference model). The default, at the user's request (2026-12-03)
+    #[default]
     Beams,
     /// at slab tops: the slab is the ceiling of the storey below
     Top,

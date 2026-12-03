@@ -132,47 +132,75 @@ impl Plate {
     }
 }
 
-/// Plates for items (triangles with min corner at the origin, print height): tallest
-/// first, each on the first plate where one of its quarter turns has room, lowest then
-/// leftmost. Returns per plate (item, x mm, y mm, quarter turns); positions are for the
-/// item turned by `quarter`. `gap` mm between items.
-pub fn outline(items: &[(Vec<Tri>, f64)], bx: f64, by: f64, gap: f64) -> Vec<Vec<(usize, f64, f64, u8)>> {
+/// Item order for `outline`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Order {
+    /// tallest first, then biggest shadow; each item on the first plate with room
+    Tallest,
+    /// item order; each item on the first plate with room (small late items fill gaps early)
+    InOrder,
+    /// item order; each item on the newest plate or a new one, so plates hold runs of
+    /// consecutive items
+    Sequential,
+}
+
+/// Plates for items (triangles with min corner at the origin, print height), in `order`:
+/// lowest then leftmost spot where one of the item's quarter turns has room. Returns per
+/// plate (item, x mm, y mm, quarter turns); positions are for the item turned by `quarter`.
+/// `gap` mm between items.
+pub fn outline(items: &[(Vec<Tri>, f64)], bx: f64, by: f64, gap: f64, order: Order) -> Vec<Vec<(usize, f64, f64, u8)>> {
+    outline_orders(items, bx, by, gap, &[order]).pop().unwrap()
+}
+
+/// `outline` for several orders, the shadows made once.
+pub fn outline_orders(items: &[(Vec<Tri>, f64)], bx: f64, by: f64, gap: f64, orders: &[Order]) -> Vec<Vec<Vec<(usize, f64, f64, u8)>>> {
     let (w, h) = ((bx / CELL).floor() as usize, (by / CELL).floor() as usize);
     let g = (gap / CELL).ceil() as usize;
     use rayon::prelude::*;
     let shapes: Vec<Vec<(usize, usize, Vec<Vec<u64>>)>> = items.par_iter().map(|(t, _)| (0..4u8).map(|k| shadow(&quarter(t, k))).collect()).collect();
     let area = |i: usize| shapes[i][0].2.iter().flatten().map(|b| b.count_ones() as usize).sum::<usize>();
-    let mut order: Vec<usize> = (0..items.len()).collect();
-    order.sort_by(|&a, &b| items[b].1.partial_cmp(&items[a].1).unwrap().then(area(b).cmp(&area(a))));
-    let mut plates: Vec<(Plate, Vec<(usize, f64, f64, u8)>)> = vec![];
-    for i in order {
-        let mut done = false;
-        for (pl, list) in plates.iter_mut() {
-            let best = (0..4u8).filter_map(|k| pl.find(&shapes[i][k as usize]).map(|(x, y)| (y, x, k))).min();
-            if let Some((y, x, k)) = best {
-                pl.put(&shapes[i][k as usize], x, y, g);
-                list.push((i, x as f64 * CELL, y as f64 * CELL, k));
-                done = true;
-                break;
-            }
+    orders.iter().map(|&ord| {
+        let mut order: Vec<usize> = (0..items.len()).collect();
+        if ord == Order::Tallest {
+            order.sort_by(|&a, &b| items[b].1.partial_cmp(&items[a].1).unwrap().then(area(b).cmp(&area(a))));
         }
-        if !done {
-            let mut pl = Plate::new(w, h);
-            let best = (0..4u8).filter_map(|k| pl.find(&shapes[i][k as usize]).map(|(x, y)| (y, x, k))).min();
-            // an item too big for the bed either way still gets its own plate
-            let (y, x, k) = best.unwrap_or((0, 0, 0));
-            if best.is_some() {
-                pl.put(&shapes[i][k as usize], x, y, g);
-            } else {
-                // too big for the bed either way: it gets the plate to itself
-                for row in pl.rows.iter_mut() {
-                    row.iter_mut().for_each(|b| *b = u64::MAX);
+        let mut plates: Vec<(Plate, Vec<(usize, f64, f64, u8)>)> = vec![];
+        for i in order {
+            let mut done = false;
+            let skip = if ord == Order::Sequential { plates.len().saturating_sub(1) } else { 0 };
+            for (pl, list) in plates.iter_mut().skip(skip) {
+                let best = (0..4u8).filter_map(|k| pl.find(&shapes[i][k as usize]).map(|(x, y)| (y, x, k))).min();
+                if let Some((y, x, k)) = best {
+                    pl.put(&shapes[i][k as usize], x, y, g);
+                    list.push((i, x as f64 * CELL, y as f64 * CELL, k));
+                    done = true;
+                    break;
                 }
             }
-            plates.push((pl, vec![(i, x as f64 * CELL, y as f64 * CELL, k)]));
+            if !done {
+                let mut pl = Plate::new(w, h);
+                let best = (0..4u8).filter_map(|k| pl.find(&shapes[i][k as usize]).map(|(x, y)| (y, x, k))).min();
+                // an item too big for the bed either way still gets its own plate
+                let (y, x, k) = best.unwrap_or((0, 0, 0));
+                if best.is_some() {
+                    pl.put(&shapes[i][k as usize], x, y, g);
+                } else {
+                    // too big for the bed either way: it gets the plate to itself
+                    for row in pl.rows.iter_mut() {
+                        row.iter_mut().for_each(|b| *b = u64::MAX);
+                    }
+                }
+                plates.push((pl, vec![(i, x as f64 * CELL, y as f64 * CELL, k)]));
+            }
         }
-    }
-    plates.into_iter().map(|p| p.1).collect()
+        plates.into_iter().map(|p| p.1).collect()
+    }).collect()
+}
+
+/// How far plates are from holding runs of consecutive items: per plate, the item numbers
+/// missing between its lowest and highest item, summed (0 = every plate a run).
+pub fn number_gaps(plates: &[Vec<usize>]) -> usize {
+    plates.iter().filter(|p| !p.is_empty()).map(|p| p.iter().max().unwrap() - p.iter().min().unwrap() + 1 - p.len()).sum()
 }
 
 #[cfg(test)]
@@ -199,7 +227,7 @@ mod tests {
         let mut l = rect(0.0, 0.0, 200.0, 20.0);
         l.extend(rect(0.0, 0.0, 20.0, 200.0));
         let block = rect(0.0, 0.0, 120.0, 120.0);
-        let p = outline(&[(l, 10.0), (block, 10.0)], 228.0, 246.0, 5.0);
+        let p = outline(&[(l, 10.0), (block, 10.0)], 228.0, 246.0, 5.0, Order::Tallest);
         // (the bigger block goes first; the L wraps round it, turned)
         assert_eq!(p.len(), 1, "{p:?}");
         assert_eq!(p[0].len(), 2);
@@ -207,21 +235,33 @@ mod tests {
 
     #[test]
     fn oversize_piece_keeps_its_plate() {
-        let p = outline(&[(rect(0.0, 0.0, 300.0, 300.0), 10.0), (rect(0.0, 0.0, 20.0, 20.0), 5.0)], 228.0, 246.0, 5.0);
+        let p = outline(&[(rect(0.0, 0.0, 300.0, 300.0), 10.0), (rect(0.0, 0.0, 20.0, 20.0), 5.0)], 228.0, 246.0, 5.0, Order::Tallest);
         assert_eq!(p.len(), 2);
     }
 
     #[test]
     fn exact_bed_depth_fits() {
         // 246.00003 mm deep on a 246 mm bed: float noise, it fits
-        let p = outline(&[(rect(0.0, 0.0, 200.0, 246.00003), 10.0)], 228.0, 246.0, 5.0);
+        let p = outline(&[(rect(0.0, 0.0, 200.0, 246.00003), 10.0)], 228.0, 246.0, 5.0, Order::Tallest);
         assert_eq!(p[0][0].3, 0);
+    }
+
+    #[test]
+    fn in_order_keeps_consecutive_items_together() {
+        // two big and two small pieces: tallest first puts a big and a small on each plate;
+        // in item order 0 and 1 share plate 1
+        let (big, small) = (rect(0.0, 0.0, 200.0, 120.0), rect(0.0, 0.0, 200.0, 100.0));
+        let items = [(big.clone(), 5.0), (small.clone(), 20.0), (big, 5.0), (small, 20.0)];
+        let p = outline(&items, 228.0, 246.0, 5.0, Order::InOrder);
+        let mut first: Vec<usize> = p[0].iter().map(|x| x.0).collect();
+        first.sort();
+        assert_eq!(first, vec![0, 1], "{p:?}");
     }
 
     #[test]
     fn full_pieces_do_not_share() {
         let big = rect(0.0, 0.0, 200.0, 200.0);
-        let p = outline(&[(big.clone(), 10.0), (big, 10.0)], 228.0, 246.0, 5.0);
+        let p = outline(&[(big.clone(), 10.0), (big, 10.0)], 228.0, 246.0, 5.0, Order::Tallest);
         assert_eq!(p.len(), 2);
     }
 }

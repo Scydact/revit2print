@@ -628,6 +628,16 @@ Design (core/src/plates.rs), option --optimise-plates (off by default):
   bed. Beams when that cost is under 0.75 of the other. Tested: 1:200 frame model 12 of 12
   floors under the beams; d8, reference 1:75 and 1:150, test house: none (unchanged output,
   matching the overhang measurements above). Orca slices all 13 plates of the 1:200 run.
+- Default changed to `beams` at the user's request (same day); auto stays. Known cost: the
+  reference model 1:75 floors needs 21 plates instead of 20 and has more overhangs.
+- Plate order (user request): plates numbered by their lowest piece, pieces listed in order.
+  Outline packing runs three orders on the same shadows (tallest first; piece order, first
+  plate with room; piece order, newest plate only) and the layout with the fewest plates
+  wins, then the fewest gaps in piece numbers per plate (pack::number_gaps); box packing
+  stays a candidate. Plate optimisation keeps tallest first. Tested: no run changed its
+  plate count; gaps d8 36 to 0, house 1:25 floors 52 to 0, 1:200 at 5 mm margin 9 to 0,
+  reference 1:75 floors unchanged (in order would need more plates). Orca slices d8 (5),
+  reference 1:75 floors (21) and 1:200 margin 5 (13).
 - Cut audit: a piece counts as not closed only when its open edges enclose 0.01 mm2 or
   more. The 1:200 beams cuts left 4 pieces with hair-thin gaps (a ramp meeting the cut
   almost tangentially; 0.0007 mm wide slivers) that Orca reads as manifold.
