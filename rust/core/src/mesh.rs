@@ -207,8 +207,17 @@ pub fn detect_units(m: &Mesh) -> (&'static str, String) {
         }
     }
     let big = ext.iter().cloned().fold(0.0, f64::max);
-    let u = if big > 1500.0 { "mm" } else { "m" };
-    (u, format!("fallback from overall size {} (no clear floor levels)", crate::fmt_g(big, 4)))
+    if big > 1500.0 {
+        return ("mm", format!("fallback from overall size {} (no clear floor levels)", crate::fmt_g(big, 4)));
+    }
+    // read as metres this would be a building over 100 m tall or 400 m long with no floor
+    // levels: far more likely a model already scaled to print size, in mm
+    if ext[2] > 100.0 || big > 400.0 {
+        return ("print", format!("no floor levels, and {} x {} x {} read as metres would be a {:.0} m tall building: \
+            taken as already at print size, in mm (choose units m if it really is in metres)",
+            crate::fmt_g(ext[0], 4), crate::fmt_g(ext[1], 4), crate::fmt_g(ext[2], 4), ext[2]));
+    }
+    ("m", format!("fallback from overall size {} (no clear floor levels)", crate::fmt_g(big, 4)))
 }
 
 /// Stairs: 8+ evenly spaced horizontal levels over 1.5 m (mesh in metres).

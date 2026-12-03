@@ -51,6 +51,9 @@ CLI options: `--scale --bed --units --margin --threshold --min-feature --keep-in
 Split by floor (`--floors`) and real printers (`--printer`, `--list-printers`) are Rust only.
 Any scale > 0 works (`--scale 1` is full size). A Run that needs more than 5000 pieces stops with a
 message before cutting (a Check still reports the count); `--max-pieces N` changes the limit, 0 = none.
+A file already at print size (mm) is not scaled again: `--units print` ("already scaled" in the GUI
+and web app) fixes the scale at 1:1. Auto picks it for a model with no floor levels that would be over
+100 m tall, or 400 m long, read as metres.
 
 The printer list `core/src/printers.json` comes from OrcaSlicer's printer profiles
 (v2.5.3); `tools/gen_printers.py` has the steps to regenerate it. `build_wasm.sh` copies it

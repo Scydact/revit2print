@@ -215,6 +215,15 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
         *prep = Some(p.change_units(&o.units, log)?);
     }
     let p = prep.as_mut().ok_or("load the STL first")?;
+    // a file already at print size is not scaled again
+    let fixed;
+    let o = if p.unit == "print" && o.scale != 1.0 {
+        log(&format!("the file is already at print size: scale fixed at 1:1 (1:{} ignored)", g(o.scale)));
+        fixed = Opts { scale: 1.0, ..o.clone() };
+        &fixed
+    } else {
+        o
+    };
     let n0 = p.mesh.f.len();
     let mut rep = Map::new();
     rep.insert("input".into(), json!(input_name));
@@ -407,7 +416,8 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
         None
     };
 
-    let mut scales = vec![50.0, 75.0, 100.0, 125.0, 150.0, 200.0, 250.0, 300.0];
+    // other scales mean nothing for a file already at print size
+    let mut scales = if p.unit == "print" { vec![] } else { vec![50.0, 75.0, 100.0, 125.0, 150.0, 200.0, 250.0, 300.0] };
     if !scales.contains(&o.scale) {
         scales.push(o.scale);
     }
@@ -430,6 +440,26 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
         tbl.insert(format!("1:{}", g(*sc)), json!(n));
     }
     log(&format!("pieces by scale: {}", tbl.iter().map(|(k, v)| format!("{k}: {v}")).collect::<Vec<_>>().join(", ")));
+    // too many pieces: stop before planning the cuts (on a huge grid that alone takes minutes)
+    let n_est = tbl.get(&format!("1:{}", g(o.scale))).and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+    if o.max_pieces > 0 && n_est > o.max_pieces {
+        let fit = tbl.iter().filter(|(_, v)| v.as_u64().is_some_and(|n| n as usize <= o.max_pieces))
+            .max_by_key(|(_, v)| v.as_u64()).map(|(k, v)| format!(" At {k} it needs {v}.")).unwrap_or_default();
+        let m = format!("1:{} needs about {n_est} pieces on this bed ({:.0} x {:.0} x {:.0} mm), more than the limit of {}. \
+            Use a bigger scale number for a smaller model, or if the file is already scaled set the export units to \
+            'print' (already at print size).{fit} (CLI: --max-pieces N raises the limit, 0 = none.)",
+            g(o.scale), size[0], size[1], size[2], o.max_pieces);
+        rep.insert("pieces_by_scale".into(), Value::Object(tbl));
+        rep.insert("pieces".into(), json!(n_est));
+        rep.insert("too_many_pieces".into(), json!(m));
+        if !o.dry_run {
+            return Err(m);
+        }
+        log(&format!("warning: {m}"));
+        sink.put("report.json", report_bytes(&Value::Object(rep.clone())))?;
+        log("dry run, report written (cuts not planned)");
+        return Ok(Value::Object(rep));
+    }
     rep.insert("pieces_by_scale".into(), Value::Object(tbl));
 
     let mut cuts: Vec<Vec<f64>> = vec![];
@@ -478,30 +508,10 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
     let cells: Vec<[usize; 3]> = (0..ncz).flat_map(|iz| (0..ncy).flat_map(move |iy| (0..ncx).map(move |ix| [ix, iy, iz]))).collect();
     let cell_id = |c: [usize; 3]| c[0] + ncx * (c[1] + ncy * c[2]);
     rep.insert("pieces".into(), json!(cells.len()));
-    let too_many = (o.max_pieces > 0 && cells.len() > o.max_pieces).then(|| {
-        let fit = rep["pieces_by_scale"].as_object().and_then(|t| t.iter()
-            .filter(|(_, v)| v.as_u64().is_some_and(|n| n as usize <= o.max_pieces))
-            .min_by(|a, b| a.1.as_u64().cmp(&b.1.as_u64()).reverse())
-            .map(|(k, v)| format!(" At {k} it needs {v}.")));
-        format!("1:{} needs up to {} pieces on this bed (cut grid {ncx} x {ncy} x {ncz}), more than the limit of {}. \
-            Use a bigger scale number for a smaller model.{} (CLI: --max-pieces N raises the limit, 0 = none.)",
-            g(o.scale), cells.len(), o.max_pieces, fit.unwrap_or_default())
-    });
-    if let Some(m) = &too_many {
-        rep.insert("too_many_pieces".into(), json!(m));
-    }
-
     if o.dry_run {
-        if let Some(m) = &too_many {
-            log(&format!("warning: {m}"));
-        }
         sink.put("report.json", report_bytes(&Value::Object(rep.clone())))?;
         log("dry run, report written");
         return Ok(Value::Object(rep));
-    }
-
-    if let Some(m) = too_many {
-        return Err(m);
     }
 
     let tol = 0.05;

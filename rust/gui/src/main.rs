@@ -17,14 +17,14 @@ type Cache = Arc<Mutex<Option<(String, Option<pipeline::Prepared>)>>>;
 use std::time::Instant;
 
 const SCALES: [&str; 8] = ["50", "75", "100", "125", "150", "200", "250", "300"];
-const UNITS: [&str; 6] = ["auto", "m", "mm", "cm", "ft", "in"];
+const UNITS: [&str; 7] = ["auto", "m", "mm", "cm", "ft", "in", "print"];
 const H_STL: &str = "Binary or ASCII STL exported from a Revit 3D view. Do not merge or simplify on export: the tool relies on Revit writing each element as its own block of triangles.";
 const H_OUT: &str = "Folder for the print files. Empty: a new folder next to the STL, named after the scale and bed.";
 const H_SCALE: &str = "Architectural scale denominator: 75 means 1:75. A bigger number gives a smaller model and fewer pieces.";
 const H_BED: &str = "A real printer (from OrcaSlicer's profiles) sets the bed size, minus no-go zones such as the Bambu cutter corner, and adds all_plates_orca_bambu.3mf, which opens with that printer's settings in OrcaSlicer or Bambu Studio. A generic bed only sets the size. Pieces are cut to fit, minus the brim margin on each side.";
 const GENERIC: &str = "Generic";
 const H_CUSTOM: &str = "Custom bed: usable width, depth and height in mm.";
-const H_UNITS: &str = "Units of the Revit export. Auto detects them from the floor-to-floor height; set them if the log shows a wrong guess.";
+const H_UNITS: &str = "Units of the Revit export. Auto detects them from the floor-to-floor height; set them if the log shows a wrong guess. print: the file is already at print size in mm, so it is not scaled again (scale fixed at 1:1); auto picks it for a model with no floor levels that would be over 100 m tall in metres.";
 const H_MARGIN: &str = "Free space kept in X and Y on each side of a piece for brim or skirt. Default 5.";
 const H_THR: &str = "How much of the open sky an element must see to stay (0 to 1). Raise if interior walls survive; lower if exterior walls in light wells or courtyards disappear. Default 0.04.";
 const H_MINF: &str = "Elements thinner than this at print scale are dropped (glass, railings, mullions). Use your nozzle width; 0 keeps everything.";
@@ -493,7 +493,7 @@ impl eframe::App for App {
             ui.strong("Print setup");
             ui.horizontal_wrapped(|ui| {
                 ui.label("Scale 1 :").on_hover_text(H_SCALE);
-                ui.add(egui::TextEdit::singleline(&mut self.scale).desired_width(50.0)).on_hover_text(H_SCALE);
+                ui.add_enabled(self.units != "print", egui::TextEdit::singleline(&mut self.scale).desired_width(50.0)).on_hover_text(H_SCALE);
                 egui::ComboBox::from_id_salt("scale").selected_text("presets").width(70.0).show_ui(ui, |ui| {
                     for s in SCALES {
                         ui.selectable_value(&mut self.scale, s.to_string(), format!("1:{s}"));
@@ -545,7 +545,7 @@ impl eframe::App for App {
                 ui.label("Export units").on_hover_text(H_UNITS);
                 egui::ComboBox::from_id_salt("units").selected_text(&self.units).width(60.0).show_ui(ui, |ui| {
                     for u in UNITS {
-                        ui.selectable_value(&mut self.units, u.to_string(), u);
+                        ui.selectable_value(&mut self.units, u.to_string(), if u == "print" { "print (already scaled, mm)" } else { u });
                     }
                 }).response.on_hover_text(H_UNITS);
             });

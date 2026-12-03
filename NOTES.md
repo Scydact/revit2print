@@ -336,6 +336,21 @@ all-plates file with a full config injected) and an edge-topology script. Refere
   enable supports (tree supports work well). Floor mode does not remove them (beams hang
   under the next slab). Tested.
 
+## Scale 1:1 and already-scaled files (2026-12-03)
+- 1:1 was accepted, but a Run at 1:1 on the test house planned 30,175 pieces on 23,534 plates,
+  ran about 70 s and the WASM trapped (out of memory) building the ZIP. The page had no worker
+  onerror and no cancel, so a crashed or hung worker left Check and Run disabled. Tested.
+- Fix: a run whose estimated piece count passes max_pieces (default 5000, CLI --max-pieces,
+  0 = none) stops before the cut planning with a message (on a huge grid the planning alone
+  took over 2 min); Check reports it as too_many_pieces. Web: one finish() for every end of a
+  run (result, error, worker crash, page error, Stop button). GUI: a worker thread that dies
+  unlocks the buttons. Tested.
+- A user file already scaled to print size (174 x 280 x 242 mm, one element, no floor levels)
+  was read as metres by the size fallback and scaled again. New units "print" (already at print
+  size, mm; scale fixed at 1:1); auto picks it when there are no floor levels and the model read
+  as metres would be over 100 m tall or 400 m long. That file now gives 2 pieces on 2 plates
+  in about 1 s, CLI and web. Tested.
+
 ## tools/ caveat (now `_archive/debug_tools` and `python/tools`)
 Debug helpers from this session, not polished: some hardcode the reference model's
 bounding box (render_views.py) or expect lab.npy/score.npy from older runs

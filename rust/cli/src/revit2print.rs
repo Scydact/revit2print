@@ -25,7 +25,8 @@ Options
   --list-printers [T]  list printers (optionally only those containing T) and exit
   --bed B            generic bed instead of a printer: bambu a1mini mk4 core-one xl
                      ender3 k1, or WxDxH in mm (default bambu); no all-plates 3MF
-  --units U          auto m mm cm ft in (default auto)
+  --units U          auto m mm cm ft in print (default auto); print = the file is already at
+                     print size in mm, not scaled again (--scale is then ignored, 1:1)
   --margin MM        XY margin per side for brim/skirt (default 5)
   --threshold T      exterior visibility cut-off (default 0.04)
   --min-feature MM   drop elements thinner than this at print scale (default 0.4, 0 = off)

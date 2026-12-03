@@ -124,3 +124,26 @@ fn full_size_scale() {
         assert!(pipeline::run(load(), "house.stl", &o, &mut Mem::default(), &mut |_| {}).is_err());
     }
 }
+
+/// A file already at print size (mm): units "print" keeps it as is whatever the scale.
+#[test]
+fn already_scaled_file() {
+    // the test house shrunk to 1:100 print size: 202.5 x 124.25 x 94 mm
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/models/test_house_3storey_mm.stl");
+    let bytes = std::fs::read(path).expect("test model");
+    let load = || {
+        let mut m = pipeline::load(bytes.len() as u64, &mut |f| {
+            f(&bytes);
+            Ok(())
+        })
+        .unwrap();
+        m.scale(0.01);
+        m
+    };
+    let o = Opts { scale: 75.0, units: "print".into(), keep_interior: true, dry_run: true, ..Default::default() };
+    let rep = pipeline::run(load(), "house.stl", &o, &mut Mem::default(), &mut |_| {}).unwrap();
+    assert_eq!(rep["scale"], "1:1");
+    let sz: Vec<f64> = rep["model_size_mm"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
+    assert!((sz.iter().cloned().fold(0.0, f64::max) - 202.5).abs() < 0.5, "{sz:?}");
+    assert_eq!(rep["pieces"], 1);
+}
