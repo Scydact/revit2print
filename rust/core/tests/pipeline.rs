@@ -223,7 +223,7 @@ fn plan_rotation_undoes_a_turned_house() {
 }
 
 /// Plate optimisation on the test house: every plate stays inside the usable bed, and it
-/// needs no more plates than the plain packer.
+/// needs no more plates than the plain packer; with plate labels every piece is labelled.
 #[test]
 fn optimised_plates_fit_the_bed() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/models/test_house_3storey_mm.stl");
@@ -234,12 +234,17 @@ fn optimised_plates_fit_the_bed() {
     }).unwrap();
     let base = Opts { scale: 25.0, floors: 1, exploded: false, threemf: false, ..Default::default() };
     let plain = pipeline::run(load(), "house.stl", &base, &mut Mem::default(), &mut |_| {}).unwrap();
-    for lay_down in [true, false] {
+    for (lay_down, plate_labels) in [(true, false), (false, false), (true, true)] {
         let mut out = Mem::default();
-        let o = Opts { optimise_plates: true, lay_down, ..base.clone() };
+        let o = Opts { optimise_plates: true, lay_down, plate_labels, threemf: plate_labels, ..base.clone() };
         let rep = pipeline::run(load(), "house.stl", &o, &mut out, &mut |_| {}).unwrap();
-        assert!(rep["plates"].as_u64() <= plain["plates"].as_u64(), "{} vs {}", rep["plates"], plain["plates"]);
-        assert_eq!(rep["parts"].as_array().unwrap().len(), plain["parts"].as_array().unwrap().len());
+        if plate_labels {
+            // every piece gets its label: cuts leave room for the strip
+            assert_eq!(rep["plate_labels"]["labelled"], rep["plate_labels"]["pieces"]);
+        } else {
+            assert!(rep["plates"].as_u64() <= plain["plates"].as_u64(), "{} vs {}", rep["plates"], plain["plates"]);
+            assert_eq!(rep["parts"].as_array().unwrap().len(), plain["parts"].as_array().unwrap().len());
+        }
         let bed = rep["bed_mm"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect::<Vec<_>>();
         for (name, data) in out.0.iter().filter(|(k, _)| k.starts_with("plates/") && k.ends_with(".stl")) {
             let n = u32::from_le_bytes(data[80..84].try_into().unwrap()) as usize;

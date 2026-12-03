@@ -434,13 +434,26 @@ Design (core/src/plates.rs), option --optimise-plates (off by default):
   1:25 floors 32 -> 32, 123 -> 88. Posed plates manifold in OrcaSlicer, inside the usable bed.
   Support figures are the geometric estimate; not checked against a slicer's support volume.
 
+## Plate labels (2026-12-03)
+- core/src/plates.rs label_tris: the 8x8 bitmap font (same as the images), 0.8 mm pixels (two
+  lines of a 0.4 mm nozzle), 0.2 mm high (one first layer); built pixel by pixel on a shared
+  grid, closed, outward. 6.4 mm tall, 6.4 mm per character.
+- Each piece's packed footprint gets an 8 mm strip in front; the label sits there as its own
+  3MF object ("P01 label"); a turned item turns its label too. Plate STLs carry no labels
+  (same piece positions). With labels on, cuts and poses use a bed 8 mm shallower so every
+  piece has a strip.
+- Also fixed: plates placed turned pieces by their rounded size, so one could sit up to
+  0.05 mm past the bed edge; placement now uses exact bounds.
+- Tested: every piece labelled, all objects inside the usable bed, no overlaps (3MF parsed):
+  test house 1:25 floors 48/48 (32 pieces without labels: they filled the bed), user scale
+  model 26/26 (26 plates), reference 1:75 optimised 12/12 (11 plates vs 10), 1:75 floors
+  optimised 40/40 (24 plates vs 20). OrcaSlicer: label objects 0.2 mm, manifold.
+
 ## Queue (user requests, 2026-12-03)
 1. Plate optimisation: done (see "Plate optimisation" above). Possible next steps: score poses
    by support volume (area x height) instead of area; check against a slicer; part strength
    (layer direction across thin walls) is not scored yet.
-2. Piece labels on the plate: the part name printed beside each piece on the bed, one layer
-   of text, 3MF only (pieces may be too small to emboss). Goes with item 1 (several labelled
-   parts per plate).
+2. Piece labels on the plate: done (see "Plate labels" above).
 3. Plan rotation at any angle: done (see "Plan rotation" above). Possible next step: try a
    few more candidate angles (footprint rectangle, 45 deg) through layout_estimate.
 4. Group the web options into clearer sections (deferred).

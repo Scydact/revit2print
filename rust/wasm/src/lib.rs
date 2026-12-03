@@ -106,6 +106,7 @@ impl Session {
             optimise_plates: b("optimise_plates", false),
             overhang_deg: f("overhang_deg", 45.0),
             lay_down: b("lay_down", true),
+            plate_labels: b("plate_labels", false),
             floors: f("floors", 0.0).max(0.0) as usize,
             floor_cut_top: v.get("floor_cut").and_then(|x| x.as_str()) == Some("top"),
             printer: v.get("printer").and_then(|x| x.as_str()).filter(|s| !s.is_empty()).map(String::from),

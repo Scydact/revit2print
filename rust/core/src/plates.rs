@@ -189,6 +189,64 @@ pub fn posed(tris: &[Tri], pose: Pose) -> Vec<Tri> {
     out
 }
 
+/// Label font pixel (mm): two extrusion lines of a 0.4 mm nozzle.
+pub const LABEL_PX: f64 = 0.8;
+/// Label height (mm): one layer at the usual 0.2 mm first layer.
+pub const LABEL_H: f64 = 0.2;
+/// Strip kept in front of a labelled piece (mm): text 6.4 mm plus a gap to the piece.
+pub const LABEL_STRIP: f64 = 8.0;
+
+/// One-layer text in the 8x8 bitmap font (the one the images use), readable from the
+/// front of the printer, min corner at the origin. Returns the triangles and the plan size.
+/// Built pixel by pixel on a shared grid, so it is closed and every edge has two faces.
+pub fn label_tris(text: &str) -> (Vec<Tri>, [f64; 2]) {
+    use font8x8::UnicodeFonts;
+    let chars: Vec<char> = text.chars().collect();
+    let (gw, gh) = (8 * chars.len(), 8usize);
+    let mut on = vec![false; gw * gh];
+    for (k, ch) in chars.iter().enumerate() {
+        let g = font8x8::BASIC_FONTS.get(*ch).or_else(|| font8x8::BASIC_FONTS.get('?')).unwrap();
+        for (row, bits) in g.iter().enumerate() {
+            for col in 0..8 {
+                if bits & (1 << col) != 0 {
+                    // row 0 is the top of the glyph: highest y on the bed
+                    on[(gh - 1 - row) * gw + 8 * k + col] = true;
+                }
+            }
+        }
+    }
+    let filled = |x: i64, y: i64| x >= 0 && y >= 0 && (x as usize) < gw && (y as usize) < gh && on[y as usize * gw + x as usize];
+    let p = |x: i64, y: i64, z: f64| [(x as f64 * LABEL_PX) as f32, (y as f64 * LABEL_PX) as f32, z as f32];
+    let mut t: Vec<Tri> = vec![];
+    let quad = |t: &mut Vec<Tri>, a: [f32; 3], b: [f32; 3], c: [f32; 3], d: [f32; 3]| {
+        t.push([a, b, c]);
+        t.push([a, c, d]);
+    };
+    for y in 0..gh as i64 {
+        for x in 0..gw as i64 {
+            if !filled(x, y) {
+                continue;
+            }
+            let h = LABEL_H;
+            quad(&mut t, p(x, y, h), p(x + 1, y, h), p(x + 1, y + 1, h), p(x, y + 1, h)); // top, +z
+            quad(&mut t, p(x, y, 0.0), p(x, y + 1, 0.0), p(x + 1, y + 1, 0.0), p(x + 1, y, 0.0)); // bottom, -z
+            if !filled(x, y - 1) {
+                quad(&mut t, p(x, y, 0.0), p(x + 1, y, 0.0), p(x + 1, y, h), p(x, y, h)); // -y
+            }
+            if !filled(x, y + 1) {
+                quad(&mut t, p(x + 1, y + 1, 0.0), p(x, y + 1, 0.0), p(x, y + 1, h), p(x + 1, y + 1, h)); // +y
+            }
+            if !filled(x - 1, y) {
+                quad(&mut t, p(x, y + 1, 0.0), p(x, y, 0.0), p(x, y, h), p(x, y + 1, h)); // -x
+            }
+            if !filled(x + 1, y) {
+                quad(&mut t, p(x + 1, y, 0.0), p(x + 1, y + 1, 0.0), p(x + 1, y + 1, h), p(x + 1, y, h)); // +x
+            }
+        }
+    }
+    (t, [gw as f64 * LABEL_PX, gh as f64 * LABEL_PX])
+}
+
 #[derive(Clone, Copy, Debug)]
 struct R {
     x: f64,
@@ -300,6 +358,30 @@ mod tests {
         let v = |i: usize| [lo[0] + (i & 1) as f32 * s[0], lo[1] + ((i >> 1) & 1) as f32 * s[1], lo[2] + ((i >> 2) & 1) as f32 * s[2]];
         let q = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
         q.iter().flat_map(|f| [[v(f[0]), v(f[1]), v(f[2])], [v(f[0]), v(f[2]), v(f[3])]]).collect()
+    }
+
+    #[test]
+    fn label_is_closed_and_one_layer() {
+        let (t, size) = label_tris("P07");
+        assert!((size[0] - 19.2).abs() < 1e-9 && (size[1] - 6.4).abs() < 1e-9);
+        // every directed edge has its reverse (closed, consistently wound)
+        let key = |p: [f32; 3]| p.map(|x| (x * 1000.0).round() as i64);
+        let mut c: std::collections::HashMap<([i64; 3], [i64; 3]), i32> = Default::default();
+        for tri in &t {
+            for i in 0..3 {
+                *c.entry((key(tri[i]), key(tri[(i + 1) % 3]))).or_default() += 1;
+            }
+        }
+        for ((a, b), n) in &c {
+            assert_eq!(c.get(&(*b, *a)).copied().unwrap_or(0), *n, "{a:?} {b:?}");
+        }
+        assert!(t.iter().flatten().all(|v| v[2] == 0.0 || (v[2] as f64 - LABEL_H).abs() < 1e-6));
+        // positive volume: outward faces
+        let vol: f64 = t.iter().map(|q| {
+            let [a, b, c] = q.map(|v| v.map(|x| x as f64));
+            (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6.0
+        }).sum();
+        assert!(vol > 0.0, "{vol}");
     }
 
     #[test]

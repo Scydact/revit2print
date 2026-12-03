@@ -125,6 +125,8 @@ if (!self.crossOriginIsolated && "serviceWorker" in navigator && self.isSecureCo
           <span class="hint">Prints each piece in the pose that needs the fewest supports (overhangs steeper than 45 degrees): upright unless another side down is clearly better and stands stable on the bed. Plates are then packed tallest first, so pieces of similar height share plates, and pieces turn 90 degrees in plan to fit more. The parts/ files stay in assembly position.</span></div>
         <div><label class="chk"><input type="checkbox" id="lay" checked disabled> Lay pieces down</label>
           <span class="hint">With Optimise plates: lets a piece print on its side or upside down when that needs clearly fewer supports. Off: every piece upright, which usually fits more pieces per plate but needs more supports under slabs and roofs.</span></div>
+        <div><label class="chk"><input type="checkbox" id="plab"> Label pieces on the plate</label>
+          <span class="hint">Prints each piece's name (P01, P02...) one layer high on the plate, in front of the piece, so pieces are easy to tell apart after printing even when they are too small to carry a name. In the 3MF files only; the packer keeps an 8 mm strip in front of each piece for it.</span></div>
         <div><label class="chk"><input type="checkbox" id="tmf" checked> 3MF files</label>
           <span class="hint">Adds plates/plate_NN.3mf (one per plate, any slicer). With a real printer also all_plates_orca_bambu.3mf: every plate in one project that opens with that printer's settings in OrcaSlicer or Bambu Studio, split into files of 36 plates when there are more (those slicers crash above 36).</span></div>
       </div>
@@ -232,7 +234,7 @@ function opts(dry) {
   const bed = v === "custom" ? `${$("bw").value}x${$("bd").value}x${$("bh").value}` : printer ? "bambu" : v;
   return { scale: +$("scale").value, from_scale: +$("from").value || 0, scale_from_file: !scaleTouched, bed, printer, units: $("units").value, margin: +$("margin").value, threshold: +$("thr").value,
            min_feature: +$("minf").value, plan_angle: $("pang").value === "" ? "auto" : +$("pang").value, keep_interior: $("keepint").checked, no_rotate: $("norot").checked,
-           dry_run: dry, exploded: $("expl").checked, labels: $("lbl").checked, threemf: $("tmf").checked, optimise_plates: $("opt").checked, lay_down: $("lay").checked,
+           dry_run: dry, exploded: $("expl").checked, labels: $("lbl").checked, threemf: $("tmf").checked, optimise_plates: $("opt").checked, lay_down: $("lay").checked, plate_labels: $("plab").checked,
            floors: +$("floors").value, floor_cut: $("fcut").value };
 }
 const sameOutput = (a, b) => a && b && JSON.stringify({ ...a, dry_run: 0 }) === JSON.stringify({ ...b, dry_run: 0 });
@@ -255,7 +257,8 @@ for (const id of ["scale", "bed", "bw", "bd", "bh", "margin", "thr", "minf", "pa
 $("from").addEventListener("change", onOptionChange);
 $("scale").addEventListener("input", () => { scaleTouched = true; });
 $("floors").addEventListener("change", () => { $("fcut").disabled = $("floors").value === "0"; });
-for (const id of ["expl", "lbl", "tmf", "opt", "lay"]) $(id).addEventListener("change", markStale);
+for (const id of ["expl", "lbl", "tmf", "opt", "lay", "plab"]) $(id).addEventListener("change", markStale);
+$("tmf").addEventListener("change", () => { $("plab").disabled = !$("tmf").checked; });
 $("opt").addEventListener("change", () => { $("lay").disabled = !$("opt").checked; });
 
 function markStale() {
@@ -377,7 +380,7 @@ function show(r, dry, root, preview, o) {
 $("go").onclick = () => run(false);
 
 // ---- settings: every option is saved in this browser and restored on the next visit
-const SAVED = ["scale", "bed", "bw", "bd", "bh", "units", "margin", "thr", "minf", "pang", "opt", "lay", "keepint", "norot", "expl", "lbl", "tmf", "floors", "fcut"];
+const SAVED = ["scale", "bed", "bw", "bd", "bh", "units", "margin", "thr", "minf", "pang", "opt", "lay", "plab", "keepint", "norot", "expl", "lbl", "tmf", "floors", "fcut"];
 const SKEY = "revit2print-settings-v1";
 let defaults = null;
 const readForm = () => Object.fromEntries(SAVED.map((id) => [id, $(id).type === "checkbox" ? $(id).checked : $(id).value]));
@@ -391,6 +394,7 @@ function applyForm(s) {
   $("lbl").disabled = !$("expl").checked;
   $("fcut").disabled = $("floors").value === "0";
   $("lay").disabled = !$("opt").checked;
+  $("plab").disabled = !$("tmf").checked;
 }
 function saveForm() { try { localStorage.setItem(SKEY, JSON.stringify(readForm())); } catch (e) {} }
 for (const id of SAVED) $(id).addEventListener("change", saveForm);
