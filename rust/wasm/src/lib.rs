@@ -111,6 +111,7 @@ impl Session {
             floor_cut_top: v.get("floor_cut").and_then(|x| x.as_str()) == Some("top"),
             printer: v.get("printer").and_then(|x| x.as_str()).filter(|s| !s.is_empty()).map(String::from),
             seed: 0,
+            slivers: r2p_core::sliver::SliverMode::parse(v.get("slivers").and_then(|x| x.as_str()).unwrap_or("attach")).map_err(|e| JsError::new(&e))?,
             max_pieces: v.get("max_pieces").and_then(|x| x.as_u64()).map_or(d.max_pieces, |x| x as usize),
         };
         self.out = MemSink::default();

@@ -79,6 +79,8 @@ pub struct Opts {
     /// refuse a full run whose cut grid has more cells than this (0 = no limit);
     /// a dry run still reports the count. Guards against e.g. 1:1 on a whole building.
     pub max_pieces: usize,
+    /// floating slivers under a cut: attach to the piece above (default), drop or keep
+    pub slivers: crate::sliver::SliverMode,
 }
 
 /// Default for `Opts::max_pieces`.
@@ -112,6 +114,7 @@ impl Default for Opts {
             printer: None,
             seed: 0,
             max_pieces: MAX_PIECES,
+            slivers: crate::sliver::SliverMode::Attach,
         }
     }
 }
@@ -911,6 +914,82 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
     log(&format!("cut check: {n_capped} closed elements capped, volume kept within {:.4}%, {open_pieces} cut pieces not closed; {} open elements cut without caps", 100.0 * max_dv, n_cut - n_capped));
     rep.insert("elements_cut".into(), json!(n_cut));
     rep.insert("cut_check".into(), json!({"capped": n_capped, "max_volume_error_pct": 100.0 * max_dv, "open_pieces": open_pieces, "uncapped": n_cut - n_capped, "open_cap_loops": open}));
+
+    // ---- floating slivers: bodies hanging from the piece above, touching only the cut
+    if ncz > 1 {
+        use crate::sliver::SliverMode;
+        let max_h = 1000.0 / o.scale; // 1 m real
+        let mut found: Vec<(usize, Vec<Tri>)> = vec![];
+        for iz in 0..ncz - 1 {
+            let (z0, z1) = (edges[2][iz], edges[2][iz + 1]);
+            for k in 0..nxy[iz].0 * nxy[iz].1 {
+                let id = base[iz] + k;
+                let (rest, sl) = crate::sliver::split_slivers(&piece_tris[id], z0, z1, max_h.min(0.5 * (z1 - z0)));
+                if sl.is_empty() {
+                    continue;
+                }
+                if o.slivers != SliverMode::Keep {
+                    piece_tris[id] = rest;
+                }
+                found.extend(sl.into_iter().map(|t| (iz, t)));
+            }
+        }
+        if !found.is_empty() {
+            let (mut attached, mut dropped) = (0usize, 0usize);
+            let (mut max_h, mut max_w) = (0f64, 0f64);
+            for (iz, t) in &found {
+                let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+                for v in t.iter().flatten() {
+                    for k in 0..3 {
+                        lo[k] = lo[k].min(v[k] as f64);
+                        hi[k] = hi[k].max(v[k] as f64);
+                    }
+                }
+                max_h = max_h.max(hi[2] - lo[2]);
+                max_w = max_w.max((hi[0] - lo[0]).max(hi[1] - lo[1]));
+                if o.slivers != SliverMode::Attach {
+                    continue;
+                }
+                // the piece above, where the sliver's centre is
+                let up = iz + 1;
+                let (cx, cy) = ((lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0);
+                let col = |e: &Vec<f64>, x: f64| e.partition_point(|&v| v <= x).saturating_sub(1).min(e.len() - 2);
+                let id = cell_id([col(&lay[up][0], cx), col(&lay[up][1], cy), up]);
+                // still fits: height, and plan (turned as its level is, or as cut)
+                let a = whole[up].unwrap_or(0.0).to_radians();
+                let (sa, ca) = a.sin_cos();
+                let (mut pl, mut ph) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+                for v in piece_tris[id].iter().chain(t.iter()).flatten() {
+                    let (x, y) = (v[0] as f64, v[1] as f64);
+                    let q = [x * ca - y * sa, x * sa + y * ca, v[2] as f64];
+                    for k in 0..3 {
+                        pl[k] = pl[k].min(q[k]);
+                        ph[k] = ph[k].max(q[k]);
+                    }
+                }
+                let (w, d, h) = (ph[0] - pl[0], ph[1] - pl[1], ph[2] - pl[2]);
+                let bd = if whole[up].is_some() { by } else { by_cut };
+                let fits = !piece_tris[id].is_empty() && h <= bz + 1e-6 && ((w <= bx + 1e-6 && d <= bd + 1e-6) || (w <= bd + 1e-6 && d <= bx + 1e-6));
+                if fits {
+                    piece_tris[id].extend_from_slice(t);
+                    attached += 1;
+                } else {
+                    dropped += 1;
+                }
+            }
+            let n = found.len();
+            let what = match o.slivers {
+                SliverMode::Attach => format!("{attached} attached to the piece above{}", if dropped > 0 { format!(", {dropped} dropped (the piece above would not fit the bed)") } else { String::new() }),
+                SliverMode::Drop => format!("all {n} dropped"),
+                SliverMode::Keep => format!("all {n} kept loose: printed upright they start in mid-air"),
+            };
+            log(&format!("warning: {n} floating sliver(s) under the cuts (up to {:.1} mm tall, {:.1} mm long; beam drops or soffits below a slab): {what}. \
+                Setting: Floating slivers (CLI --slivers attach|drop|keep)", max_h, max_w));
+            rep.insert("slivers".into(), json!({"found": n, "mode": o.slivers.name(), "attached": attached,
+                "dropped": if o.slivers == SliverMode::Drop { n } else { dropped }, "kept": if o.slivers == SliverMode::Keep { n } else { 0 },
+                "max_height_mm": r1(max_h), "max_length_mm": r1(max_w)}));
+        }
+    }
 
     // ---- write parts and full model
     struct Part {

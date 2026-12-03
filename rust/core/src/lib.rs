@@ -11,6 +11,7 @@ pub mod pipeline;
 pub mod plates;
 pub mod printers;
 pub mod render;
+pub mod sliver;
 pub mod split;
 pub mod stl;
 pub mod threemf;

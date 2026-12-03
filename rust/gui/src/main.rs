@@ -39,6 +39,7 @@ const H_EXPL: &str = "Adds exploded.png: the pieces pulled apart, one colour eac
 const H_3MF: &str = "Also writes 3MF files: plates/plate_NN.3mf (one per plate, any slicer) and, with a real printer, all_plates_orca_bambu.3mf (every plate in one project that opens with that printer's settings in OrcaSlicer or Bambu Studio; split into files of 36 plates when there are more, since those slicers crash above 36).";
 const H_LBL: &str = "Writes piece names (P01, P02...) on the exploded view.";
 const H_FLOORS: &str = "Cuts between storeys so each floor lifts off: one piece per floor, or per 2 or 3 floors. Floors are found from large horizontal slab faces. Cuts for the bed size in X and Y still apply, and a stack taller than the bed gets an extra cut.";
+const H_SLIVERS: &str = "Bodies that hang below a slab (beam drops, soffits) and end up in the piece under the cut, touching only the cut plane: printed upright they start in mid-air. Attach (default): moved to the piece above, or dropped when that piece would no longer fit the bed. Drop: removed. Keep: left loose. A warning says when there are any.";
 const H_FLOORCUT: &str = "Under slab: each piece carries its own floor slab and the storey below stays open on top, so lifting a floor shows the rooms below; pieces stand on their slab and print without supports. Slab top: the slab stays with the storey below as its ceiling.";
 const H_CHECK: &str = "Cleans the model and plans the cuts, then reports size, cut positions and pieces per scale. Writes only report.json. The slow part (reading and exterior analysis) is kept, so Run afterwards and changes of scale, bed, threshold or min feature are fast.";
 const H_RUN: &str = "Cleans, scales and cuts the model, packs the plates and writes all print files.";
@@ -98,6 +99,7 @@ struct App {
     plate_labels: bool,
     floors: usize,
     floor_cut_top: bool,
+    slivers: String,
     log: String,
     rx: Option<Receiver<Msg>>,
     cache: Cache,
@@ -140,6 +142,7 @@ impl Default for App {
             plate_labels: false,
             floors: 0,
             floor_cut_top: false,
+            slivers: "attach".into(),
             log: "Pick a Revit STL (or drop it on this window), choose scale and bed, then run Check first to see piece counts per scale.\n".into(),
             rx: None,
             cache: Arc::new(Mutex::new(None)),
@@ -173,7 +176,7 @@ impl App {
             "scale": self.scale, "vendor": self.vendor, "printer": self.printer, "bed": self.bed, "custom": self.custom,
             "units": self.units, "margin": self.margin, "threshold": self.threshold, "min_feature": self.min_feature,
             "keep_interior": self.keep_interior, "no_rotate": self.no_rotate, "plan_angle": self.plan_angle, "exploded": self.exploded, "labels": self.labels,
-            "threemf": self.threemf, "optimise_plates": self.optimise_plates, "lay_down": self.lay_down, "plate_labels": self.plate_labels, "floors": self.floors, "floor_cut_top": self.floor_cut_top,
+            "threemf": self.threemf, "optimise_plates": self.optimise_plates, "lay_down": self.lay_down, "plate_labels": self.plate_labels, "floors": self.floors, "floor_cut_top": self.floor_cut_top, "slivers": self.slivers,
         })
     }
 
@@ -193,6 +196,7 @@ impl App {
         }
         s("units", &mut self.units);
         s("plan_angle", &mut self.plan_angle);
+        s("slivers", &mut self.slivers);
         s("margin", &mut self.margin);
         s("threshold", &mut self.threshold);
         s("min_feature", &mut self.min_feature);
@@ -269,6 +273,7 @@ impl App {
             plate_labels: self.plate_labels,
             floors: self.floors,
             floor_cut_top: self.floor_cut_top,
+            slivers: r2p_core::sliver::SliverMode::parse(&self.slivers)?,
             printer,
             seed: 0,
             from_scale,
@@ -627,6 +632,13 @@ impl eframe::App for App {
                     ui.radio_value(&mut self.floor_cut_top, false, "under slab").on_hover_text(H_FLOORCUT).on_disabled_hover_text(H_FLOORCUT);
                     ui.radio_value(&mut self.floor_cut_top, true, "on slab top").on_hover_text(H_FLOORCUT).on_disabled_hover_text(H_FLOORCUT);
                 });
+                ui.add_space(12.0);
+                ui.label("Floating slivers").on_hover_text(H_SLIVERS);
+                egui::ComboBox::from_id_salt("slivers").selected_text(self.slivers.clone()).width(70.0).show_ui(ui, |ui| {
+                    for m in ["attach", "drop", "keep"] {
+                        ui.selectable_value(&mut self.slivers, m.to_string(), m);
+                    }
+                }).response.on_hover_text(H_SLIVERS);
                 ui.add_space(12.0);
                 ui.checkbox(&mut self.keep_interior, "Keep interior geometry (cross-sections)").on_hover_text(H_KEEP);
             });

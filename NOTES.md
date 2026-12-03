@@ -534,8 +534,27 @@ Design (core/src/plates.rs), option --optimise-plates (off by default):
 - Our 3MF sets no brim; Bambu presets use auto brim (up to 5 mm). Writing the brim width per
   object into the project 3MF (with the per-object label settings) would make this automatic.
 - A 1:250 tower scale model was read as feet (16 mm storeys = 16 ft); a 1:N in the name that gives 2-7 m
-  storeys now wins (353af14). Open: under-slab floor cuts leave 0.4-0.6 mm slivers (beam
-  drops) floating at the top of 11 of its 15 pieces; asked the user how to handle them.
+  storeys now wins (353af14). Under-slab floor cuts left 0.4-0.6 mm slivers (beam drops)
+  floating at the top of 11 of its 15 pieces: see Floating slivers.
+
+## Floating slivers (2026-12-03)
+- User choice: warn, and a setting: attach to the piece above (default), else drop when the
+  piece above would no longer fit; drop; keep. CLI --slivers, web Split tab, desktop GUI,
+  report.json `slivers` {found, mode, attached, dropped, kept, max_height_mm, max_length_mm}.
+- core/src/sliver.rs: per piece with a z cut above, connected bodies (shared vertex
+  positions) that touch the cut, stay clear of the piece floor, are at most 1 m real (and
+  half the storey) tall, and touch no other body: triangle-box overlap against the body's
+  box grown 0.02 mm, top side lowered 0.02 mm so the cut plane does not count. Revit
+  elements set into each other (beams into walls) share no vertices, so the first version
+  (upward face under the body) flagged 48 false slivers in the reference model floors; the
+  contact test gives 0 there.
+- Attach: to the cell of the layer above under the sliver's centre; fits when the combined
+  height fits the bed and the plan box (turned by the level's whole-level angle) fits.
+- Tested: 1:250 tower model floors: 38 found and attached, no loose bodies left, Orca all
+  manifold; 1:200 model and test house: none; reference 1:75 floors and 1:150 floors: none;
+  reference 1:75 (bed cuts): 2 (a 29 x 37 x 4 mm body at a z cut with nothing within 1 mm,
+  and a 0.4 mm speck). Web: default attach, summary warning, drop reaches the pipeline.
+- Python reference pipeline: not implemented.
 
 ## Queue (user requests, 2026-12-03)
 1. Plate optimisation: done (see "Plate optimisation" above). Possible next steps: score poses

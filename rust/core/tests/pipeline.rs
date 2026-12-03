@@ -335,3 +335,54 @@ fn brim_warning_when_tight() {
     assert!(rep["pieces"].as_u64().unwrap() > 1);
     assert!(rep.get("edge_warning").is_none());
 }
+
+/// A beam hanging under a slab, not touching the walls, ends up under the floor cut in
+/// the storey below: attached to the piece above by default, or dropped, or kept.
+#[test]
+fn floating_slivers() {
+    use r2p_core::sliver::SliverMode;
+    use r2p_core::Mesh;
+    let build = || {
+        let mut m = Mesh { p: vec![], f: vec![] };
+        let mut boxm = |lo: [f32; 3], s: [f32; 3]| {
+            let n = m.p.len() as u32;
+            for i in 0..8u32 {
+                m.p.push([lo[0] + (i & 1) as f32 * s[0], lo[1] + ((i >> 1) & 1) as f32 * s[1], lo[2] + ((i >> 2) & 1) as f32 * s[2]]);
+            }
+            for q in [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]] {
+                m.f.push([n + q[0], n + q[1], n + q[2]]);
+                m.f.push([n + q[0], n + q[2], n + q[3]]);
+            }
+        };
+        for k in 0..4 {
+            let z = k as f32 * 3000.0;
+            boxm([0.0, 0.0, z], [12000.0, 8000.0, 200.0]);
+            if k < 3 {
+                boxm([0.0, 0.0, z + 200.0], [12000.0, 200.0, 2800.0]);
+                boxm([0.0, 7800.0, z + 200.0], [12000.0, 200.0, 2800.0]);
+            }
+        }
+        // beam drop under the second slab, clear of the walls
+        boxm([2000.0, 3000.0, 2600.0], [8000.0, 300.0, 400.0]);
+        m
+    };
+    let run = |mode: SliverMode| {
+        let o = Opts { scale: 100.0, floors: 1, keep_interior: true, slivers: mode, exploded: false, threemf: false, ..Default::default() };
+        pipeline::run(build(), "block.stl", &o, &mut Mem::default(), &mut |_| {}).unwrap()
+    };
+    let size_z = |r: &serde_json::Value, i: usize| r["parts"][i]["size"][2].as_f64().unwrap();
+    let keep = run(SliverMode::Keep);
+    assert_eq!(keep["slivers"]["found"], 1, "{}", keep["floors"]);
+    let att = run(SliverMode::Attach);
+    assert_eq!(att["slivers"]["attached"], 1);
+    // the piece above reaches 4 mm lower; the piece below is no taller than before
+    assert!((size_z(&att, 1) - size_z(&keep, 1) - 4.0).abs() < 0.05, "{} {}", att["parts"], keep["parts"]);
+    let drop = run(SliverMode::Drop);
+    assert_eq!(drop["slivers"]["dropped"], 1);
+    assert_eq!(drop["parts"][1]["size"], keep["parts"][1]["size"]);
+    // a bed 32 mm high: 30 mm storeys fit, the piece above with the beam would not: dropped
+    let o = Opts { scale: 100.0, floors: 1, keep_interior: true, bed: [256.0, 256.0, 32.0], exploded: false, threemf: false, ..Default::default() };
+    let low = pipeline::run(build(), "block.stl", &o, &mut Mem::default(), &mut |_| {}).unwrap();
+    assert_eq!(low["slivers"]["attached"], 0, "{}", low["slivers"]);
+    assert_eq!(low["slivers"]["dropped"], 1);
+}

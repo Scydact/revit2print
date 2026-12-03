@@ -41,6 +41,9 @@ Options
   --floors N         split by floor: one piece per N storeys (X/Y bed cuts still apply)
   --floor-cut C      under (default): cut under each slab, so a piece carries its floor
                      and the storey below is open on top (lift-off model); top: on slab tops
+  --slivers M        floating slivers under a cut (beam drops, soffits left touching only the
+                     cut, in mid-air when printed upright): attach (default; moved to the piece
+                     above, dropped if it would then not fit), drop, keep; a warning says when
   --out DIR          output folder (default <stl>_print)
   --dry-run          report only, write no meshes
   --no-exploded      skip the exploded view image
@@ -126,6 +129,7 @@ fn main() {
                 "top" => o.floor_cut_top = true,
                 _ => fail("--floor-cut must be under or top"),
             },
+            "--slivers" => o.slivers = r2p_core::sliver::SliverMode::parse(&val()).unwrap_or_else(|e| fail(&e)),
             "--out" => out = Some(val()),
             "--dry-run" => o.dry_run = true,
             "--no-exploded" => o.exploded = false,

@@ -69,6 +69,7 @@ and keep the brim margin at least as wide as any skirt or brim your slicer adds.
 | `--keep-interior` | off | Keep interior walls and furniture: cutaways, and with `--floors` floor-plan cross-sections. Too-thin parts are still removed |
 | `--no-rotate` | off | Do not turn the model 90 degrees in plan |
 | `--floors N` | off | Split by floor: one piece per N storeys, for a lift-off model. X/Y cuts for the bed still apply |
+| `--slivers` | `attach` | Bodies left touching only a cut above them (beam drops under a slab) would print in mid-air: `attach` moves them to the piece above (dropped if that piece would no longer fit), `drop` removes them, `keep` leaves them. A warning says when there are any |
 | `--floor-cut` | `under` | `under`: cut under each slab, so a piece carries its floor and the storey below is open on top. `top`: cut on slab tops |
 | `--no-exploded`, `--no-labels`, `--no-3mf` | off | Skip outputs |
 | `--dry-run` | off | Report only |
