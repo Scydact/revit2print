@@ -263,7 +263,7 @@ fn cut_intervals(p: &[[f64; 3]], f: &[[u32; 3]], est: &[usize], mn: &[[f64; 3]],
 /// it, then packed like the real plates. Floor mode: the floor cuts in Z, taller stacks
 /// split evenly. None when the grid is too big to be worth it.
 #[allow(clippy::too_many_arguments)]
-fn layout_estimate(pv: &[[f64; 3]], f: &[[u32; 3]], est: &[usize], zcuts: Option<&[f64]>, deg: f64, s: f64, bed: [f64; 3], no_rotate: bool) -> Option<(usize, usize)> {
+fn layout_estimate(pv: &[[f64; 3]], f: &[[u32; 3]], est: &[usize], zcuts: Option<&[f64]>, deg: f64, s: f64, bed: [f64; 3], no_rotate: bool) -> Option<(usize, usize, f64)> {
     let (sn, cs) = deg.to_radians().sin_cos();
     let mut q: Vec<[f64; 3]> = pv.iter().map(|p| [(p[0] * cs - p[1] * sn) * s, (p[0] * sn + p[1] * cs) * s, p[2] * s]).collect();
     let mut lo = [f64::INFINITY; 3];
@@ -349,15 +349,16 @@ fn layout_estimate(pv: &[[f64; 3]], f: &[[u32; 3]], est: &[usize], zcuts: Option
         }
     }
     let sizes: Vec<(f64, f64)> = boxes.iter().filter(|b| b.0[0].is_finite()).map(|b| ((b.1[0] - b.0[0]).max(0.0), (b.1[1] - b.0[1]).max(0.0))).collect();
-    Some((sizes.len(), pack_plates(&sizes, bed[0], bed[1]).len()))
+    let area: f64 = sizes.iter().map(|s| s.0 * s.1).sum();
+    Some((sizes.len(), pack_plates(&sizes, bed[0], bed[1]).len(), area))
 }
 
 /// Plan rotation to apply (degrees, counterclockwise about Z) and its report entry.
 /// Auto: the main wall direction of the kept model (kakudai-orient), a candidate when the
 /// walls agree (at least half of the wall area within 2 degrees) or, for a shape without
 /// clear walls, when the footprint rectangle at that angle is at least 5% smaller. The
-/// candidate is used when its estimated layout needs no more plates (then no more pieces)
-/// than the model as exported; aligned walls also give cleaner seams.
+/// candidate is used when its estimated layout needs fewer plates (then pieces) than the
+/// model as exported, or as many with a footprint total at least 1% smaller.
 #[allow(clippy::too_many_arguments)]
 fn plan_turn(pv: &[[f64; 3]], f: &[[u32; 3]], est: &[usize], zcuts: Option<&[f64]>, opt: Option<f64>, bed: [f64; 3], s: f64, no_rotate: bool, log: &mut dyn FnMut(&str)) -> (f64, Value) {
     if let Some(a) = opt {
@@ -393,16 +394,18 @@ fn plan_turn(pv: &[[f64; 3]], f: &[[u32; 3]], est: &[usize], zcuts: Option<&[f64
         log(&format!("plan rotation: main walls at {:.2} deg ({how}): not turned, walls disagree", r.angle_deg));
     } else {
         let (e0, e1) = (layout_estimate(pv, f, est, zcuts, 0.0, s, bed, no_rotate), layout_estimate(pv, f, est, zcuts, turn, s, bed, no_rotate));
+        // fewer plates, then fewer pieces; on a tie, the smaller total of piece footprints
+        // (boxes that pack tighter); a 1% margin keeps the model as exported when it is close
         let better = match (e0, e1) {
-            (Some((p0, l0)), Some((p1, l1))) => (l1, p1) <= (l0, p0),
+            (Some((p0, l0, a0)), Some((p1, l1, a1))) => (l1, p1) < (l0, p0) || ((l1, p1) == (l0, p0) && a1 < 0.99 * a0),
             _ => true,
         };
-        let est_txt = |e: Option<(usize, usize)>| e.map_or("?".to_string(), |(p, l)| format!("{p} pieces on {l} plates"));
+        let est_txt = |e: Option<(usize, usize, f64)>| e.map_or("?".to_string(), |(p, l, a)| format!("{p} pieces on {l} plates ({:.0} cm2 of piece boxes)", a / 100.0));
         log(&format!("plan rotation: main walls at {:.2} deg ({how}); estimate turned {:.2} deg: {}, as exported: {}: {}",
             r.angle_deg, turn, est_txt(e1), est_txt(e0), if better { "turned" } else { "not turned" }));
         if let (Some(x), Some(y)) = (e0, e1) {
-            j["estimate_as_exported"] = json!({"pieces": x.0, "plates": x.1});
-            j["estimate_turned"] = json!({"pieces": y.0, "plates": y.1});
+            j["estimate_as_exported"] = json!({"pieces": x.0, "plates": x.1, "box_cm2": (x.2 / 100.0).round()});
+            j["estimate_turned"] = json!({"pieces": y.0, "plates": y.1, "box_cm2": (y.2 / 100.0).round()});
         }
         if better {
             a = turn;

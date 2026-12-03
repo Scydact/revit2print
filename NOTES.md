@@ -480,6 +480,27 @@ Design (core/src/plates.rs), option --optimise-plates (off by default):
   1:75 floors: 26 of 40 inside; test house 1:25 floors (solid pieces): all 48 in strips.
   Labels never touch a piece's shadow (3MF checked at 0.5 mm).
 
+## Support estimate vs OrcaSlicer (2026-12-03)
+- Reference 1:75, --optimise-plates with and without --keep-upright; all-plates 3MF with
+  enable_support=1, support_type normal(auto), threshold 45; OrcaSlicer 2.5.3 CLI
+  --slice 0 --export-statistics. Tested:
+  all upright: 7 plates, 173 h (supports 92 h), support 4768 g, model 3114 g;
+  laid down where better: 10 plates, 138 h (-20%, supports 57 h), support 3047 g (-36%).
+- Estimate (support area) vs Orca support volume per plate: r = 0.86 over 17 plates. Upright
+  areas run about 2x high relative to Orca: short spans between walls are bridged without
+  support, which the estimate does not model yet (a possible refinement: skip downward faces
+  whose span to the nearest wall is under ~20 mm). The bias favours laying down, which the
+  slice confirms here.
+
+## Plan rotation tie and CI actions (2026-12-03)
+- layout_estimate also sums the piece box areas; plan rotation now turns when it needs fewer
+  plates, then fewer pieces, or as many with box area at least 1% smaller. Reference model:
+  turned boxes are always larger there, so it stays as exported; 1:100 floors back to 13
+  plates (14 with the old tie rule); all other runs equal their best earlier result.
+- CI actions moved to the Node 24 majors (checkout v7, upload-artifact v7, configure-pages
+  v6, upload-pages-artifact v5, deploy-pages v5, action-gh-release v3); none of their
+  breaking changes apply here (GitHub-hosted runners, no dotfiles in the Pages artifact).
+
 ## Queue (user requests, 2026-12-03)
 1. Plate optimisation: done (see "Plate optimisation" above). Possible next steps: score poses
    by support volume (area x height) instead of area; check against a slicer; part strength
@@ -487,7 +508,8 @@ Design (core/src/plates.rs), option --optimise-plates (off by default):
 2. Piece labels on the plate: done (see "Plate labels" above).
 3. Plan rotation at any angle: done (see "Plan rotation" above). Possible next step: try a
    few more candidate angles (footprint rectangle, 45 deg) through layout_estimate.
-4. Group the web options into clearer sections (deferred).
+4. Group the web options into clearer sections: done (desktop layout with tabs and live
+   steps). Desktop GUI version deferred.
 
 ## tools/ caveat (now `_archive/debug_tools` and `python/tools`)
 Debug helpers from this session, not polished: some hardcode the reference model's
