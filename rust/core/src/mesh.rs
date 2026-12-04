@@ -140,7 +140,12 @@ fn find(par: &mut [u32], mut x: u32) -> u32 {
 
 /// Revit elements: welded components, split again at file-order runs.
 /// Elements are contiguous face ranges; returns starts with a final sentinel.
-pub fn split_elements(m: &Mesh) -> Vec<u32> {
+/// Runs of one component that are open on their own and close together are one element
+/// (faces reordered to keep it contiguous): Vectorworks writes the first triangle of every
+/// face of a body, then other bodies, then the second triangles (Tested: ESTRUCTURAL, its
+/// truss braces were two open halves, cut without caps: hollow pieces). Revit elements are
+/// open by edges (they share vertices, not edges), so their runs never close and stay apart.
+pub fn split_elements(m: &mut Mesh) -> Vec<u32> {
     let mut par: Vec<u32> = (0..m.p.len() as u32).collect();
     for t in &m.f {
         for (a, b) in [(t[0], t[1]), (t[1], t[2])] {
@@ -152,16 +157,113 @@ pub fn split_elements(m: &Mesh) -> Vec<u32> {
         }
     }
     let mut starts = vec![0u32];
+    let mut comp = vec![];
     let mut prev = u32::MAX;
     for (i, t) in m.f.iter().enumerate() {
         let c = find(&mut par, t[0]);
-        if i > 0 && c != prev {
+        if i == 0 {
+            comp.push(c);
+        } else if c != prev {
             starts.push(i as u32);
+            comp.push(c);
         }
         prev = c;
     }
     starts.push(m.f.len() as u32);
-    starts
+    drop(par);
+    merge_open_runs(m, starts, &comp)
+}
+
+type FxMap<K, V> = HashMap<K, V, BuildHasherDefault<Fx>>;
+
+#[inline]
+fn edge_key(a: u32, b: u32) -> u64 {
+    let (lo, hi) = if a < b { (a, b) } else { (b, a) };
+    ((lo as u64) << 32) | hi as u64
+}
+
+/// Edges used by exactly one face of `faces`.
+fn open_edges(faces: &[[u32; 3]]) -> Vec<u64> {
+    let mut n: FxMap<u64, u32> = FxMap::default();
+    for t in faces {
+        for k in 0..3 {
+            *n.entry(edge_key(t[k], t[(k + 1) % 3])).or_default() += 1;
+        }
+    }
+    n.into_iter().filter(|&(_, c)| c == 1).map(|(e, _)| e).collect()
+}
+
+/// See split_elements: joins runs of one component (`comp` per run) that are open and
+/// share open edges, when the group they form is closed.
+fn merge_open_runs(m: &mut Mesh, starts: Vec<u32>, comp: &[u32]) -> Vec<u32> {
+    let nr = comp.len();
+    let mut runs_of: FxMap<u64, Vec<usize>> = FxMap::default();
+    for (r, &c) in comp.iter().enumerate() {
+        runs_of.entry(c as u64).or_default().push(r);
+    }
+    let mut group: Vec<usize> = (0..nr).collect(); // run -> first run of its element
+    let mut merged = false;
+    for runs in runs_of.values().filter(|r| r.len() > 1) {
+        let faces = |r: usize| &m.f[starts[r] as usize..starts[r + 1] as usize];
+        // open edge -> runs open along it
+        let mut by_edge: FxMap<u64, Vec<usize>> = FxMap::default();
+        for &r in runs {
+            for e in open_edges(faces(r)) {
+                by_edge.entry(e).or_default().push(r);
+            }
+        }
+        // union of runs that share an open edge (smallest run index is the root)
+        let mut up: FxMap<u64, usize> = runs.iter().map(|&r| (r as u64, r)).collect();
+        fn root(up: &mut FxMap<u64, usize>, mut r: usize) -> usize {
+            while up[&(r as u64)] != r {
+                r = up[&(r as u64)];
+            }
+            r
+        }
+        for rs in by_edge.values().filter(|rs| rs.len() > 1) {
+            for w in rs.windows(2) {
+                let (a, b) = (root(&mut up, w[0]), root(&mut up, w[1]));
+                if a != b {
+                    up.insert(a.max(b) as u64, a.min(b));
+                }
+            }
+        }
+        let mut members: FxMap<u64, Vec<usize>> = FxMap::default();
+        for &r in runs {
+            let g = root(&mut up, r);
+            members.entry(g as u64).or_default().push(r);
+        }
+        for (g, rs) in members {
+            if rs.len() < 2 {
+                continue;
+            }
+            let all: Vec<[u32; 3]> = rs.iter().flat_map(|&r| faces(r).iter().copied()).collect();
+            if open_edges(&all).is_empty() {
+                for &r in &rs {
+                    group[r] = g as usize;
+                }
+                merged = true;
+            }
+        }
+    }
+    if !merged {
+        return starts;
+    }
+    // reorder: each element's runs together, elements in the order of their first run
+    let mut members: Vec<Vec<usize>> = vec![vec![]; nr];
+    for r in 0..nr {
+        members[group[r]].push(r);
+    }
+    let mut f = Vec::with_capacity(m.f.len());
+    let mut st = vec![0u32];
+    for rs in members.iter().filter(|rs| !rs.is_empty()) {
+        for &r in rs {
+            f.extend_from_slice(&m.f[starts[r] as usize..starts[r + 1] as usize]);
+        }
+        st.push(f.len() as u32);
+    }
+    m.f = f;
+    st
 }
 
 fn median(v: &mut [f64]) -> f64 {
@@ -443,5 +545,49 @@ pub fn display_mesh(m: &Mesh, max_tris: usize) -> (Vec<f32>, Vec<u32>) {
             return (p, f);
         }
         cell *= 1.5;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A unit box at x offset `x0`: 8 vertices from `base`, 12 triangles as 6 quads (a, b).
+    fn box_quads(p: &mut Vec<V3>, x0: f32) -> Vec<([u32; 3], [u32; 3])> {
+        let base = p.len() as u32;
+        for k in 0..8 {
+            p.push([x0 + (k & 1) as f32, ((k >> 1) & 1) as f32, ((k >> 2) & 1) as f32]);
+        }
+        let q = |a: u32, b: u32, c: u32, d: u32| ([base + a, base + b, base + c], [base + a, base + c, base + d]);
+        vec![q(0, 2, 3, 1), q(4, 5, 7, 6), q(0, 1, 5, 4), q(2, 6, 7, 3), q(0, 4, 6, 2), q(1, 3, 7, 5)]
+    }
+
+    #[test]
+    fn interleaved_halves_join_into_one_element() {
+        // Vectorworks order: first triangles of box A, then box B whole, then the second
+        // triangles of box A. A's halves are open alone and closed together.
+        let mut p = vec![];
+        let a = box_quads(&mut p, 0.0);
+        let b = box_quads(&mut p, 5.0);
+        let mut f: Vec<[u32; 3]> = a.iter().map(|q| q.0).collect();
+        f.extend(b.iter().flat_map(|q| [q.0, q.1]));
+        f.extend(a.iter().map(|q| q.1));
+        let mut m = Mesh { p, f };
+        let st = split_elements(&mut m);
+        assert_eq!(st, vec![0, 12, 24]);
+        assert!(open_edges(&m.f[0..12]).is_empty() && open_edges(&m.f[12..24]).is_empty());
+    }
+
+    #[test]
+    fn open_runs_that_stay_open_stay_apart() {
+        // two runs of one component that do not close together (Revit-like): kept as two
+        let mut p = vec![];
+        let a = box_quads(&mut p, 0.0);
+        let f: Vec<[u32; 3]> = vec![a[0].0, a[1].0, a[0].1];
+        let mut m = Mesh { p, f: f.clone() };
+        // a[1].0 is not connected to a[0]: three runs, nothing closes
+        let st = split_elements(&mut m);
+        assert_eq!(st.len() - 1, 3);
+        assert_eq!(m.f, f);
     }
 }

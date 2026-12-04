@@ -282,6 +282,11 @@ impl Bvh {
 
     /// Any hit along the ray o + t d, t in (0, inf).
     pub fn occluded(&self, o: V3, d: V3) -> bool {
+        self.hit_within(o, d, f32::INFINITY)
+    }
+
+    /// Any hit along the ray o + t d, t in (0, tmax) (d unit: tmax is a distance).
+    pub fn hit_within(&self, o: V3, d: V3, tmax: f32) -> bool {
         let inv = [1.0 / d[0], 1.0 / d[1], 1.0 / d[2]];
         let neg = [inv[0] < 0.0, inv[1] < 0.0, inv[2] < 0.0];
         let mut stack = [0u32; 128];
@@ -292,14 +297,14 @@ impl Bvh {
             if n.count > 0 {
                 let f = n.left_first as usize;
                 for t in &self.tris[f..f + n.count as usize] {
-                    if hit_tri(o, d, t) {
+                    if hit_tri(o, d, t) < tmax {
                         return true;
                     }
                 }
             } else {
                 let l = n.left_first;
-                let dl = box_t(&self.nodes[l as usize], o, inv, neg);
-                let dr = box_t(&self.nodes[l as usize + 1], o, inv, neg);
+                let dl = box_t(&self.nodes[l as usize], o, inv, neg).filter(|&t| t < tmax);
+                let dr = box_t(&self.nodes[l as usize + 1], o, inv, neg).filter(|&t| t < tmax);
                 match (dl, dr) {
                     (Some(a), Some(b)) => {
                         let (near, far) = if a <= b { (l, l + 1) } else { (l + 1, l) };
@@ -347,25 +352,26 @@ fn box_t(n: &Node, o: V3, inv: V3, neg: [bool; 3]) -> Option<f32> {
     }
 }
 
-/// Moller-Trumbore, two-sided, t > tiny.
+/// Moller-Trumbore, two-sided: hit distance t > tiny, else infinity.
 #[inline]
-fn hit_tri(o: V3, d: V3, t: &[V3; 3]) -> bool {
+fn hit_tri(o: V3, d: V3, t: &[V3; 3]) -> f32 {
     let (v0, e1, e2) = (t[0], t[1], t[2]);
     let p = cross(d, e2);
     let det = dot(e1, p);
     if det.abs() < 1e-20 {
-        return false;
+        return f32::INFINITY;
     }
     let inv = 1.0 / det;
     let s = sub(o, v0);
     let u = dot(s, p) * inv;
     if !(0.0..=1.0).contains(&u) {
-        return false;
+        return f32::INFINITY;
     }
     let q = cross(s, e1);
     let v = dot(d, q) * inv;
     if v < 0.0 || u + v > 1.0 {
-        return false;
+        return f32::INFINITY;
     }
-    dot(e2, q) * inv > 1e-7
+    let t = dot(e2, q) * inv;
+    if t > 1e-7 { t } else { f32::INFINITY }
 }

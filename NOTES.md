@@ -830,6 +830,27 @@ Design (core/src/plates.rs), option --optimise-plates (off by default):
   header; tips stay open while the pointer crosses to them (bridges and a short delay) and
   show one sentence per line with the Guide link on its own line.
 
+## ESTRUCTURAL: hollow braces, hidden columns (2026-12-04, branch fix/estructural-braces-columns)
+- Setup on the Windows machine: VS 2022 Build Tools (C++), rustup stable + nightly (rust-src,
+  wasm32-unknown-unknown), wasm-bindgen-cli 0.2.130, npm ci in rust/web, gh signed in (WRITE
+  on Scydact/revit2print, not admin). Python not installed. Dev server: .claude/launch.json
+  "web" (Vite on 127.0.0.1:8766). Tested: cargo test, build_wasm.sh, npm run build.
+- Hollow pieces after split by floor: Vectorworks writes the first triangle of every quad of
+  a body, then other bodies, then the second triangles. The file-order run split made each
+  truss brace two open halves, cut without caps. split_elements now joins runs of one
+  component that are open alone and close together (faces reordered). Revit runs are open by
+  edges, so they never close and stay apart. Tested: 563 -> 545 elements, open elements cut
+  without caps 39 -> 4, 18 inside-out bodies now turned, 53 -> 49 plates (1:100, every floor).
+  The 4 left are columns exported with two internal diagonal faces (non-manifold): source
+  defect, left as is.
+- Hidden columns: about 40 solid interior columns (most in the storey between the basement
+  slabs, z -3 to 0 m, plan 80 x 48 m) score 0.01 to 0.04 on the exterior check, under the
+  0.04 threshold: a wide, low storey sees little sky. Not a keep_interior issue (it defaults
+  off everywhere). User wants columns kept with keep interior off. In progress: a column
+  detector (narrow vertical prism, storey high, something on top within a slab depth, found
+  with Bvh::hit_within) kept like stairs. Workaround meanwhile: threshold 0.005 or keep
+  interior.
+
 ## Queue (user requests, 2026-12-03)
 1. Plate optimisation: done (see "Plate optimisation" above). Possible next steps: score poses
    by support volume (area x height) instead of area; check against a slicer; part strength

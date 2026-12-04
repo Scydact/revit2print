@@ -54,7 +54,7 @@ impl Prepared {
         if from_scale > 0.0 {
             log(&format!("scale model at 1:{}: scaled back to real size", g(from_scale)));
         }
-        let starts = split_elements(&m);
+        let starts = split_elements(&mut m);
         log(&format!("elements {}", starts.len() - 1));
         let stairs = find_stairs(&m, &starts);
         Ok(Prepared { mesh: m, starts, stairs, scores: None, units_opt: units_opt.to_string(), from_opt, unit, why, from_scale, factor, seed })
