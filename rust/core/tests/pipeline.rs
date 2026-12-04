@@ -483,3 +483,34 @@ fn floor_cut_auto_finds_a_frame() {
     assert!(c.len() == 3 && c.iter().zip([30.0, 60.0, 90.0]).all(|(x, y)| (x - y).abs() < 0.11), "{c:?} {}", rep["floors"]);
     assert!(rep["floors"]["slabs_mm"][1]["beams_better"].as_bool().unwrap());
 }
+
+/// A building whose walls run along X and Y but which steps along a diagonal (blocks offset
+/// in both directions): turned 45 degrees it is long and narrow, 4 pieces instead of 7 and
+/// 2 plates instead of 4 (estimate; 2 instead of 3 in a full run), so auto plan rotation
+/// turns it although its walls are already aligned.
+#[test]
+fn plan_rotation_turns_a_diagonal_staircase() {
+    use r2p_core::Mesh;
+    let mut m = Mesh { p: vec![], f: vec![] };
+    let mut boxm = |lo: [f32; 3], s: [f32; 3]| {
+        let n = m.p.len() as u32;
+        for i in 0..8u32 {
+            m.p.push([lo[0] + (i & 1) as f32 * s[0], lo[1] + ((i >> 1) & 1) as f32 * s[1], lo[2] + ((i >> 2) & 1) as f32 * s[2]]);
+        }
+        for q in [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]] {
+            m.f.push([n + q[0], n + q[1], n + q[2]]);
+            m.f.push([n + q[0], n + q[2], n + q[3]]);
+        }
+    };
+    for i in 0..16 {
+        let o = i as f32 * 4000.0;
+        boxm([o, o, 0.0], [6000.0, 6000.0, 6000.0]);
+    }
+    let o = Opts { scale: 100.0, keep_interior: true, dry_run: true, ..Default::default() };
+    let rep = pipeline::run(m, "steps.stl", &o, &mut Mem::default(), &mut |_| {}).unwrap();
+    let pr = &rep["plan_rotation"];
+    // found by the footprint rectangle (the same angle as 45 degrees to the walls)
+    assert_ne!(pr["chosen"], "walls", "{pr}");
+    assert!((pr["deg"].as_f64().unwrap().abs() - 45.0).abs() < 0.5, "{pr}");
+    assert!(pr["estimate_turned"]["pieces"].as_u64() < pr["estimate_as_exported"]["pieces"].as_u64(), "{pr}");
+}

@@ -120,7 +120,33 @@ fn layout_estimate(pv: &[[f64; 3]], f: &[[u32; 3]], est: &[usize], zcuts: Option
             }
         }
     }
-    let sizes: Vec<(f64, f64)> = boxes.iter().filter(|b| b.0[0].is_finite()).map(|b| ((b.1[0] - b.0[0]).max(0.0), (b.1[1] - b.0[1]).max(0.0))).collect();
+    // floor mode: a level that fits the bed whole (turned on the plate if need be) is one
+    // piece whatever the model's turn, as in the real run: its footprint at the fit angle
+    let mut whole: Vec<Option<(f64, f64)>> = vec![None; n[2]];
+    if zcuts.is_some() {
+        for (iz, wl) in whole.iter_mut().enumerate() {
+            let (z0, z1) = (edges[2][iz], edges[2][iz + 1]);
+            let pts: Vec<[f64; 2]> = f.iter().filter(|t| {
+                let z = t.map(|v| q[v as usize][2]);
+                z[0].min(z[1]).min(z[2]) < z1 - 0.05 && z[0].max(z[1]).max(z[2]) > z0 + 0.05
+            }).flat_map(|t| t.map(|v| [q[v as usize][0], q[v as usize][1]])).collect();
+            if let Some(a) = crate::plates::fit_angle(&pts, bed[0], bed[1]) {
+                let (sn, cs) = a.to_radians().sin_cos();
+                let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+                for p in &pts {
+                    let r = [p[0] * cs - p[1] * sn, p[0] * sn + p[1] * cs];
+                    for k in 0..2 {
+                        lo[k] = lo[k].min(r[k]);
+                        hi[k] = hi[k].max(r[k]);
+                    }
+                }
+                *wl = Some((hi[0] - lo[0], hi[1] - lo[1]));
+            }
+        }
+    }
+    let mut sizes: Vec<(f64, f64)> = boxes.iter().enumerate().filter(|(i, b)| b.0[0].is_finite() && whole[i / (n[0] * n[1])].is_none())
+        .map(|(_, b)| ((b.1[0] - b.0[0]).max(0.0), (b.1[1] - b.0[1]).max(0.0))).collect();
+    sizes.extend(whole.iter().flatten());
     let area: f64 = sizes.iter().map(|s| s.0 * s.1).sum();
     Some((sizes.len(), crate::pack::shelf(&sizes, bed[0], bed[1]).len(), area))
 }
@@ -159,28 +185,72 @@ fn plan_turn(pv: &[[f64; 3]], f: &[[u32; 3]], est: &[usize], zcuts: Option<&[f64
     let how = if walls { format!("walls, {:.0}% of the wall area agrees", 100.0 * r.confidence) } else { "footprint rectangle".to_string() };
     let mut j = json!({"source": "auto", "detected_deg": (r.angle_deg * 100.0).round() / 100.0,
         "method": if walls { "walls" } else { "footprint" }, "confidence": (r.confidence * 1000.0).round() / 1000.0});
+    // candidate turns: the main walls (when they agree), the footprint's tightest rectangle,
+    // and 45 degrees to the walls (a long diagonal building); each in [-45, 45)
+    let norm = |d: f64| {
+        let x = d.rem_euclid(90.0);
+        if x >= 45.0 { x - 90.0 } else { x }
+    };
+    let mut cands: Vec<(f64, &str)> = vec![];
+    let add = |c: &mut Vec<(f64, &str)>, d: f64, why: &'static str| {
+        let d = (norm(d) * 100.0).round() / 100.0;
+        if d.abs() >= 0.05 && c.iter().all(|x| (x.0 - d).abs() > 0.5) {
+            c.push((d, why));
+        }
+    };
+    if agree {
+        add(&mut cands, turn, if walls { "walls" } else { "footprint rectangle" });
+    }
+    let plan: Vec<[f64; 2]> = pv.iter().map(|p| [p[0], p[1]]).collect();
+    add(&mut cands, -crate::orient::min_area_rect(&plan).angle.to_degrees(), "footprint rectangle");
+    if walls {
+        add(&mut cands, turn + 45.0, "45 deg to the walls");
+    }
     let mut a = 0.0;
-    if r.angle_deg.abs() < 0.05 {
+    if cands.is_empty() {
         log(&format!("plan rotation: main walls at {:.2} deg ({how}): already aligned", r.angle_deg));
-    } else if !agree {
-        log(&format!("plan rotation: main walls at {:.2} deg ({how}): not turned, walls disagree", r.angle_deg));
     } else {
-        let (e0, e1) = (layout_estimate(pv, f, est, zcuts, 0.0, s, bed, no_rotate), layout_estimate(pv, f, est, zcuts, turn, s, bed, no_rotate));
+        let e0 = layout_estimate(pv, f, est, zcuts, 0.0, s, bed, no_rotate);
+        let es: Vec<Option<(usize, usize, f64)>> = cands.iter().map(|c| layout_estimate(pv, f, est, zcuts, c.0, s, bed, no_rotate)).collect();
         // fewer plates, then fewer pieces; on a tie, the smaller total of piece footprints
         // (boxes that pack tighter); a 1% margin keeps the model as exported when it is close
-        let better = match (e0, e1) {
-            (Some((p0, l0, a0)), Some((p1, l1, a1))) => (l1, p1) < (l0, p0) || ((l1, p1) == (l0, p0) && a1 < 0.99 * a0),
-            _ => true,
+        let better = |x: Option<(usize, usize, f64)>, y: Option<(usize, usize, f64)>| match (x, y) {
+            (Some((p1, l1, a1)), Some((p0, l0, a0))) => (l1, p1) < (l0, p0) || ((l1, p1) == (l0, p0) && a1 < 0.99 * a0),
+            (Some(_), None) => true,
+            _ => false,
         };
-        let est_txt = |e: Option<(usize, usize, f64)>| e.map_or("?".to_string(), |(p, l, a)| format!("{p} pieces on {l} plates ({:.0} cm2 of piece boxes)", a / 100.0));
-        log(&format!("plan rotation: main walls at {:.2} deg ({how}); estimate turned {:.2} deg: {}, as exported: {}: {}",
-            r.angle_deg, turn, est_txt(e1), est_txt(e0), if better { "turned" } else { "not turned" }));
-        if let (Some(x), Some(y)) = (e0, e1) {
-            j["estimate_as_exported"] = json!({"pieces": x.0, "plates": x.1, "box_cm2": (x.2 / 100.0).round()});
-            j["estimate_turned"] = json!({"pieces": y.0, "plates": y.1, "box_cm2": (y.2 / 100.0).round()});
+        // the walls angle may win on footprint alone (as before); the other candidates turn
+        // the model only for a clear gain: at least 2 plates (10% of many) fewer, since the
+        // estimate packs boxes and can be a plate off the real packing, or as many plates and
+        // fewer pieces (the cut count is exact)
+        let fewer = |x: Option<(usize, usize, f64)>, y: Option<(usize, usize, f64)>| match (x, y) {
+            (Some((p1, l1, _)), Some((p0, l0, _))) => l1 + ((l0 + 5) / 10).max(2) <= l0 || (l1 <= l0 && p1 < p0),
+            (Some(_), None) => true,
+            _ => false,
+        };
+        let mut best: Option<usize> = None;
+        for k in 0..cands.len() {
+            let against = best.map_or(e0, |b| es[b]);
+            let wins = if cands[k].1 == "walls" || (cands[k].1 == "footprint rectangle" && k == 0 && agree && !walls) { better(es[k], against) } else { fewer(es[k], against) };
+            if wins || (best.is_none() && e0.is_none()) {
+                best = Some(k);
+            }
         }
-        if better {
-            a = turn;
+        let est_txt = |e: Option<(usize, usize, f64)>| e.map_or("?".to_string(), |(p, l, a)| format!("{p} pieces on {l} plates ({:.0} cm2 of piece boxes)", a / 100.0));
+        log(&format!("plan rotation: main walls at {:.2} deg ({how}); as exported: {}{}: {}", r.angle_deg, est_txt(e0),
+            cands.iter().zip(&es).map(|(c, e)| format!("; {} {:.2} deg: {}", c.1, c.0, est_txt(*e))).collect::<String>(),
+            best.map_or("not turned".to_string(), |b| format!("turned {:.2} deg ({})", cands[b].0, cands[b].1))));
+        j["candidates"] = json!(cands.iter().zip(&es).map(|(c, e)| json!({"deg": c.0, "why": c.1,
+            "estimate": e.map(|x| json!({"pieces": x.0, "plates": x.1, "box_cm2": (x.2 / 100.0).round()}))})).collect::<Vec<_>>());
+        if let Some(x) = e0 {
+            j["estimate_as_exported"] = json!({"pieces": x.0, "plates": x.1, "box_cm2": (x.2 / 100.0).round()});
+        }
+        if let Some(b) = best {
+            a = cands[b].0;
+            j["chosen"] = json!(cands[b].1);
+            if let Some(y) = es[b] {
+                j["estimate_turned"] = json!({"pieces": y.0, "plates": y.1, "box_cm2": (y.2 / 100.0).round()});
+            }
         }
     }
     j["deg"] = json!((a * 100.0).round() / 100.0);

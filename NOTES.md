@@ -672,6 +672,19 @@ Design (core/src/plates.rs), option --optimise-plates (off by default):
   horizontal). Our overhang limit is 45 from vertical (= 45 from horizontal), stricter than
   the preset's 60-from-vertical equivalent. Not changed without a slicing comparison.
 
+## Plan rotation: more candidate angles (2026-12-03)
+- Candidates: main walls (when they agree, as before), the footprint's minimum-area
+  rectangle, and 45 deg to the walls; each scored with layout_estimate. The walls angle may
+  still win on 1% less box area; the others only for a clear gain (at least 2 plates, or 10%
+  of many, fewer; or as many plates and fewer pieces), since the estimate packs boxes and was
+  a plate off the real outline packing on the 1:200 model.
+- layout_estimate in floor mode now counts a level that fits the bed whole (fit_angle) as
+  one piece, as the real run does; before, 45 deg looked better on the 1:200 model.
+- Tested: no reference run turns (reports only gain the candidate list). Synthetic stepped
+  building (16 blocks along a diagonal, walls along X / Y): turned 45 deg, 2 plates instead
+  of 3 in a full run; a 12-block one: 3 plates either way, fewer pieces turned.
+- Bug found by the test and fixed before commit: the first rule ranked pieces before plates.
+
 ## Queue (user requests, 2026-12-03)
 1. Plate optimisation: done (see "Plate optimisation" above). Possible next steps: score poses
    by support volume (area x height) instead of area; check against a slicer; part strength
