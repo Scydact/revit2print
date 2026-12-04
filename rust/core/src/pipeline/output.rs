@@ -17,6 +17,8 @@ pub(super) struct Part {
     pub support: (f64, f64),
     /// carries floating slivers: the project 3MF turns supports on for it
     pub needs_support: bool,
+    /// its triangles in its plate's STL: (first, count), for viewers that colour by piece
+    pub plate_tris: (usize, usize),
 }
 
 /// parts/*.stl and clean_full.stl, and the parts list.
@@ -44,7 +46,7 @@ pub(super) fn write_parts(piece_tris: &[Vec<Tri>], grid: &Grid, needs_support: &
         }
         all.extend_from_slice(t);
         parts.push(Part { name, cell: *c, id, min: lo.map(r1), size: [r1(hi[0] - lo[0]), r1(hi[1] - lo[1]), r1(hi[2] - lo[2])], plate: 0,
-            pose: crate::plates::Pose::Upright, support: (0.0, 0.0), needs_support: needs_support.contains(&id) });
+            pose: crate::plates::Pose::Upright, support: (0.0, 0.0), needs_support: needs_support.contains(&id), plate_tris: (0, 0) });
     }
     sink.put("clean_full.stl", stl_bytes(&all))?;
     drop(all);
@@ -104,9 +106,11 @@ pub(super) fn write_plates(layout: Layout, parts: &mut [Part], piece_tris: &[Vec
     let mut shift: Vec<(f64, f64)> = vec![];
     for (pi, pl) in plates.iter().enumerate() {
         let mut tris: Vec<Tri> = vec![];
+        let mut ranges = vec![];
         for pc in pl {
             let (mn, sz) = print_box[pc.piece];
             let ((ox, oy), _) = place(pc);
+            ranges.push((pc.piece, tris.len(), print_tris[pc.piece].len()));
             for t in &print_tris[pc.piece] {
                 tris.push(t.map(|v| {
                     let q = [v[0] as f64 - mn[0], v[1] as f64 - mn[1], v[2] as f64 - mn[2]];
@@ -151,6 +155,9 @@ pub(super) fn write_plates(layout: Layout, parts: &mut [Part], piece_tris: &[Vec
         for pc in pl {
             parts[pc.piece].plate = pi + 1;
         }
+        for (i, first, n) in ranges {
+            parts[i].plate_tris = (first, n);
+        }
     }
     if !edge.is_empty() {
         let min = edge.iter().map(|e| e.1).fold(f64::MAX, f64::min).max(0.0);
@@ -187,7 +194,7 @@ pub(super) fn write_plates(layout: Layout, parts: &mut [Part], piece_tris: &[Vec
     rep.insert("plates".into(), json!(plates.len()));
     log(&format!("{} pieces on {} plate(s)", parts.len(), plates.len()));
     rep.insert("parts".into(), json!(parts.iter().map(|p| json!({
-        "name": p.name, "cell": p.cell, "tris": piece_tris[p.id].len(), "min": p.min, "size": p.size, "plate": p.plate,
+        "name": p.name, "cell": p.cell, "tris": piece_tris[p.id].len(), "min": p.min, "size": p.size, "plate": p.plate, "plate_tris": [p.plate_tris.0, p.plate_tris.1],
         "print_pose": p.pose.name(), "plate_turn_deg": whole[p.cell[2]].unwrap_or(0.0), "support_mm2": if o.optimise_plates { json!({"printed": p.support.0.round(), "upright": p.support.1.round()}) } else { Value::Null },
     })).collect::<Vec<_>>()));
     Ok(())

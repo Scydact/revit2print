@@ -18,7 +18,7 @@ const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } c
 const host = $("v3host");
 // no WebGL (disabled, or no GPU): say so in the 3D tab; the images tab still has the views
 let renderer = null;
-try { renderer = new THREE.WebGLRenderer({ antialias: true }); } catch (e) { console.warn("3D view: no WebGL", e); }
+try { renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); } catch (e) { console.warn("3D view: no WebGL", e); }
 if (!renderer) {
   $("v3empty").textContent = "The 3D view needs WebGL, which this browser has turned off. The exploded view and assembly map are in the Images tab.";
   window.r2pView = { load() {} };
@@ -72,11 +72,11 @@ function stl(bytes) {
 const material = (c) => new THREE.MeshLambertMaterial({ color: new THREE.Color(c[0] / 255, c[1] / 255, c[2] / 255), side: THREE.DoubleSide });
 
 function clear(group) {
-  for (const m of [...group.children]) {
-    group.remove(m);
+  group.traverse((m) => {
     m.geometry && m.geometry.dispose();
-    m.material && m.material.dispose();
-  }
+    for (const x of [].concat(m.material || [])) x.dispose();
+  });
+  group.clear();
 }
 
 // one result of a full run: meshes { "parts/P01_....stl": bytes, "plates/plate_01.stl": ... }
@@ -109,7 +109,17 @@ function load(result) {
   for (let k = 1; k <= np; k++) {
     const b = meshes[`plates/plate_${String(k).padStart(2, "0")}.stl`];
     const grp = new THREE.Group();
-    if (b) grp.add(new THREE.Mesh(stl(b), material(COLOURS[(k - 1) % COLOURS.length])));
+    if (b) {
+      // each piece in its own colour, as in the exploded view (report parts[].plate_tris)
+      const g = stl(b);
+      const mats = [];
+      parts.forEach((p, i) => {
+        if (p.plate !== k || !p.plate_tris || !p.plate_tris[1]) return;
+        g.addGroup(3 * p.plate_tris[0], 3 * p.plate_tris[1], mats.length);
+        mats.push(material(COLOURS[i % COLOURS.length]));
+      });
+      grp.add(new THREE.Mesh(g, mats.length ? mats : material(COLOURS[(k - 1) % COLOURS.length])));
+    }
     // usable bed outline and a light floor
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(bed[0], bed[1]), new THREE.MeshBasicMaterial({ color: 0x9a9a96, transparent: true, opacity: 0.25, side: THREE.DoubleSide }));
     floor.position.set(org[0] + bed[0] / 2, org[1] + bed[1] / 2, -0.05);
@@ -205,6 +215,36 @@ $("v3mode-pl").onclick = () => { state.mode = "plates"; apply(false); };
 $("v3prev").onclick = () => { if (state.plate > 1) { state.plate--; apply(false); } };
 $("v3next").onclick = () => { if (state.plate < plateMeshes.length) { state.plate++; apply(false); } };
 $("v3fit").onclick = () => { frame(); render(); };
+// the view as a PNG, labels drawn in
+$("v3save").onclick = () => {
+  render();
+  const src = renderer.domElement, c = document.createElement("canvas");
+  c.width = src.width; c.height = src.height;
+  const x = c.getContext("2d"), k = src.width / Math.max(host.clientWidth, 1);
+  x.drawImage(src, 0, 0);
+  if (state.mode === "exploded") {
+    x.font = `600 ${Math.round(11 * k)}px system-ui, sans-serif`; x.textAlign = "center"; x.textBaseline = "middle";
+    const v = new THREE.Vector3();
+    for (const p of pieces) {
+      v.copy(p.centre).add(p.mesh.position).project(camera);
+      if (v.z > 1 || v.z < -1 || !p.label.isConnected) continue;
+      const px = ((v.x + 1) / 2) * c.width, py = ((1 - v.y) / 2) * c.height, t = p.label.textContent, w = x.measureText(t).width + 8 * k;
+      x.fillStyle = "rgba(255,255,255,.85)"; x.fillRect(px - w / 2, py - 8 * k, w, 16 * k);
+      x.strokeStyle = "#333"; x.strokeRect(px - w / 2, py - 8 * k, w, 16 * k);
+      x.fillStyle = "#111"; x.fillText(t, px, py);
+    }
+  } else {
+    x.font = `600 ${Math.round(14 * k)}px system-ui, sans-serif`; x.fillStyle = "#111";
+    x.fillText($("v3plate").textContent, 12 * k, 22 * k);
+  }
+  c.toBlob((b) => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(b);
+    a.download = `${(state.model.split("|")[0] || "model").replace(/\.stl$/i, "")}_${state.mode === "exploded" ? "exploded" : "plate_" + String(state.plate).padStart(2, "0")}.png`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }, "image/png");
+};
 $("explode").addEventListener("input", () => { state.explode = +$("explode").value; apply(false); });
 
 window.r2pView = { load };
