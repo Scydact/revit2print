@@ -158,7 +158,7 @@ pub(super) fn clean(p: &mut Prepared, o: &Opts, rep: &mut Map<String, Value>, lo
     let nk = kept.len();
     log(&format!("kept {nk} elements, {} / {n0} triangles{}", f.len(), if n_degen > 0 { format!(" ({n_degen} zero-area triangles dropped)") } else { String::new() }));
     rep.insert("clean".into(), json!({"elements_in": nc, "stairs_kept": stairs.len(), "thin_dropped": thin_dropped,
-        "elements_out": nk, "triangles_out": f.len(), "triangles_in": n0}));
+        "elements_out": nk, "triangles_out": f.len(), "triangles_in": n0, "columns_kept": cols}));
     Ok(Cleaned { model: Model { pv, f, est }, slabs_m })
 }
 
