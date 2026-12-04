@@ -25,6 +25,7 @@ export function Guide() {
         <a href="#" onClick={(e) => { e.preventDefault(); openGuide("files"); }}>Files</a>
         <a href="#" onClick={(e) => { e.preventDefault(); openGuide("options"); }}>Options</a>
         <a href="#" onClick={(e) => { e.preventDefault(); openGuide("export"); }}>Exporting from Revit</a>
+        <a href="#" onClick={(e) => { e.preventDefault(); openGuide("faq"); }}>FAQ</a>
       </nav>
 
       <h3 id="guide-steps">Steps</h3>
@@ -61,6 +62,28 @@ export function Guide() {
           <dl>{list.map(([k, name]) => <><dt>{name}</dt><dd>{OPTION_HELP[k]}</dd></>)}</dl>
         </div>
       ))}
+
+      <h3 id="guide-faq">FAQ</h3>
+      <dl class="faq">
+        <dt>It splits into more pieces than needed, but I know the piece fits the plate.</dt>
+        <dd>Lower the <b>brim margin</b> (Print): it is the space kept free on every side of a piece for the slicer's brim, 2.5 mm by default, taken off the bed. At 0 to 1 mm more pieces print whole, but keep the brim that narrow in the slicer (or print without one), and pieces may sit right at the bed's edge. Also check the printer: a real printer uses its usable area (the Bambu cutter corner is left out), and keep "Do not rotate 90 degrees" off.</dd>
+        <dt>Columns, walls or other parts are missing after Clean.</dt>
+        <dd>Clean keeps what is seen from outside. Lower the <b>exterior threshold</b> (Clean) or turn on <b>Keep interior geometry</b>. Parts thinner than the <b>min feature</b> at your scale are dropped too: at 1:200 a 6 cm mullion is 0.3 mm. Compare the Original and Cleaned views to see what went.</dd>
+        <dt>Several storeys come out as one piece.</dt>
+        <dd>Turn on <b>Split by floor</b> (Split). Floors are found from large flat slab faces; the Summary lists the slabs found. A storey without a slab (a roof terrace, a void) stays with the one below.</dd>
+        <dt>There are thin bars or bits of the next floor on top of a piece.</dt>
+        <dd>Use <b>Floor cut: under the beams</b> (the default), so beams go up with their slab. For models remeshed in another program (wavy slab undersides), set <b>Flatten under slabs</b> to 0.2.</dd>
+        <dt>The first plate is full of loose columns.</dt>
+        <dd>The model has no floor at its bottom. <b>Ground slab</b> (Split) adds one under it, on auto by default: the columns print standing on it, as one piece.</dd>
+        <dt>Some parts float, or need supports.</dt>
+        <dd>Bits hanging under a slab end up loose under a floor cut: <b>Floating slivers</b> drops them by default. "Attach" moves them to the piece above, which then needs supports.</dd>
+        <dt>A piece is hollow or open in the slicer.</dt>
+        <dd>The element was not closed in the export, so its cut cannot be filled: export without merging or simplifying, and let the slicer repair the mesh. The log says how many elements were cut without caps.</dd>
+        <dt>The model is the wrong size.</dt>
+        <dd>Check <b>Export units</b> and <b>File already at 1:</b> (Clean): the Summary says what was detected (from the storey height or a 1:N in the file name).</dd>
+        <dt>Too many plates.</dt>
+        <dd>A bigger scale number (1:150 instead of 1:100) gives a smaller model; the Summary shows the pieces needed at each scale. <b>Optimise plates</b> poses pieces to need fewer supports and packs them by height.</dd>
+      </dl>
 
       <h3 id="guide-export">Exporting from Revit</h3>
       <p>Export a 3D view as binary or ASCII STL. Do not merge or simplify on export: the tool relies on Revit writing each element as its own block of triangles. A model already scaled to print size also works: its scale is read from the file name (for example _1-250) or the storey height, or set it under Clean, "File already at 1:".</p>

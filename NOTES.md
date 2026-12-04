@@ -857,6 +857,18 @@ Design (core/src/plates.rs), option --optimise-plates (off by default):
   (768 -> 972 elements at 1:100), same pieces and plates. With the brace fix, open elements
   cut without caps 39 -> 6 (1:100, every floor).
 
+## View cube, regression tests, FAQ (2026-12-04)
+- 3D view as OrcaSlicer: view cube (CSS 3D, follows the camera; a face looks from it), iso,
+  view menu (3D navigator, zoom button, overhangs as a red overlay above 45 deg, outline,
+  wireframe, x-ray, realistic = shadows, perspective or orthographic (an ortho camera follows
+  the perspective one), axes, gridlines 10/50 mm, focus mode, labels, centre of mass), fit
+  the selection (plate in focus or clicked piece), section bar (slider 0 to 1 from the top,
+  Set viewing angle, reset). Tested headless on d8.
+- core/tests/real_models.rs: d8, ESTRUCTURAL, reference (local only), test house, with the
+  settings that broke them plus general checks; models in tests/models/real (README) or
+  R2P_REAL_MODELS (absolute path); missing ones skipped. Local links: _archive/real_models.
+- FAQ in the Guide tab.
+
 ## Queue (user requests, 2026-12-03)
 1. Plate optimisation: done (see "Plate optimisation" above). Possible next steps: score poses
    by support volume (area x height) instead of area; check against a slicer; part strength

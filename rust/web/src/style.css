@@ -226,3 +226,4 @@ aside .scrollable .tabs { margin-top:0; }
 .viewmenu button:hover { background:var(--bg); }
 .viewmenu .eye { color:var(--acc); width:14px; }
 .viewmenu hr { border:0; border-top:1px solid var(--line); margin:4px 0; }
+.guide dl.faq dt { margin-top:14px; }
