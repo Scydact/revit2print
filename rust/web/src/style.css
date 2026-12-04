@@ -206,3 +206,23 @@ button.iconbtn { display:inline-flex; align-items:center; justify-content:center
 /* the settings tabs sit at the top of the sidebar */
 aside .scrollable { padding-top:0; }
 aside .scrollable .tabs { margin-top:0; }
+.v3wrap { position:relative; }
+.v3sec { position:absolute; top:10px; left:50%; transform:translateX(-50%); z-index:6; display:flex; align-items:center; gap:10px; padding:6px 10px;
+         background:color-mix(in srgb, var(--card) 88%, transparent); border:1px solid var(--line); border-radius:8px; font-size:13px; white-space:nowrap; }
+.v3sec input[type=number] { width:64px; }
+.v3sec input[type=range] { width:140px; }
+.v3nav { position:absolute; left:14px; bottom:14px; z-index:6; display:flex; align-items:flex-end; gap:10px; }
+.cubebox { width:96px; height:96px; perspective:none; display:flex; align-items:center; justify-content:center; }
+.cube { position:relative; width:0; height:0; transform-style:preserve-3d; }
+.cube .face { position:absolute; left:-34px; top:-34px; width:68px; height:68px; display:flex; align-items:center; justify-content:center; font:600 12px system-ui, sans-serif;
+              color:var(--fg); background:color-mix(in srgb, var(--card) 92%, transparent); border:1px solid var(--mut); box-sizing:border-box; cursor:pointer; backface-visibility:hidden; user-select:none; }
+.cube .face:hover { background:color-mix(in srgb, var(--acc) 35%, var(--card)); }
+.navbtns { display:flex; flex-direction:column; gap:6px; }
+.navbtns .iconbtn { width:34px; height:34px; border-radius:50%; background:var(--card); }
+.menuwrap { position:relative; }
+.viewmenu { position:absolute; left:42px; bottom:0; width:200px; padding:6px; background:var(--card); border:1px solid var(--line); border-radius:8px; box-shadow:0 6px 20px rgba(0,0,0,.3); }
+.viewmenu button { display:flex; gap:8px; align-items:center; width:100%; border:0; background:none; text-align:left; padding:5px 8px; color:var(--mut); }
+.viewmenu button.on { color:var(--fg); }
+.viewmenu button:hover { background:var(--bg); }
+.viewmenu .eye { color:var(--acc); width:14px; }
+.viewmenu hr { border:0; border-top:1px solid var(--line); margin:4px 0; }

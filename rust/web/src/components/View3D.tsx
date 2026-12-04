@@ -2,7 +2,7 @@
 // there is to show; the viewer keeps the mode, cameras and section in this browser.
 import { useEffect, useRef, useState } from "preact/hooks";
 import { useSignalEffect } from "@preact/signals";
-import { Viewer, type Mode, type Style } from "../viewer";
+import { Viewer, type Mode } from "../viewer";
 import { view, sourceName } from "../engine";
 import { form } from "../settings";
 import { Welcome } from "./Welcome";
@@ -45,6 +45,7 @@ export function View3D() {
   );
   const shown = v?.shown() ?? null;
   const sec = v?.state.section;
+  const o = v?.state.v;
   return (
     <div>
       <div class="v3bar" style={{ display: shown ? "flex" : "none" }}>
@@ -59,33 +60,104 @@ export function View3D() {
             <button aria-label="Next plate" onClick={() => v!.setPlate(v!.state.plate + 1)}>&rsaquo;</button>
           </span>
         )}
-        {shown && shown !== "plates" && sec && (
-          <span class="v3ctl" title="Cuts the view with a plane across X, Y or Z: Z gives a floor plan; Flip shows the other side">Section
-            <select value={sec.axis} onChange={(e) => v!.setSection({ axis: e.currentTarget.value as "" })}>
-              <option value="">off</option><option value="x">X</option><option value="y">Y</option><option value="z">Z</option>
-            </select>
-            <input type="range" min="0" max="1" step="0.005" value={sec.pos} disabled={!sec.axis} onInput={(e) => v!.setSection({ pos: +e.currentTarget.value })} />
-            <label class="v3ctl"><input type="checkbox" checked={sec.flip} disabled={!sec.axis} onChange={(e) => v!.setSection({ flip: e.currentTarget.checked })} /> flip</label>
-          </span>
-        )}
-        {v && (
-          <span class="v3ctl" title="How surfaces are drawn: shaded; shaded with sharp edges outlined; wireframe (every triangle); x-ray (see-through, to see inside)">
-            Style
-            <select value={v.state.style} onChange={(e) => v.setStyle(e.currentTarget.value as Style)}>
-              <option value="shaded">shaded</option><option value="edges">shaded + edges</option>
-              <option value="wireframe">wireframe</option><option value="xray">x-ray</option>
-            </select>
-            <label class="v3ctl" title="A fixed sun casting shadows on the model and on a ground under it (shaded styles)">
-              <input type="checkbox" checked={v.state.shadows} disabled={v.state.style === "wireframe" || v.state.style === "xray"} onChange={(e) => v.setShadows(e.currentTarget.checked)} /> shadows
-            </label>
-          </span>
-        )}
-        <button title="Frame the model" onClick={() => v?.frame()}>Fit</button>
         <button title="Save this view as a PNG" onClick={() => v?.saveImage(sourceName.value || "model")}>Save image</button>
-        <span class="mode">drag to turn, right-drag or two fingers to pan, wheel to zoom</span>
+        <span class="mode">drag to turn, right-drag to pan, wheel to zoom</span>
       </div>
-      <div id="v3host" ref={host} style={{ display: shown ? "block" : "none" }} />
+      <div class="v3wrap" style={{ display: shown ? "block" : "none" }}>
+        <div id="v3host" ref={host} />
+        {v && shown && shown !== "plates" && sec && (
+          <div class="v3sec" title="Cuts the view: 0 is no cut; by default from the top down (floor plans)">
+            <span>Section view</span>
+            <input type="range" min="0" max="1" step="0.01" value={sec.pos} onInput={(e) => v.setSection({ pos: +e.currentTarget.value })} />
+            <input type="number" min="0" max="1" step="0.01" value={sec.pos.toFixed(2)} onChange={(e) => v.setSection({ pos: Math.max(0, Math.min(1, +e.currentTarget.value || 0)) })} />
+            <button onClick={() => v.sectionToView()} title="The cut faces the current view: what is nearest you goes first">Set viewing angle</button>
+            <button class="iconbtn" title="No cut, from the top again" aria-label="Reset the section" onClick={() => v.setSection({ pos: 0, n: [0, 0, 1] })}>&#x21BA;</button>
+          </div>
+        )}
+        {v && o && <Navigator v={v} />}
+      </div>
       {!shown && <Welcome onPick={() => document.getElementById("file")?.click()} />}
+    </div>
+  );
+}
+
+// the cube's faces: [label, outward normal (world), up]
+const FACES: [string, number[], number[]][] = [
+  ["Top", [0, 0, 1], [0, 1, 0]], ["Bottom", [0, 0, -1], [0, -1, 0]], ["Front", [0, -1, 0], [0, 0, 1]],
+  ["Back", [0, 1, 0], [0, 0, 1]], ["Right", [1, 0, 0], [0, 0, 1]], ["Left", [-1, 0, 0], [0, 0, 1]],
+];
+const cross = (a: number[], b: number[]) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const H = 34; // half the cube, px
+
+/// The view cube (it turns with the camera; a face shows that view), and the isometric, view
+/// menu and fit buttons, as in OrcaSlicer.
+function Navigator({ v }: { v: Viewer }) {
+  const cube = useRef<HTMLDivElement>(null);
+  const [menu, setMenu] = useState(false);
+  // the menu shows each option's state: drawn again after every toggle
+  const [, redraw] = useState(0);
+  useEffect(() => {
+    v.onCamera = () => {
+      const e = v.viewRotation();
+      // world -> screen: the camera's rotation, then y down (CSS)
+      const m = [e[0], -e[1], e[2], 0, e[4], -e[5], e[6], 0, e[8], -e[9], e[10], 0, 0, 0, 0, 1];
+      if (cube.current) cube.current.style.transform = `matrix3d(${m.join(",")})`;
+    };
+    v.render();
+    return () => { v.onCamera = () => {}; };
+  }, [v]);
+  const o = v.state.v, st = v.state.style;
+  const items: [string, boolean, () => void][] = [
+    ["3D navigator", o.cube, () => v.setOpt("cube", !o.cube)],
+    ["Zoom button", o.zoom, () => v.setOpt("zoom", !o.zoom)],
+    ["Overhangs", o.overhangs, () => v.setOpt("overhangs", !o.overhangs)],
+    ["Outline", st === "edges", () => v.setStyle(st === "edges" ? "shaded" : "edges")],
+    ["Wireframe", st === "wireframe", () => v.setStyle(st === "wireframe" ? "edges" : "wireframe")],
+    ["X-ray", st === "xray", () => v.setStyle(st === "xray" ? "edges" : "xray")],
+    ["Realistic view", v.state.shadows, () => v.setShadows(!v.state.shadows)],
+    ["Perspective", o.persp, () => v.setOpt("persp", !o.persp)],
+    ["Axes", o.axes, () => v.setOpt("axes", !o.axes)],
+    ["Gridlines", o.grid, () => v.setOpt("grid", !o.grid)],
+    ["Focus mode", o.focus, () => v.setOpt("focus", !o.focus)],
+    ["Labels", o.labels, () => v.setOpt("labels", !o.labels)],
+    ["Center of mass", o.com, () => v.setOpt("com", !o.com)],
+  ];
+  return (
+    <div class="v3nav">
+      {o.cube && (
+        <div class="cubebox" title="Click a face to look at it">
+          <div class="cube" ref={cube}>
+            {FACES.map(([t, n, up]) => {
+              const r = cross(up, n);
+              const mt = [r[0], r[1], r[2], 0, -up[0], -up[1], -up[2], 0, n[0], n[1], n[2], 0, n[0] * H, n[1] * H, n[2] * H, 1];
+              return <div class="face" style={{ transform: `matrix3d(${mt.join(",")})` }} onClick={() => v.look(n)}>{t}</div>;
+            })}
+          </div>
+        </div>
+      )}
+      <div class="navbtns">
+        <button class="iconbtn" title="Isometric view" aria-label="Isometric view" onClick={() => v.iso()}>
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" /><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" /></svg>
+        </button>
+        <span class="menuwrap">
+          <button class="iconbtn" title="View options" aria-label="View options" onClick={() => setMenu(!menu)}>&#9776;</button>
+          {menu && (
+            <div class="viewmenu" onMouseLeave={() => setMenu(false)}>
+              {items.map(([t, on, f], i) => (
+                <>
+                  {(i === 2 || i === 7 || i === 8 || i === 11) && <hr />}
+                  <button class={on ? "on" : ""} onClick={() => { f(); redraw((n) => n + 1); }}><span class="eye">{on ? "\u25C9" : "\u25CB"}</span>{t}</button>
+                </>
+              ))}
+            </div>
+          )}
+        </span>
+        {o.zoom && (
+          <button class="iconbtn" title="Fit the camera to the selection (a clicked piece or the plate in focus), else everything" aria-label="Fit" onClick={() => v.fitSelected()}>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5" /><path d="M20 20l-4.6-4.6" /></svg>
+          </button>
+        )}
+      </div>
     </div>
   );
 }

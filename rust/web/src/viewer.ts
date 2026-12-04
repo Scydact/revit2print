@@ -9,11 +9,16 @@ import type { RawMesh, ModelInfo, Report, RunResult } from "./types";
 import { isDark } from "./theme";
 
 export type Mode = "original" | "model" | "exploded" | "plates";
-export type Section = { axis: "" | "x" | "y" | "z"; pos: number; flip: boolean };
+/// the section: `pos` 0 (off) to 1 cuts away that share of the model along `n` (from the
+/// side `n` points to); n is up by default (floor plans), or the viewing direction
+export type Section = { pos: number; n: number[] };
+/// view options (the view menu)
+export type ViewOpts = { cube: boolean; zoom: boolean; overhangs: boolean; persp: boolean; axes: boolean; grid: boolean; focus: boolean; labels: boolean; com: boolean };
+const VIEW_DEFAULTS: ViewOpts = { cube: true, zoom: true, overhangs: false, persp: true, axes: false, grid: false, focus: false, labels: true, com: false };
 /// how surfaces are drawn: shaded, shaded with their sharp edges outlined, wireframe (every
 /// triangle edge), or x-ray (see-through surfaces with their edges, to see inside)
 export type Style = "shaded" | "edges" | "wireframe" | "xray";
-type State = { mode: Mode; plate: number; explode: number; cams: Partial<Record<string, { p: number[]; t: number[] }>>; model: string; section: Section; style: Style; shadows: boolean };
+type State = { mode: Mode; plate: number; explode: number; cams: Partial<Record<string, { p: number[]; t: number[] }>>; model: string; section: Section; style: Style; shadows: boolean; v: ViewOpts };
 
 // same palette as the exploded.png image (core/src/render.rs PIECE_COLOURS)
 const COLOURS = [[230, 90, 70], [70, 140, 220], [90, 180, 90], [220, 170, 50], [160, 100, 200],
@@ -53,20 +58,61 @@ function clear(group: THREE.Object3D) {
   group.clear();
 }
 
+/// red over faces facing down more than 45 degrees, above the mesh's own bottom (normals from
+/// screen-space derivatives, so any mesh works); clipped by the section like the rest
+function overhangMaterial(minZ: number, clip: THREE.Plane) {
+  return new THREE.ShaderMaterial({
+    uniforms: { uMinZ: { value: minZ } },
+    clipping: true, clippingPlanes: [clip],
+    transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+    vertexShader: `#include <clipping_planes_pars_vertex>
+      varying vec3 vW; varying float vZ;
+      void main() { vec4 mv = modelViewMatrix * vec4(position, 1.0); vW = (modelMatrix * vec4(position, 1.0)).xyz; vZ = position.z;
+        gl_Position = projectionMatrix * mv;
+        #include <clipping_planes_vertex>
+      }`,
+    fragmentShader: `#include <clipping_planes_pars_fragment>
+      uniform float uMinZ; varying vec3 vW; varying float vZ;
+      void main() {
+        #include <clipping_planes_fragment>
+        vec3 n = normalize(cross(dFdx(vW), dFdy(vW)));
+        if (n.z > -0.7071 || vZ < uMinZ + 0.3) discard;
+        gl_FragColor = vec4(0.9, 0.15, 0.15, 0.55);
+      }`,
+  });
+}
+
 /// one camera for the original, cleaned and exploded views (they line up), one for the plates
 const camKey = (m: Mode) => (m === "plates" ? "plates" : "scene");
 
 export class Viewer {
   readonly ok: boolean;
-  state: State = { mode: "original", plate: 1, explode: 0.6, cams: {}, model: "", section: { axis: "", pos: 0.5, flip: false }, style: "edges", shadows: false };
+  state: State = { mode: "original", plate: 1, explode: 0.6, cams: {}, model: "", section: { pos: 0, n: [0, 0, 1] }, style: "edges", shadows: false, v: { ...VIEW_DEFAULTS } };
   plateNames: string[] = [];
   has = { original: false, model: false, exploded: false, plates: false };
   onChange: () => void = () => {};
+  /// after every frame drawn (the view cube follows the camera)
+  onCamera: () => void = () => {};
   private host: HTMLElement;
   private renderer!: THREE.WebGLRenderer;
   private labelsEl!: HTMLDivElement;
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(35, 1, 1, 100000);
+  /// orthographic view: follows the perspective camera (which the controls drive), sized to
+  /// the same distance, so orbit and zoom work the same
+  private ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 100000);
+  private helpers = new THREE.Group();
+  private selected: THREE.Object3D | null = null;
+  private active(): THREE.Camera {
+    if (this.state.v.persp) return this.camera;
+    const c = this.camera, o = this.ortho;
+    const half = c.position.distanceTo(this.controls.target) * Math.tan(THREE.MathUtils.degToRad(c.fov) / 2);
+    o.left = -half * c.aspect; o.right = half * c.aspect; o.top = half; o.bottom = -half;
+    o.near = -c.far; o.far = c.far;
+    o.position.copy(c.position); o.quaternion.copy(c.quaternion);
+    o.updateProjectionMatrix(); o.updateMatrixWorld();
+    return o;
+  }
   private controls!: OrbitControls;
   private clip = new THREE.Plane(new THREE.Vector3(0, 0, -1), 1e9);
   private camSun!: THREE.DirectionalLight;
@@ -88,7 +134,9 @@ export class Viewer {
   constructor(host: HTMLElement) {
     this.host = host;
     try { Object.assign(this.state, JSON.parse(localStorage.getItem(KEY) || "{}")); } catch (_) { /* private mode */ }
-    this.state.section = Object.assign({ axis: "", pos: 0.5, flip: false }, this.state.section);
+    const sec = this.state.section as Partial<Section>;
+    this.state.section = Array.isArray(sec?.n) && sec.n.length === 3 && Number.isFinite(sec.pos) ? { pos: sec.pos!, n: sec.n } : { pos: 0, n: [0, 0, 1] };
+    this.state.v = { ...VIEW_DEFAULTS, ...(this.state.v || {}) };
     // shaded + edges became the default (2026-12-04): a style saved before then was the old default
     if (!(this.state as { styleV?: number }).styleV || !["shaded", "edges", "wireframe", "xray"].includes(this.state.style)) this.state.style = "edges";
     (this.state as { styleV?: number }).styleV = 1;
@@ -141,6 +189,7 @@ export class Viewer {
       down = null;
       const hit = this.pick(e.clientX, e.clientY);
       if (hit?.plate) this.setPlate(hit.plate);
+      this.selected = hit && this.shown() === "exploded" ? this.pieces.find((q) => q.label.textContent === hit.name)?.mesh ?? null : null;
       this.showTip(hit, e);
     });
     el.addEventListener("pointermove", (e) => {
@@ -152,7 +201,7 @@ export class Viewer {
     });
     el.addEventListener("pointerleave", () => { this.tipEl.hidden = true; });
     const g = this.groups;
-    this.scene.add(g.original, g.model, g.exploded, g.plates);
+    this.scene.add(g.original, g.model, g.exploded, g.plates, this.helpers);
     // the page's theme (light, dark or the system's)
     const bg = () => { this.scene.background = new THREE.Color(isDark() ? 0x1b1b1b : 0xf4f4f2); this.render(); };
     bg();
@@ -351,6 +400,8 @@ export class Viewer {
   private fadePlates() {
     this.plateGroups.forEach((g, i) => {
       const focus = i === this.state.plate - 1;
+      // focus mode: only the plate in focus
+      g.visible = focus || !this.state.v.focus;
       g.traverse((o) => {
         const m = o as THREE.Mesh;
         if (!m.isMesh) return;
@@ -390,7 +441,7 @@ export class Viewer {
     if (m !== "plates" && m !== "exploded") return null;
     const r = this.renderer.domElement.getBoundingClientRect();
     const ray = new THREE.Raycaster();
-    ray.setFromCamera(new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1), this.camera);
+    ray.setFromCamera(new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1), this.active());
     if (m === "exploded") {
       const hit = ray.intersectObjects(this.pieces.map((p) => p.mesh), false)[0];
       const p = hit && this.pieces.find((q) => q.mesh === hit.object);
@@ -407,20 +458,128 @@ export class Viewer {
     return { plate, name };
   }
   setSection(s: Partial<Section>) { this.state.section = { ...this.state.section, ...s }; this.section(); this.save(); this.render(); this.onChange(); }
+  /// the cut faces the current view: what is nearest the viewer goes first
+  sectionToView() {
+    const d = this.camera.position.clone().sub(this.controls.target).normalize();
+    this.setSection({ n: d.toArray(), pos: this.state.section.pos || 0.5 });
+  }
 
   /// the section plane from the state, over the bounds of what is shown
   private section() {
-    const sec = this.state.section, ax = ({ x: 0, y: 1, z: 2 } as Record<string, number>)[sec.axis];
+    const sec = this.state.section;
     const off = () => { this.clip.normal.set(0, 0, -1); this.clip.constant = 1e9; };
     const m = this.shown();
-    if (ax === undefined || !m || m === "plates") return off();
+    if (!(sec.pos > 0) || !m || m === "plates") return off();
     const box = new THREE.Box3().setFromObject(this.groups[m]);
     if (box.isEmpty()) return off();
-    const lo = box.min.getComponent(ax), hi = box.max.getComponent(ax), v = lo + (+sec.pos || 0) * (hi - lo);
+    const n = new THREE.Vector3().fromArray(sec.n).normalize();
+    // extent of the box along n, from its corners
+    let lo = Infinity, hi = -Infinity;
+    for (let k = 0; k < 8; k++) {
+      const c = new THREE.Vector3(k & 1 ? box.max.x : box.min.x, k & 2 ? box.max.y : box.min.y, k & 4 ? box.max.z : box.min.z);
+      const d = c.dot(n); lo = Math.min(lo, d); hi = Math.max(hi, d);
+    }
+    const v = hi - Math.min(1, sec.pos) * (hi - lo);
     if (!Number.isFinite(v)) return off();
-    // keeps the side below the plane (a floor plan for Z), or above it when flipped
-    const n = new THREE.Vector3(); n.setComponent(ax, sec.flip ? 1 : -1);
-    this.clip.normal.copy(n); this.clip.constant = sec.flip ? -v : v;
+    // keeps n . p <= v
+    this.clip.normal.copy(n).negate(); this.clip.constant = v;
+  }
+
+  /// a view option (the view menu)
+  setOpt<K extends keyof ViewOpts>(k: K, on: ViewOpts[K]) {
+    this.state.v = { ...this.state.v, [k]: on };
+    this.styleAll(); this.fadePlates(); this.helpersUpdate(); this.labelsUpdate();
+    this.save(); this.render(); this.onChange();
+  }
+
+  /// the camera looks from `dir` (world, towards the camera) at the same target and distance
+  look(dir: number[]) {
+    const t = this.controls.target.clone(), dist = this.camera.position.distanceTo(t);
+    // straight down or up: a hair off, so "up" (Z) stays defined for the controls
+    const d = new THREE.Vector3().fromArray(dir).normalize();
+    if (Math.abs(d.z) > 0.999) d.set(0, -1e-3 * Math.sign(d.z || 1), Math.sign(d.z)).normalize();
+    const p0 = this.camera.position.clone().sub(t).normalize(), id = ++this.anim, t0 = performance.now();
+    const step = () => {
+      if (id !== this.anim) return;
+      const u = Math.min(1, (performance.now() - t0) / 350), e = u * (2 - u);
+      const q = p0.clone().lerp(d, e).normalize();
+      this.camera.position.copy(t).addScaledVector(q, dist);
+      this.controls.update();
+      this.render();
+      this.onChange();
+      if (u < 1) requestAnimationFrame(step); else this.remember();
+    };
+    requestAnimationFrame(step);
+  }
+  iso() { this.look([1, -1, 0.85]); }
+
+  /// frames the selection (the focused plate, or a clicked piece), else everything shown
+  fitSelected() {
+    const m = this.shown();
+    const g = m === "plates" ? this.plateGroups[this.state.plate - 1] : this.selected ?? (m ? this.groups[m] : null);
+    if (g) this.frameObject(g);
+  }
+  /// the rotation the camera views with (for the view cube)
+  viewRotation() { return this.camera.matrixWorldInverse.elements.slice(); }
+
+  /// axes, grid and centre of mass of what is shown
+  private helpersUpdate() {
+    for (const c of [...this.helpers.children]) { (c as THREE.Mesh).geometry?.dispose(); this.helpers.remove(c); }
+    const m = this.shown();
+    const g = m === "plates" ? this.plateGroups[this.state.plate - 1] : m ? this.groups[m] : null;
+    if (!g) return;
+    const box = new THREE.Box3().setFromObject(g);
+    if (box.isEmpty()) return;
+    const size = box.getSize(new THREE.Vector3()), big = Math.max(size.x, size.y, size.z);
+    if (this.state.v.axes) {
+      const a = new THREE.AxesHelper(0.35 * big);
+      a.position.set(box.min.x, box.min.y, box.min.z);
+      this.helpers.add(a);
+    }
+    if (this.state.v.grid) {
+      // 10 mm squares, 50 mm lines a little darker (print mm)
+      const n = Math.ceil(Math.max(size.x, size.y) / 50) * 50 + 100;
+      for (const [step, col] of [[10, 0xcfcfcb], [50, 0xa9a9a4]] as const) {
+        const gr = new THREE.GridHelper(n, n / step, col, col);
+        gr.rotation.x = Math.PI / 2;
+        gr.position.set(box.min.x + size.x / 2, box.min.y + size.y / 2, box.min.z - 0.05);
+        this.helpers.add(gr);
+      }
+    }
+    if (this.state.v.com) {
+      // centre of mass: the volume centroid of the closed meshes (signed tetrahedra)
+      let vol = 0; const c = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3(), d = new THREE.Vector3();
+      g.updateMatrixWorld(true);
+      g.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (!mesh.isMesh || mesh.userData.helper || (mesh.material as THREE.MeshBasicMaterial).isMeshBasicMaterial) return;
+        const pos = mesh.geometry.getAttribute("position"), idx = mesh.geometry.getIndex();
+        const n = idx ? idx.count : pos.count;
+        for (let i = 0; i < n; i += 3) {
+          const ia = idx ? idx.getX(i) : i, ib = idx ? idx.getX(i + 1) : i + 1, ic = idx ? idx.getX(i + 2) : i + 2;
+          a.fromBufferAttribute(pos, ia).applyMatrix4(mesh.matrixWorld);
+          b.fromBufferAttribute(pos, ib).applyMatrix4(mesh.matrixWorld);
+          d.fromBufferAttribute(pos, ic).applyMatrix4(mesh.matrixWorld);
+          const v = a.dot(b.clone().cross(d)) / 6;
+          vol += v; c.addScaledVector(a.clone().add(b).add(d), v / 4);
+        }
+      });
+      if (Math.abs(vol) > 1e-9) {
+        c.divideScalar(vol);
+        const dot = new THREE.Mesh(new THREE.SphereGeometry(0.015 * big, 16, 12), new THREE.MeshBasicMaterial({ color: 0xe03030, depthTest: false }));
+        dot.position.copy(c); dot.renderOrder = 10;
+        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.003 * big, 0.003 * big, c.z - box.min.z, 8), new THREE.MeshBasicMaterial({ color: 0xe03030, depthTest: false }));
+        stem.rotation.x = Math.PI / 2; stem.position.set(c.x, c.y, (c.z + box.min.z) / 2); stem.renderOrder = 10;
+        this.helpers.add(dot, stem);
+      }
+    }
+  }
+
+  /// piece and plate labels on or off
+  private labelsUpdate() {
+    const m = this.shown(), on = this.state.v.labels;
+    for (const p of this.pieces) p.label.hidden = !on || m !== "exploded";
+    for (const l of this.plateLabels) l.el.hidden = !on || m !== "plates";
   }
 
   setStyle(style: Style) { this.state.style = style; this.styleAll(); this.save(); this.render(); this.onChange(); }
@@ -448,6 +607,16 @@ export class Viewer {
           x.needsUpdate = true;
         }
         m.castShadow = m.receiveShadow = this.state.shadows && st !== "xray" && st !== "wireframe";
+        // overhangs: faces steeper than 45 degrees from vertical (not the piece's own bottom)
+        let oh = m.userData.overhang as THREE.Mesh | undefined;
+        if (this.state.v.overhangs && vis && !oh) {
+          m.geometry.computeBoundingBox();
+          oh = new THREE.Mesh(m.geometry, overhangMaterial(m.geometry.boundingBox!.min.z, this.clip));
+          oh.userData.helper = true;
+          m.add(oh);
+          m.userData.overhang = oh;
+        }
+        if (oh) oh.visible = this.state.v.overhangs;
         // outlines of the sharp edges (more than 30 degrees), made once per mesh when needed
         const want = vis && inFocus && (st === "edges" || st === "xray");
         let e = m.userData.edges as THREE.LineSegments | undefined;
@@ -494,12 +663,12 @@ export class Viewer {
     for (const k of Object.keys(this.groups) as Mode[]) this.groups[k].visible = k === m;
     for (const p of this.pieces) p.mesh.position.copy(p.offset).multiplyScalar(this.state.explode);
     this.labelsEl.style.display = m === "exploded" || m === "plates" ? "block" : "none";
-    for (const p of this.pieces) p.label.hidden = m !== "exploded";
-    for (const l of this.plateLabels) l.el.hidden = m !== "plates";
+    this.labelsUpdate();
     this.section();
     this.styleAll();
     this.fadePlates();
     this.lights();
+    this.helpersUpdate();
     const cam = m ? this.state.cams[camKey(m)] : undefined;
     if (m && (fit || !cam || !finite(cam.p) || !finite(cam.t))) this.frame();
     else if (cam) { this.camera.position.fromArray(cam.p); this.controls.target.fromArray(cam.t); this.controls.update(); }
@@ -512,6 +681,10 @@ export class Viewer {
     const m = this.shown();
     if (!m) return;
     const g = m === "plates" ? this.plateGroups[this.state.plate - 1] : this.groups[m];
+    if (g) this.frameObject(g, m === "plates");
+  }
+  private frameObject(g: THREE.Object3D, plate = false) {
+    const m = plate ? "plates" : "scene";
     const box = new THREE.Box3();
     if (g) box.setFromObject(g);
     if (box.isEmpty()) return;
@@ -549,17 +722,18 @@ export class Viewer {
       this.frame(); this.section();
     }
     try {
-      this.renderer.render(this.scene, this.camera);
+      this.renderer.render(this.scene, this.active());
     } catch (e) {
       console.warn("3D view: render failed, view reset", e);
-      this.state.cams = {}; this.state.section.axis = ""; this.save();
+      this.state.cams = {}; this.state.section.pos = 0; this.save();
       this.clip.normal.set(0, 0, -1); this.clip.constant = 1e9;
       return;
     }
+    this.onCamera();
     if (this.shown() === "plates") {
       const v = new THREE.Vector3();
       for (const l of this.plateLabels) {
-        v.copy(l.at).project(this.camera);
+        v.copy(l.at).project(this.active());
         l.el.style.display = v.z > 1 || v.z < -1 ? "none" : "";
         l.el.style.transform = `translate(${((v.x + 1) / 2) * w}px, ${((1 - v.y) / 2) * h}px) translate(-50%, -50%)`;
       }
@@ -571,7 +745,7 @@ export class Viewer {
       v.copy(p.centre).add(p.mesh.position);
       // a piece the section removes (its centre on the cut side) loses its label
       const cutAway = this.clip.distanceToPoint(v) < 0;
-      v.project(this.camera);
+      v.project(this.active());
       p.label.style.display = v.z > 1 || v.z < -1 || cutAway ? "none" : "";
       p.label.style.transform = `translate(${((v.x + 1) / 2) * w}px, ${((1 - v.y) / 2) * h}px) translate(-50%, -50%)`;
     }
@@ -600,7 +774,7 @@ export class Viewer {
       x.font = `600 ${Math.round(11 * k)}px system-ui, sans-serif`; x.textAlign = "center"; x.textBaseline = "middle";
       const v = new THREE.Vector3();
       for (const p of this.pieces) {
-        v.copy(p.centre).add(p.mesh.position).project(this.camera);
+        v.copy(p.centre).add(p.mesh.position).project(this.active());
         if (v.z > 1 || v.z < -1 || !p.label.isConnected || p.label.style.display === "none") continue;
         const px = ((v.x + 1) / 2) * c.width, py = ((1 - v.y) / 2) * c.height, t = p.label.textContent || "", w = x.measureText(t).width + 8 * k;
         x.fillStyle = "rgba(255,255,255,.85)"; x.fillRect(px - w / 2, py - 8 * k, w, 16 * k);
