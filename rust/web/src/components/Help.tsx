@@ -35,6 +35,7 @@ const SHORT: Record<string, string> = {
   floors: "Cuts between storeys so each floor lifts off: one piece per N storeys.",
   floor_cut: "Where floor cuts go: under the beams (default), auto, under each slab, or on slab tops.",
   slivers: "Bits hanging under a slab that end up loose under a cut: dropped by default.",
+  ground_slab: "Adds a slab under the model when its bottom has no floor, so columns print as one piece, not many loose ones.",
   flatten: "For remeshed models with wavy slab undersides: snaps everything this close under a slab onto it.",
   plan_angle: "Turns the model in plan so cuts follow its walls. Auto by default.",
   no_rotate: "Keeps the model as it is instead of turning it 90 degrees when that needs fewer pieces.",
@@ -53,7 +54,7 @@ export function Help(p: { opt?: string; children?: ComponentChildren }) {
   // an option: its one-line summary here, the whole help in the Guide
   const short = p.opt ? SHORT[p.opt] ?? OPTION_HELP[p.opt] : null;
   const text = short != null
-    ? <>{short} <a href="#" onClick={(e) => { e.preventDefault(); openGuide("options"); }}>More in the Guide</a></>
+    ? <>{short}<a class="more" href="#" onClick={(e) => { e.preventDefault(); openGuide("options"); }}>More in the Guide</a></>
     : null;
   return (
     <span ref={ref} class={`help${open ? " open" : ""}`} tabIndex={0} role="button" aria-label="Help"

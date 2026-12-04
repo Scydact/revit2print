@@ -95,6 +95,7 @@ pub(super) fn clean(p: &mut Prepared, o: &Opts, rep: &mut Map<String, Value>, lo
         est.push(f.len());
     }
     drop(vmap);
+    ground_slab(&mut pv, &mut f, &mut est, p, o, rep, log);
     let mut slabs_m = slabs_m;
     if let (Some(sl), true) = (&slabs_m, o.flatten > 0.0) {
         let moved = crate::split::flatten_under(&mut pv, sl, o.flatten);
@@ -130,4 +131,101 @@ pub(super) fn clean(p: &mut Prepared, o: &Opts, rep: &mut Map<String, Value>, lo
     rep.insert("clean".into(), json!({"elements_in": nc, "stairs_kept": stairs.len(), "thin_dropped": thin_dropped,
         "elements_out": nk, "triangles_out": f.len(), "triangles_in": n0}));
     Ok(Cleaned { model: Model { pv, f, est }, slabs_m })
+}
+
+/// Ground slab (option ground_slab): when the model has no floor at its bottom, a slab under
+/// it joins what stands on the bed (columns, footings), which would otherwise print as many
+/// loose pieces (Tested: ESTRUCTURAL, a basement of columns only: 8 pieces of 6 to 10 loose
+/// columns each). The slab: the convex outline in plan of the elements within 1 m (real) of
+/// the lowest point, 0.3 m wider, GROUND_MM thick at print size, under that point. Metres.
+pub(super) const GROUND_MM: f64 = 1.2;
+fn ground_slab(pv: &mut Vec<[f64; 3]>, f: &mut Vec<[u32; 3]>, est: &mut Vec<usize>, p: &Prepared, o: &Opts, rep: &mut Map<String, Value>, log: &mut dyn FnMut(&str)) {
+    if o.ground_slab == "off" || f.is_empty() || o.scale <= 0.0 {
+        return;
+    }
+    let zmin = pv.iter().map(|q| q[2]).fold(f64::INFINITY, f64::min);
+    // a floor at the bottom: upward faces within 1 m of the lowest point covering 15% of the plan
+    let mut up = 0.0;
+    for t in f.iter() {
+        let [a, b, c] = t.map(|v| pv[v as usize]);
+        let (u, w) = ([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]);
+        let n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+        let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        if l > 0.0 && n[2] / l > 0.99 && (a[2] + b[2] + c[2]) / 3.0 <= zmin + 1.0 {
+            up += l / 2.0;
+        }
+    }
+    let foot = crate::mesh::plan_area(&p.mesh);
+    let has_floor = up >= 0.15 * foot;
+    if o.ground_slab == "auto" && has_floor {
+        return;
+    }
+    // plan points of the elements standing on the bed, each widened by 0.3 m (8 around it)
+    let mut pts: Vec<[f64; 2]> = vec![];
+    for e in 0..est.len() - 1 {
+        let tris = &f[est[e]..est[e + 1]];
+        let low = tris.iter().flatten().map(|&v| pv[v as usize][2]).fold(f64::INFINITY, f64::min);
+        if low > zmin + 1.0 {
+            continue;
+        }
+        for &v in tris.iter().flatten() {
+            let q = pv[v as usize];
+            for k in 0..8 {
+                let a = k as f64 * std::f64::consts::FRAC_PI_4;
+                pts.push([q[0] + 0.3 * a.cos(), q[1] + 0.3 * a.sin()]);
+            }
+        }
+    }
+    let hull = convex_hull(pts);
+    if hull.len() < 3 {
+        return;
+    }
+    let th = GROUND_MM * o.scale / 1000.0;
+    let (z0, z1) = (zmin - th, zmin);
+    let base = pv.len() as u32;
+    let n = hull.len() as u32;
+    for q in &hull {
+        pv.push([q[0], q[1], z0]);
+    }
+    for q in &hull {
+        pv.push([q[0], q[1], z1]);
+    }
+    // top (counterclockwise from above: faces up), bottom (reversed), sides (outward)
+    for i in 1..n - 1 {
+        f.push([base + n, base + n + i, base + n + i + 1]);
+        f.push([base, base + i + 1, base + i]);
+    }
+    for i in 0..n {
+        let j = (i + 1) % n;
+        f.push([base + i, base + j, base + n + j]);
+        f.push([base + i, base + n + j, base + n + i]);
+    }
+    est.push(f.len());
+    let area = hull.iter().zip(hull.iter().cycle().skip(1)).map(|(a, b)| a[0] * b[1] - b[0] * a[1]).sum::<f64>() / 2.0;
+    log(&format!("ground slab: added ({}), {:.0} m2 under the elements on the bed, {} mm thick at 1:{}",
+        if has_floor { "asked for" } else { "the model has no floor at its bottom" }, area, g(GROUND_MM), g(o.scale)));
+    rep.insert("ground_slab".into(), json!({"added": true, "area_m2": (area * 10.0).round() / 10.0, "thickness_mm": GROUND_MM}));
+}
+
+/// Convex hull of plan points, counterclockwise (Andrew's monotone chain).
+fn convex_hull(mut p: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
+    p.sort_by(|a, b| a[0].partial_cmp(&b[0]).unwrap().then(a[1].partial_cmp(&b[1]).unwrap()));
+    p.dedup();
+    if p.len() < 3 {
+        return p;
+    }
+    let cross = |o: [f64; 2], a: [f64; 2], b: [f64; 2]| (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    let mut h: Vec<[f64; 2]> = vec![];
+    for pass in 0..2 {
+        let start = h.len();
+        let it: Box<dyn Iterator<Item = &[f64; 2]>> = if pass == 0 { Box::new(p.iter()) } else { Box::new(p.iter().rev()) };
+        for &q in it {
+            while h.len() >= start + 2 && cross(h[h.len() - 2], h[h.len() - 1], q) <= 0.0 {
+                h.pop();
+            }
+            h.push(q);
+        }
+        h.pop();
+    }
+    h
 }

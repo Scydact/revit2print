@@ -582,7 +582,56 @@ pub(super) fn plan_grid(model: &Model, mn: &[[f64; 3]], mx: &[[f64; 3]], placed:
         rep.insert("whole_levels".into(), json!(whole.iter().enumerate().filter_map(|(iz, w)| w.map(|a| json!({"z_mm": [r1(edges[2][iz]), r1(edges[2][iz + 1])], "turn_deg": a}))).collect::<Vec<_>>()));
     }
     // X/Y edges per layer (whole layers span the model), cells numbered layer by layer
-    let lay: Vec<[Vec<f64>; 2]> = whole.iter().map(|w| if w.is_some() { [vec![0.0, size[0]], vec![0.0, size[1]]] } else { [edges[0].clone(), edges[1].clone()] }).collect();
+    // floor mode: each level that does not print whole gets its own X/Y cuts, planned on its own
+    // elements and extent (Tested: ESTRUCTURAL, a tower over a wide podium; cuts planned for
+    // the whole building left strips of the tower 11 mm wide)
+    let lay: Vec<[Vec<f64>; 2]> = whole.iter().enumerate().map(|(iz, wh)| {
+        if wh.is_some() {
+            return [vec![0.0, size[0]], vec![0.0, size[1]]];
+        }
+        if fl.is_none() || ncz < 2 {
+            return [edges[0].clone(), edges[1].clone()];
+        }
+        let (z0, z1) = (edges[2][iz], edges[2][iz + 1]);
+        let tol = 0.05;
+        let els: Vec<usize> = (0..nk).filter(|&e| mn[e][2] < z1 - tol && mx[e][2] > z0 + tol).collect();
+        if els.is_empty() {
+            return [edges[0].clone(), edges[1].clone()];
+        }
+        let ext = |k: usize| (els.iter().map(|&e| mn[e][k]).fold(f64::INFINITY, f64::min).max(0.0), els.iter().map(|&e| mx[e][k]).fold(f64::NEG_INFINITY, f64::max).min(size[k]));
+        let (ex, ey) = (ext(0), ext(1));
+        let lim = axis_limits([ex.1 - ex.0, ey.1 - ey.0, size[2]], bx, by_cut);
+        let mut out: [Vec<f64>; 2] = [vec![], vec![]];
+        for (ax, (a, b)) in [(0usize, ex), (1, ey)] {
+            let lo: Vec<f64> = els.iter().map(|&e| (mn[e][ax] - a).max(0.0)).collect();
+            let hi: Vec<f64> = els.iter().map(|&e| (mx[e][ax] - a).min(b - a)).collect();
+            let ww: Vec<f64> = els.iter().map(|&e| w[e]).collect();
+            let (c, _) = plan_cuts(&lo, &hi, b - a, lim[ax], &ww);
+            let mut e = vec![0.0];
+            e.extend(c.iter().map(|x| x + a));
+            e.push(size[ax]);
+            out[ax] = e;
+        }
+        // the building's cuts stay (pieces aligned from level to level, sizes that pack well)
+        // unless on this level they leave a strip under 10% of the bed, or more pieces
+        let seg = |e: &[f64], (a, b): (f64, f64)| -> Vec<f64> {
+            let mut v = vec![a];
+            v.extend(e.iter().copied().filter(|&x| x > a + tol && x < b - tol));
+            v.push(b);
+            v.windows(2).map(|w| w[1] - w[0]).collect()
+        };
+        let (gx, gy) = (seg(&edges[0], ex), seg(&edges[1], ey));
+        let thin = gx.iter().any(|&l| l < 0.1 * bx) || gy.iter().any(|&l| l < 0.1 * by_cut);
+        let more = gx.len() * gy.len() > (out[0].len() - 1) * (out[1].len() - 1);
+        if !thin && !more {
+            return [edges[0].clone(), edges[1].clone()];
+        }
+        if out[0] != edges[0] || out[1] != edges[1] {
+            let f = |v: &[f64]| v[1..v.len() - 1].iter().map(|x| format!("{x:.1}")).collect::<Vec<_>>().join(", ");
+            log(&format!("floors: level {:.1}..{:.1} mm has its own plan cuts: x [{}], y [{}] mm", z0, z1, f(&out[0]), f(&out[1])));
+        }
+        out
+    }).collect();
     let nxy: Vec<(usize, usize)> = lay.iter().map(|l| (l[0].len() - 1, l[1].len() - 1)).collect();
     let mut base = vec![0usize; ncz + 1];
     for iz in 0..ncz {

@@ -806,6 +806,30 @@ Design (core/src/plates.rs), option --optimise-plates (off by default):
 - Test hooks: ?url=/ref.stl loads; window.r2p is the engine. The test driver deletes its
   Chrome profile after each run (full /tmp made Chrome refuse a 67 MB download).
 
+## ESTRUCTURAL: tower floors, own cuts per level, ground slab, plates view (2026-12-04)
+- User test model ESTRUCTURAL (ASCII STL from Vectorworks, a frame: basement of columns,
+  podium, tower), settings 1:100, P1S, every floor. Pieces P74/P75/P78/P79 held four storeys.
+- Cause: the tower floors (560 m2) fell under 15% of the podium's plan footprint (3,900 m2), so
+  they were not slabs. find_slabs now also takes a level of 5% or more that covers half the
+  plan box of what stands on it (within 2 m real above), and an underside of half its slab's
+  area. ESTRUCTURAL: 15 slab levels (was 10), the tower one piece per floor.
+- The building's plan cuts left strips of the tower 11 mm wide. Floor mode: a level that does
+  not print whole gets its own X/Y cuts when the shared ones leave it a strip under 10% of the
+  bed or more pieces than its own plan; otherwise the shared cuts stay (aligned pieces pack
+  better: replanning every level gave 72 pieces on 56 plates against 80 on 47). Golden: h25f
+  48 pieces / 40 plates -> 44 / 38; reference, d8, 1:200 unchanged.
+- Ground slab (option ground_slab auto|on|off, default auto): the basement was columns only
+  (8 pieces of 6 to 10 loose bodies). Auto adds, when no large upward face lies within 1 m
+  of the lowest point, a convex slab (plan hull of what stands on the bed + 0.3 m) 1.2 mm thick
+  at print size under it. ESTRUCTURAL: 3167 m2; the first storey now 8 plates of slab and
+  columns (more plates in all: 56).
+- Plates view like Bambu Studio: every plate in a grid with its number; a click on a plate
+  (or the pager) focuses it (the camera slides over, same angle and zoom), the others at 70%;
+  hovering or clicking shows the piece's name and plate (exploded view too). Tested headless.
+- Web: the step strip is gone (the busy bar and card show progress), Download ZIP sits in the
+  header; tips stay open while the pointer crosses to them (bridges and a short delay) and
+  show one sentence per line with the Guide link on its own line.
+
 ## Queue (user requests, 2026-12-03)
 1. Plate optimisation: done (see "Plate optimisation" above). Possible next steps: score poses
    by support volume (area x height) instead of area; check against a slicer; part strength

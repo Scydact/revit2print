@@ -105,7 +105,7 @@ export function Settings() {
         <fieldset disabled={b}>
           <div class="drop" id="drop" onClick={() => !b && fileIn.current?.click()}>
             <span>Drop a Revit STL anywhere on this page or <u>choose a file</u>
-              <Help>A Revit 3D view exported as STL, elements not merged. <a href="#" onClick={(e) => { e.preventDefault(); openGuide("export"); }}>More in the Guide</a></Help></span>
+              <Help><span class="line">A Revit 3D view exported as STL, elements not merged.</span><a class="more" href="#" onClick={(e) => { e.preventDefault(); openGuide("export"); }}>More in the Guide</a></Help></span>
             <br />{name && <span><b>{name}</b>{size ? ` (${(size / 1e6).toFixed(0)} MB)` : ""}</span>}
           </div>
           <input type="file" id="file" ref={fileIn} accept=".stl,.STL" hidden onChange={(e) => { const x = e.currentTarget.files?.[0]; if (x) pickFile({ file: x }); e.currentTarget.value = ""; }} />
@@ -148,6 +148,7 @@ export function Settings() {
               <Sel k="fcut" label="Floor cut" opt="floor_cut" disabled={noFloors} options={[["beams", "under the beams"], ["auto", "auto (beams of a frame go up)"], ["under", "under each slab"], ["top", "on slab tops"]]} />
               <Sel k="sliv" label="Floating slivers" opt="slivers" options={[["drop", "drop"], ["attach", "attach to the piece above"], ["keep", "keep, loose"]]} />
               <Num k="flat" label="Flatten under slabs (m)" opt="flatten" min="0" max="1" step="0.05" disabled={noFloors} />
+              <Sel k="ground" label="Ground slab" opt="ground_slab" options={[["auto", "auto (when there is no floor)"], ["on", "always"], ["off", "never"]]} />
             </div>
             <div class="group">Plan rotation</div>
             <div class="fields">
@@ -204,7 +205,7 @@ export function Settings() {
         <div class="runbtns">
           <button id="check" class="sec" disabled={b || !name} onClick={check} title="Cleans the model (at the chosen scale) and plans the cuts: the cleaned model in 3D, the summary and the pieces needed per scale. No print files.">Clean</button>
           <button id="go" class="pri" disabled={b || !name} onClick={run}>Clean and split</button>
-          <Help>Clean: the cleaned model and piece counts. Clean and split: pieces, plates and print files. <a href="#" onClick={(e) => { e.preventDefault(); openGuide("steps"); }}>More in the Guide</a></Help>
+          <Help><span class="line"><b>Clean</b>: the cleaned model and piece counts.</span><span class="line"><b>Clean and split</b>: pieces, plates and print files.</span><a class="more" href="#" onClick={(e) => { e.preventDefault(); openGuide("steps"); }}>More in the Guide</a></Help>
           {writing.value && <button onClick={() => cancel()} title="Stops writing the print files">Stop files</button>}
         </div>
         <input type="file" ref={setIn} accept=".json,application/json" style="display:none" onChange={async (e) => {

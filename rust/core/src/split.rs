@@ -153,8 +153,8 @@ pub fn find_slabs(pt: &dyn Fn(u32) -> [f64; 3], f: &[[u32; 3]], foot: f64, mpm: 
         let Some((dir, z, area)) = horizontal(pt, t) else { continue };
         *planes[dir].entry((z * q).round() as i64).or_default() += area;
     }
-    // levels: (main plane, lowest plane, highest plane) of each group
-    let levels = |m: &HashMap<i64, f64>, min_area: f64| -> Vec<(f64, f64, f64)> {
+    // levels: (main plane, lowest plane, highest plane, area) of each group
+    let levels = |m: &HashMap<i64, f64>, min_area: f64| -> Vec<(f64, f64, f64, f64)> {
         let mut p: Vec<(f64, f64)> = m.iter().map(|(&k, &a)| (k as f64 / q, a)).collect();
         p.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
         let mut out = vec![];
@@ -172,7 +172,7 @@ pub fn find_slabs(pt: &dyn Fn(u32) -> [f64; 3], f: &[[u32; 3]], foot: f64, mpm: 
                 let main = p[i..j].iter().fold(p[i], |m, x| if x.1 > m.1 { *x } else { m }).0;
                 let near = p[i..j].iter().map(|x| x.0).filter(|z| (z - main).abs() <= 0.05 * mpm);
                 let (lo, hi) = near.fold((main, main), |(l, h), z| (l.min(z), h.max(z)));
-                out.push((main, lo, hi));
+                out.push((main, lo, hi, area));
             }
             i = j;
         }
@@ -180,14 +180,38 @@ pub fn find_slabs(pt: &dyn Fn(u32) -> [f64; 3], f: &[[u32; 3]], foot: f64, mpm: 
     };
     // slab tops at their highest plane, undersides and beam bottoms at their lowest: cuts
     // just past them leave no film of the slab on the wrong piece
-    let ups: Vec<f64> = levels(&planes[0], 0.15 * foot).iter().map(|l| l.2).collect();
-    let downs: Vec<f64> = levels(&planes[1], 0.15 * foot).iter().map(|l| l.1).collect();
+    // A slab covers at least 15% of the plan footprint, or (5% or more) half the plan box of what
+    // stands on it: the floors of a tower over a wide podium (Tested: ESTRUCTURAL, tower floors
+    // of 560 m2 over a 3,900 m2 podium were missed, so its upper storeys stayed in one piece).
+    let stands_on = |z: f64| -> f64 {
+        let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for t in f {
+            let [a, b, c] = t.map(pt);
+            let (z0, z1) = (a[2].min(b[2]).min(c[2]), a[2].max(b[2]).max(c[2]));
+            if z0 > z + 0.05 * mpm && z1 <= z + 2.0 * mpm {
+                for p in [a, b, c] {
+                    for k in 0..2 {
+                        lo[k] = lo[k].min(p[k]);
+                        hi[k] = hi[k].max(p[k]);
+                    }
+                }
+            }
+        }
+        if lo[0].is_finite() { (hi[0] - lo[0]) * (hi[1] - lo[1]) } else { 0.0 }
+    };
+    let ups: Vec<(f64, f64)> = levels(&planes[0], 0.05 * foot).into_iter()
+        .filter(|l| l.3 >= 0.15 * foot || l.3 >= 0.5 * stands_on(l.2))
+        .map(|l| (l.2, l.3)).collect();
+    // undersides: of a slab's own size (half its top or more), or big
+    let downs: Vec<(f64, f64)> = levels(&planes[1], 0.05 * foot).iter().map(|l| (l.1, l.3)).collect();
     // beam bottoms: downward faces of a smaller total area (a grid of beams)
     let beam_levels: Vec<f64> = levels(&planes[1], 0.05 * foot).iter().map(|l| l.1).collect();
     let mut prev_top = f64::NEG_INFINITY;
     ups.iter()
-        .map(|&top| {
-            let under = downs.iter().rev().find(|&&d| d < top && d > prev_top && top - d <= 1.2 * mpm).copied();
+        .map(|&(top, top_area)| {
+            let under = downs.iter().rev()
+                .find(|&&(d, a)| d < top && d > prev_top && top - d <= 1.2 * mpm && (a >= 0.15 * foot || a >= 0.5 * top_area))
+                .map(|d| d.0);
             // the lowest beam bottom below the underside, within the same 1.2 m of the top
             let beams = under.and_then(|u| beam_levels.iter().find(|&&d| d < u - 0.02 * mpm && d > prev_top && top - d <= 1.2 * mpm).copied());
             // overhang each cut leaves: under the slab, the downward faces from the beam

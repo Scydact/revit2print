@@ -3,7 +3,7 @@
 import { useEffect } from "preact/hooks";
 import { useSignal } from "@preact/signals";
 import { Settings } from "./components/Settings";
-import { StepPills, Busy } from "./components/Progress";
+import { Busy } from "./components/Progress";
 import { View3D } from "./components/View3D";
 import { Summary, Images, Log } from "./components/Results";
 import { Files, DownloadAll } from "./components/Files";
@@ -52,14 +52,11 @@ export function App() {
         <h1>revit2print</h1>
         <span class="sub">Revit STL export to cleaned, scaled, bed-sized print parts.</span>
         <span class="mode" id="mode">{mode}</span>
+        <DownloadAll />
       </header>
       <div class="app">
         <Settings />
         <section class="main">
-          <div class="topbar">
-            <StepPills />
-            <DownloadAll />
-          </div>
           <nav class="tabs rtabs" role="tablist">
             {TABS.map(([k, t]) => <button class={tab === k ? "on" : ""} data-tab={k} onClick={() => setTab(k)}>{t}</button>)}
           </nav>

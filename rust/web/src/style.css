@@ -74,10 +74,15 @@ td.cur { background:color-mix(in srgb, var(--acc) 18%, transparent); }
 .help { display:inline-flex; align-items:center; justify-content:center; width:16px; height:16px; margin-left:5px; border:1px solid var(--mut);
         border-radius:50%; font-size:11px; line-height:1; color:var(--mut); cursor:help; position:relative; vertical-align:middle; flex:none; font-weight:600; }
 .help:hover, .help:focus, .help.open { border-color:var(--acc); color:var(--acc); outline:none; }
-.help .tip { display:none; position:fixed; z-index:50; top:0; left:0; width:min(320px, 84vw); padding:8px 10px; border:1px solid var(--line);
+.help .tip { display:block; visibility:hidden; opacity:0; transition:opacity .12s, visibility 0s linear .35s; position:fixed; z-index:50; top:0; left:0; width:min(320px, 84vw); padding:8px 10px; border:1px solid var(--line);
              border-radius:6px; background:var(--card); color:var(--fg); font-size:12.5px; line-height:1.4; font-weight:normal; text-align:left;
              box-shadow:0 4px 14px rgba(0,0,0,.18); cursor:auto; text-transform:none; letter-spacing:normal; }
-.help:hover .tip, .help:focus .tip, .help.open .tip { display:block; }
+.help:hover .tip, .help:focus .tip, .help.open .tip { visibility:visible; opacity:1; transition-delay:0s; }
+/* the tip stays while the pointer crosses the gap from the icon to it (to reach its link) */
+.help .tip::before { content:""; position:absolute; left:-12px; right:-12px; top:-14px; height:16px; }
+.help .tip::after { content:""; position:absolute; left:-12px; right:-12px; bottom:-14px; height:16px; }
+.help .tip .more { display:block; margin-top:4px; }
+.help .tip .line { display:block; }
 body.dragging::after { content:"Drop the STL to load it"; position:fixed; inset:8px; z-index:100; display:flex; align-items:center; justify-content:center;
                        border:3px dashed var(--acc); border-radius:12px; background:color-mix(in srgb, var(--bg) 80%, transparent); color:var(--fg);
                        font-size:22px; pointer-events:none; }
@@ -189,3 +194,8 @@ button.big { font-size:16px; padding:12px 26px; border-radius:8px; }
 button.inline { padding:5px 12px; font-weight:600; font-size:13px; }
 button.sec.inline { background:var(--card); }
 td button.inline { padding:2px 10px; margin:0 2px; }
+header #output { margin-left:auto; }
+header #output .btn { padding:6px 14px; }
+.v3labels span.platelabel { font-size:14px; padding:3px 8px; border-radius:10px; }
+.v3tip { position:absolute; left:0; top:0; z-index:5; pointer-events:none; font:600 12px/1 system-ui, sans-serif; padding:5px 8px;
+         background:var(--card); color:var(--fg); border:1px solid var(--line); border-radius:6px; box-shadow:0 2px 8px rgba(0,0,0,.25); white-space:nowrap; }
