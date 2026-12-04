@@ -188,7 +188,7 @@
   </div>
   <div class="runbar">
     <button id="go" class="pri">Clean, scale and split</button>
-    <button id="stop" style="display:none" title="Cancel the running step; the model is read again on the next run">Stop</button>
+    <button id="stop" style="display:none" title="Stops the run at the next step or file; the loaded model is kept (changing a setting also stops it and starts again)">Stop</button>
     <button id="reset" title="Forget the saved settings and go back to the defaults">Reset settings</button>
     <span class="hint" id="runhint">Checking is automatic: picking a file and every change of an option cleans the model and plans the cuts, and the preview and summary update. This button also cuts the pieces, packs the plates and gives you a ZIP. The slow part (reading and the exterior analysis) runs once per file; changing the export units or the file scale redoes it.</span>
   </div>
@@ -233,6 +233,10 @@ const $ = (id) => document.getElementById(id);
 $("mode").textContent = self.crossOriginIsolated ? `multithreaded (${navigator.hardwareConcurrency} cores)` : "single thread (page not cross-origin isolated)";
 let file = null, worker = null, urls = [];
 let busy = false, pending = false, timer = 0;
+// a run in progress stops (between stages or output files) when this shared flag is set,
+// keeping the loaded model; without cross-origin isolation the worker is terminated instead
+const cancelFlag = self.crossOriginIsolated && self.SharedArrayBuffer ? new Int32Array(new SharedArrayBuffer(4)) : null;
+let queued = null;   // the run to start once the cancelled one has stopped
 let loadedKey = "", loadedUnits = "", loadedFrom = "", runOpts = null, lastFull = null;
 let scaleTouched = false;   // false: a scale model keeps its own scale   // model cached in the worker; options of the last ZIP
 const keyOf = (src) => src.file ? `file:${src.file.name}:${src.file.size}:${src.file.lastModified}` : `url:${src.url}`;
@@ -352,7 +356,13 @@ function markStale() {
 function run(dry, src, preview = false) {
   src = src || curSrc();
   if (!src) { $("log").textContent = "Choose an STL file first."; return; }
-  if (busy) { if (preview) pending = true; return; }
+  if (busy) {
+    // a new request stops the run in progress: the page never waits on a stale run
+    if (cancelFlag) { queued = () => run(dry, src, preview); Atomics.store(cancelFlag, 0, 1); stepsNote("stopping..."); }
+    else if (preview) pending = true;
+    return;
+  }
+  if (cancelFlag) Atomics.store(cancelFlag, 0, 0);
   const name = src.file ? src.file.name : src.url.split("/").pop();
   const o = opts(dry);
   if (!(o.scale >= 0)) { $("log").textContent = "Scale must be a positive number."; return; }
@@ -373,6 +383,15 @@ function run(dry, src, preview = false) {
   const finish = (err) => {
     if (ended) return;
     ended = true;
+    if (err === "cancelled") {
+      // stopped for a newer run (or Stop): the worker and its loaded model stay
+      stepsEnd("cancelled");
+      if (!preview) $("log").textContent += "stopped\n";
+      busy = false; setBusy(false);
+      const next = queued; queued = null;
+      if (next) next(); else if (pending) onOptionChange();
+      return;
+    }
     stepsEnd(err);
     if (err && !preview) showTab("rtabs", "summary");
     if (err) {
@@ -385,9 +404,10 @@ function run(dry, src, preview = false) {
     }
     busy = false;
     setBusy(false);
-    if (pending && !err) onOptionChange();
+    const next = queued; queued = null;
+    if (next) next(); else if (pending && !err) onOptionChange();
   };
-  stopRun = () => finish("stopped");
+  stopRun = () => { if (cancelFlag) { queued = null; pending = false; Atomics.store(cancelFlag, 0, 1); stepsNote("stopping..."); } else finish("stopped"); };
   worker ??= new Worker("worker.js", { type: "module" });
   worker.onerror = (e) => { e.preventDefault(); finish(`worker crashed: ${e.message || "out of memory?"}`); };
   worker.onmessageerror = () => finish("worker sent an unreadable message");
@@ -397,6 +417,14 @@ function run(dry, src, preview = false) {
       if (d.log) stepsLog(d.log);
       if (d.log && !preview) { $("log").textContent += d.log + "\n"; $("log").scrollTop = 1e9; }
       if (d.error) finish(d.error);
+      if (d.cancelled) finish("cancelled");
+      if (d.stage) {
+        // pieces and plates ready: report and 3D view now, files in the background
+        loadedKey = keyOf(src); loadedUnits = o.units; loadedFrom = $("from").value;
+        show(d.stage, dry, root, preview, o);
+        stepsFiles(null);
+      }
+      if (d.file) stepsFiles(d.file);
       if (d.done) {
         loadedKey = keyOf(src); loadedUnits = o.units; loadedFrom = $("from").value;
         show(d.done, dry, root, preview, o);
@@ -406,7 +434,7 @@ function run(dry, src, preview = false) {
       finish(`page error: ${x.message || x}`);
     }
   };
-  worker.postMessage({ src, name, root, opts: o, forceSt: q.has("st") });
+  worker.postMessage({ src, name, root, opts: o, forceSt: q.has("st"), cancel: cancelFlag });
 }
 
 const planText = (p) => !p ? "" : p.source === "auto"
@@ -441,8 +469,9 @@ function drawSteps() {
   $("steps").innerHTML = stepState ? STEPS.filter((st) => stepState.use.includes(st[0])).map(([k, name]) => {
     const st = stepState[k] || "";
     const t = stepState["t_" + k];
-    return `<span class="step ${st}"><i></i>${name}${t ? ` <small>${t}</small>` : ""}</span>`;
-  }).join("") : "";
+    const d = stepState["d_" + k];
+    return `<span class="step ${st}" title="${esc(stepState["title_" + k] || "")}"><i></i>${name}${d ? ` <small>${esc(d)}</small>` : ""}${t ? ` <small>${t}</small>` : ""}</span>`;
+  }).join("") + (stepState.note ? `<span class="step"><small>${esc(stepState.note)}</small></span>` : "") : "";
 }
 function stepsStart(dry) {
   stepState = { use: dry ? ["read", "analyse", "clean", "plan"] : STEPS.map((x) => x[0]) };
@@ -460,6 +489,22 @@ function stepsLog(line) {
   if (next) stepState[next] = "run";
   drawSteps();
 }
+function stepsNote(t) { if (stepState) { stepState.note = t; drawSteps(); } }
+// the files phase: one call per file written (null: the phase starts)
+const mb = (b) => b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} kB`;
+function stepsFiles(f) {
+  if (!stepState) return;
+  const t = ((performance.now() - stepT0) / 1000).toFixed(1) + " s";
+  for (const k of stepState.use) if (k !== "files" && stepState[k] !== "done") { stepState[k] = "done"; stepState["t_" + k] = t; }
+  stepState.files = "run";
+  if (!f) { stepState.nfiles = 0; stepState.bfiles = 0; stepState.d_files = "starting"; stepState.title_files = ""; }
+  else {
+    stepState.nfiles++; stepState.bfiles += f.bytes;
+    stepState.d_files = `${stepState.nfiles}, ${mb(stepState.bfiles)}: ${f.path.split("/").pop()}`;
+    stepState.title_files += `${f.path}  ${mb(f.bytes)}  at ${f.t.toFixed(1)} s\n`;
+  }
+  drawSteps();
+}
 function stepsEnd(err) {
   if (!stepState) return;
   const t = ((performance.now() - stepT0) / 1000).toFixed(1) + " s";
@@ -468,6 +513,8 @@ function stepsEnd(err) {
     stepState[k] = err ? (stepState[k] === "run" ? "fail" : "") : "done";
     if (!err) stepState["t_" + k] = t;
   }
+  if (stepState.d_files && !err) stepState.d_files = `${stepState.nfiles} files, ${mb(stepState.bfiles)}`;
+  stepState.note = err === "cancelled" ? "stopped" : "";
   drawSteps();
 }
 
@@ -511,9 +558,15 @@ function show(r, dry, root, preview, o) {
     <tr><th>Floors</th><td>${rep.floors.slabs_mm.length} slab(s) found; floor cuts at ${rep.floors.floor_cuts_mm.length ? rep.floors.floor_cuts_mm.join(", ") : "none"} mm (${rep.floors.cut_at})${rep.whole_levels ? `; ${rep.whole_levels.length} of ${rep.floors.floor_cuts_mm.length + 1} levels print whole${rep.whole_levels.some((w) => w.turn_deg) ? " (some turned on the plate)" : ""}` : ""}</td></tr>` : ""}</table>
     ${(rep.warnings || []).map((w) => `<p class="hint err">${esc(w.message)}</p>`).join("")}
     <p class="mode" style="margin:12px 0 4px">Pieces needed per scale (on this bed)</p><div class="scroll"><table><tr>${pbs}</tr></table></div>`;
-  $("live").textContent = `Live: change scale, bed or the advanced options and this updates in about ${Math.max(0.1, r.total).toFixed(1)} s. Press Clean, scale and split to make the print files.`;
+  $("live").textContent = `Live: change scale, bed or the advanced options and this updates in about ${Math.max(0.1, r.total - (r.filesTime || 0)).toFixed(1)} s. Press Clean, scale and split to make the print files.`;
   if (!dry) lastFull = { result: window.lastResult, summary: $("summary").innerHTML };
   if (preview && !dry) return;
+  // the 3D view (viewer.js, a module that may still be loading): as soon as the pieces exist
+  if (r.meshes) { if (window.r2pView) window.r2pView.load(r); else window.r2pPendingView = r; $("output").style.display = "block"; }
+  if (r.meshes && !r.zip) {
+    $("dlrow").innerHTML = `<span class="hint">Writing the print files (3MF, images, ZIP) in the background...</span>`;
+    $("imgs").innerHTML = "";
+  }
   if (r.zip) {
     // the options as the form now shows them: a scale model's own scale was just put in the field
     runOpts = r.report.from_scale && !scaleTouched ? { ...o, scale: +$("scale").value } : o;
@@ -521,8 +574,12 @@ function show(r, dry, root, preview, o) {
     const u = URL.createObjectURL(new Blob([r.zip], { type: "application/zip" })); urls.push(u);
     $("dlrow").innerHTML = `<a class="btn" href="${u}" download="${root}.zip" title="plates/ (STL + 3MF) to print, all_plates_orca_bambu*.3mf, parts/, clean_full.stl, assembly.png, exploded.png, report.json">Download ZIP (${Math.max(1, Math.round(r.zip.length / 1e6))} MB)</a>
       <span id="stale" class="hint err" style="display:none">Settings changed since this ZIP: run again to update it.</span>`;
-    // the 3D view (viewer.js, a module that may still be loading)
-    if (r.meshes) { if (window.r2pView) window.r2pView.load(r); else window.r2pPendingView = r; }
+    if (r.files) {
+      const list = r.files.slice().sort((a, b) => a[0].localeCompare(b[0]));
+      const tot = list.reduce((a, f) => a + f[1], 0);
+      $("dlrow").innerHTML += `<details class="files"><summary>${list.length} files, ${mb(tot)}${r.filesTime ? `, written in ${r.filesTime.toFixed(1)} s` : ""}</summary>
+        <table>${list.map(([p, b]) => `<tr><td>${esc(p)}</td><td style="text-align:right">${mb(b)}</td></tr>`).join("")}</table></details>`;
+    }
     $("imgs").innerHTML = "";
     for (const k of ["exploded.png", "assembly.png"]) if (r[k]) {
       const iu = URL.createObjectURL(new Blob([r[k]], { type: "image/png" })); urls.push(iu);

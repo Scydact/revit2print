@@ -1,5 +1,9 @@
 // revit2print worker: loads the WASM build (threaded when the page is
-// cross-origin isolated), streams the STL twice and runs the full pipeline.
+// cross-origin isolated), streams the STL twice and runs the pipeline in two phases:
+// up to the plates (posted as `stage`: report and 3D meshes), then the files (3MF,
+// images, ZIP; posted as `done`). A shared flag set by the page (p.cancel, an Int32Array
+// on a SharedArrayBuffer) stops either phase between stages or files: `cancelled` is
+// posted and the loaded model stays cached for the next run.
 
 const CHUNK = 16 << 20;
 let mod = null, wasm = null, mode = "";
@@ -44,6 +48,7 @@ self.onmessage = async (ev) => {
   const p = ev.data;
   const t0 = performance.now();
   const say = (s) => self.postMessage({ log: s });
+  const cancel = p.cancel ? () => Atomics.load(p.cancel, 0) !== 0 : undefined;
   try {
     await load(p.forceSt);
     const key = keyOf(p.src);
@@ -54,35 +59,45 @@ self.onmessage = async (ev) => {
       if (session) { session.free(); session = null; }
       say(`WASM loaded, ${mode}`);
       const s = new mod.Session(await size(p.src));
-      for await (const b of chunks(p.src)) s.feed_bounds(b);
+      const stop = () => { if (cancel && cancel()) { s.free(); throw new Error("cancelled"); } };
+      for await (const b of chunks(p.src)) { stop(); s.feed_bounds(b); }
       s.end_bounds();
-      for await (const b of chunks(p.src)) s.feed_weld(b);
+      for await (const b of chunks(p.src)) { stop(); s.feed_weld(b); }
       const nv = s.end_weld();
       say(`read in ${((performance.now() - t0) / 1000).toFixed(1)} s, ${nv} welded vertices`);
       session = s; sessionKey = key;
     }
     const s = session;
-    const rep = JSON.parse(s.run(p.name, JSON.stringify(p.opts), say));
+    const rep = JSON.parse(s.run(p.name, JSON.stringify(p.opts), say, cancel));
     const out = { report: rep, total: (performance.now() - t0) / 1000, mode, memMB: memMB() };
     const transfer = [];
     const pv = s.file("preview.png");
     if (pv.length) { out["preview.png"] = pv; transfer.push(pv.buffer); }
-    if (!p.opts.dry_run) {
-      out.zip = s.zip(p.root);
-      transfer.push(out.zip.buffer);
-      // meshes for the 3D view: parts in assembled position, plates as printed
-      out.meshes = {};
-      for (const [k] of JSON.parse(s.files())) {
-        if (/^(parts|plates)\/.*\.stl$/.test(k)) { const b = s.file(k); out.meshes[k] = b; transfer.push(b.buffer); }
-      }
-      for (const k of ["assembly.png", "exploded.png"]) {
-        const b = s.file(k);
-        if (b.length) { out[k] = b; transfer.push(b.buffer); }
-      }
-      s.clear_outputs();
+    if (p.opts.dry_run) { self.postMessage({ done: out }, transfer); return; }
+    // meshes for the 3D view: parts in assembled position, plates as printed
+    out.meshes = {};
+    for (const [k] of JSON.parse(s.files())) {
+      if (/^(parts|plates)\/.*\.stl$/.test(k)) { const b = s.file(k); out.meshes[k] = b; transfer.push(b.buffer); }
     }
-    self.postMessage({ done: out }, transfer);
+    self.postMessage({ stage: out }, transfer);
+    // phase 2: the files, reported one by one
+    const t1 = performance.now();
+    const onFile = (path, bytes) => self.postMessage({ file: { path, bytes, t: (performance.now() - t1) / 1000 } });
+    const fin = JSON.parse(s.write_files(say, onFile, cancel));
+    const done = { report: fin, total: (performance.now() - t0) / 1000, filesTime: (performance.now() - t1) / 1000, mode, memMB: memMB() };
+    const tr = [];
+    done.files = JSON.parse(s.files());
+    done.zip = s.zip(p.root);
+    tr.push(done.zip.buffer);
+    for (const k of ["assembly.png", "exploded.png"]) {
+      const b = s.file(k);
+      if (b.length) { done[k] = b; tr.push(b.buffer); }
+    }
+    s.clear_outputs();
+    self.postMessage({ done }, tr);
   } catch (e) {
-    self.postMessage({ error: String((e && e.message) || e) });
+    const m = String((e && e.message) || e);
+    if (m === "cancelled") { if (session) session.clear_outputs(); self.postMessage({ cancelled: true }); }
+    else self.postMessage({ error: m });
   }
 };
