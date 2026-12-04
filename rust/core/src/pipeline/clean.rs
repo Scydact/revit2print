@@ -27,6 +27,35 @@ pub(super) fn clean(p: &mut Prepared, o: &Opts, rep: &mut Map<String, Value>, lo
         keep[s as usize] = true;
     }
     log(&format!("stairs kept: {}", stairs.len()));
+    // columns: a column inside a wide, low storey sees little sky and scored as hidden
+    // (Tested: ESTRUCTURAL, about 40 basement columns at 0.01 to 0.04); in a structural model
+    // they are the point. An element at least 2 m tall (real), at most 1.5 m across and twice
+    // as tall as wide, and at least 80% of a storey tall (not a door frame), is kept like the stairs
+    let mut cols = 0;
+    let storey = crate::mesh::floor_step(&p.mesh).map(|s| s.0).unwrap_or(3.0);
+    if !o.keep_interior {
+        for e in 0..nc {
+            if keep[e] {
+                continue;
+            }
+            let (mut lo, mut hi) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+            for t in &m.f[starts[e] as usize..starts[e + 1] as usize] {
+                for &v in t {
+                    let q = m.p[v as usize];
+                    for k in 0..3 {
+                        lo[k] = lo[k].min(q[k]);
+                        hi[k] = hi[k].max(q[k]);
+                    }
+                }
+            }
+            let (h, w) = (hi[2] - lo[2], (hi[0] - lo[0]).max(hi[1] - lo[1]));
+            if h as f64 >= (0.8 * storey).max(2.0) && w <= 1.5 && h >= 2.0 * w {
+                keep[e] = true;
+                cols += 1;
+            }
+        }
+        log(&format!("columns kept: {cols}"));
+    }
     // floor mode: storey levels from the whole model (metres), and floor slabs kept even when hidden
     let pt_m = |v: u32| m.p[v as usize].map(|x| x as f64);
     let slabs_m = if o.floors > 0 {
