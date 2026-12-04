@@ -20,6 +20,8 @@ pub(super) fn clean(p: &mut Prepared, o: &Opts, rep: &mut Map<String, Value>, lo
         }
         log(&format!("exterior: {} / {nc} elements visible from outside", keep.iter().filter(|&&k| k).count()));
     }
+    // after the exterior analysis (its own progress step)
+    crate::progress::start(crate::progress::CLEAN, 3);
     let (m, starts, stairs) = (&p.mesh, &p.starts, &p.stairs);
     for &s in stairs {
         keep[s as usize] = true;
@@ -44,7 +46,9 @@ pub(super) fn clean(p: &mut Prepared, o: &Opts, rep: &mut Map<String, Value>, lo
     } else {
         None
     };
+    crate::progress::add(1);
     let thin = thin_elements(m, starts, o.scale, o.min_feature);
+    crate::progress::add(1);
     let mut thin_dropped = 0;
     if o.min_feature > 0.0 {
         for e in 0..nc {

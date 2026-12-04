@@ -1,5 +1,5 @@
-# Builds the WebAssembly web app (single-thread and threaded variants) and
-# deploys rust/web to GitHub Pages. One-time setup: repository Settings >
+# Builds the WebAssembly web app (single-thread and threaded variants) and the Preact page
+# (Vite), and deploys rust/web/dist to GitHub Pages. One-time setup: repository Settings >
 # Pages > Source: "GitHub Actions".
 name: Pages
 
@@ -25,6 +25,9 @@ jobs:
         working-directory: rust
     steps:
       - uses: actions/checkout@v7
+        with:
+          # tags for the version shown in the page's About tab
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@nightly
         with:
           targets: wasm32-unknown-unknown
@@ -41,10 +44,18 @@ jobs:
           wasm-bindgen --version 2>/dev/null | grep -q "$V" || cargo install wasm-bindgen-cli --version "$V" --locked
       - name: Build both WASM variants
         run: ./build_wasm.sh
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: rust/web/package-lock.json
+      - name: Build the page
+        working-directory: rust/web
+        run: npm ci && npm run build
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
-          path: rust/web
+          path: rust/web/dist
 
   deploy:
     needs: build

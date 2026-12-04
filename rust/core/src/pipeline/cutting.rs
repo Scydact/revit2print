@@ -11,6 +11,7 @@ pub(super) fn cut_pieces(model: Model, mn: &[[f64; 3]], mx: &[[f64; 3]], grid: &
     let cell_id = |c: [usize; 3]| grid.id(c);
     let nk = est.len() - 1;
     let tol = 0.05;
+    crate::progress::start(crate::progress::CUT, nk);
     // the cells an element reaches by more than `tol`, with the same comparisons as the clip
     // below (`mn + tol < edge`, `edge < mx - tol`): an element ending `tol` past a cut is
     // neither clipped there nor counted in the next cell (it was both counted and unclipped,
@@ -27,6 +28,7 @@ pub(super) fn cut_pieces(model: Model, mn: &[[f64; 3]], mx: &[[f64; 3]], grid: &
     let per: Vec<(bool, usize, Option<(f64, f64, usize)>, Vec<(usize, Vec<Tri>)>)> = (0..nk)
         .into_par_iter()
         .map(|b| {
+            crate::progress::add(1);
             let rz = cell_range(&edges[2], mn[b][2], mx[b][2]);
             let rs: Vec<(usize, (usize, usize), (usize, usize))> = (rz.0..=rz.1)
                 .map(|iz| (iz, cell_range(&lay[iz][0], mn[b][0], mx[b][0]), cell_range(&lay[iz][1], mn[b][1], mx[b][1]))).collect();

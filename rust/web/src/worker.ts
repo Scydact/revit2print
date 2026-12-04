@@ -1,0 +1,181 @@
+// revit2print worker: loads the WASM build (threaded when the page is cross-origin isolated)
+// and runs the pipeline. Messages from the page:
+//   {cmd: "load", src, name, units, from}  read the STL (two streaming passes), weld and
+//     prepare it; posts `read` progress, then `loaded` {info, raw: {pos, idx}}
+//   {cmd: "run", name, root, opts}  clean and split (only clean when opts.dry_run): posts
+//     `stage` (report, meshes) once the plates are packed, then `file` per file and `done`
+//     (the report and every output file)
+// Both take `cancel` (an Int32Array on a SharedArrayBuffer): when the page sets it, the work
+// stops between stages, files or STL chunks and `cancelled` is posted; the model stays loaded.
+// In the threaded build the page gets the WASM memory once (`ready`) and reads the progress
+// counters from it while the worker is busy.
+
+/// <reference lib="webworker" />
+import type { Src, RawMesh } from "./types";
+
+type Wasm = {
+  default: (o?: unknown) => Promise<{ memory: WebAssembly.Memory }>;
+  initThreadPool?: (n: number) => Promise<void>;
+  threads: () => number;
+  Session: new (size: number) => Session;
+};
+type Session = {
+  feed_bounds(b: Uint8Array): void;
+  end_bounds(): number;
+  feed_weld(b: Uint8Array): void;
+  end_weld(): number;
+  prepare(name: string, units: string, from: number, log: (s: string) => void): string;
+  raw_positions(max: number): Float32Array;
+  raw_indices(): Uint32Array;
+  progress_address(): number;
+  run(name: string, opts: string, log: (s: string) => void, cancel: (() => boolean) | undefined, wantModel: boolean): string;
+  write_files(log: (s: string) => void, onFile: (p: string, b: number) => void, cancel: (() => boolean) | undefined): string;
+  model_positions(): Float32Array;
+  model_indices(): Uint32Array;
+  loaded(): boolean;
+  clear_outputs(): void;
+  zip(root: string): Uint8Array;
+  file(p: string): Uint8Array;
+  files(): string;
+  free(): void;
+};
+
+const scope = self as unknown as DedicatedWorkerGlobalScope;
+const CHUNK = 16 << 20;
+// the original model in the 3D view: at most this many triangles (simplified above it)
+const RAW_MAX_TRIS = 2_000_000;
+let mod: Wasm | null = null, memory: WebAssembly.Memory | null = null, mode = "";
+
+async function load(forceSt: boolean) {
+  if (mod) return;
+  const mt = scope.crossOriginIsolated && !forceSt;
+  const url = new URL(mt ? "../pkg-mt/r2p_wasm.js" : "../pkg-st/r2p_wasm.js", scope.location.href).href;
+  mod = (await import(/* @vite-ignore */ url)) as Wasm;
+  const w = await mod.default();
+  memory = w.memory;
+  if (mt && mod.initThreadPool) await mod.initThreadPool(navigator.hardwareConcurrency);
+  mode = mt ? `${mod.threads()} threads` : "single thread";
+}
+
+async function* chunks(src: Src): AsyncGenerator<Uint8Array> {
+  if (src.file) {
+    for (let o = 0; o < src.file.size; o += CHUNK) yield new Uint8Array(await src.file.slice(o, o + CHUNK).arrayBuffer());
+  } else {
+    const r = (await fetch(src.url!)).body!.getReader();
+    for (;;) {
+      const { done, value } = await r.read();
+      if (done) break;
+      yield value;
+    }
+  }
+}
+
+async function size(src: Src) {
+  if (src.file) return src.file.size;
+  const h = await fetch(src.url!, { method: "HEAD" });
+  return +(h.headers.get("content-length") || 0);
+}
+
+const memMB = () => (memory ? Math.round(memory.buffer.byteLength / 2 ** 20) : 0);
+const post = (m: unknown, t: Transferable[] = []) => scope.postMessage(m, t);
+class Cancelled extends Error {}
+
+// one loaded model; its exterior analysis is kept between runs
+let session: Session | null = null;
+// key of the cleaned model last sent to the page (it is sent again only when it can differ)
+let modelKey = "";
+
+scope.onmessage = async (ev: MessageEvent) => {
+  const p = ev.data;
+  const t0 = performance.now();
+  const say = (s: string) => post({ log: s });
+  const cancel = p.cancel ? () => Atomics.load(p.cancel as Int32Array, 0) !== 0 : undefined;
+  try {
+    const first = !mod;
+    await load(!!p.forceSt);
+    if (first) {
+      // threaded build: the memory is a SharedArrayBuffer the page can read while we work
+      const shared = memory && typeof SharedArrayBuffer !== "undefined" && memory.buffer instanceof SharedArrayBuffer;
+      const probe = new mod!.Session(0);
+      const addr = probe.progress_address();
+      probe.free();
+      post({ ready: { mode, progress: shared ? { buf: memory!.buffer, addr } : null } });
+    }
+    if (p.cmd === "load") {
+      if (session) { session.free(); session = null; }
+      modelKey = "";
+      say(`WASM loaded, ${mode}`);
+      const total = await size(p.src);
+      const s = new mod!.Session(total);
+      try {
+        for (const pass of [1, 2]) {
+          let done = 0;
+          for await (const b of chunks(p.src)) {
+            if (cancel && cancel()) throw new Cancelled();
+            if (pass === 1) s.feed_bounds(b); else s.feed_weld(b);
+            done += b.length;
+            post({ read: { pass, bytes: done, total } });
+          }
+          if (pass === 1) {
+            const n = s.end_bounds();
+            say(`${n} triangles`);
+          } else {
+            const nv = s.end_weld();
+            say(`read in ${((performance.now() - t0) / 1000).toFixed(1)} s, ${nv} welded vertices`);
+          }
+        }
+        const info = JSON.parse(s.prepare(p.name, p.units, p.from, say));
+        const pos = s.raw_positions(RAW_MAX_TRIS), idx = s.raw_indices();
+        session = s;
+        const raw: RawMesh = { pos, idx };
+        post({ loaded: { info, raw, total: (performance.now() - t0) / 1000, mode, memMB: memMB() } }, [pos.buffer, idx.buffer]);
+      } catch (e) {
+        s.free();
+        throw e;
+      }
+      return;
+    }
+    // run: clean and split (or only clean)
+    const s = session;
+    if (!s || !s.loaded()) throw new Error("load the STL first");
+    s.clear_outputs();
+    const { dry_run, exploded, labels, threemf, optimise_plates, lay_down, plate_labels, overhang_deg, slivers, max_pieces, ...geo } = p.opts;
+    const mkey = JSON.stringify(geo);
+    const wantModel = mkey !== modelKey;
+    const rep = JSON.parse(s.run(p.name, JSON.stringify(p.opts), say, cancel, wantModel));
+    const out: Record<string, unknown> = { report: rep, total: (performance.now() - t0) / 1000, mode, memMB: memMB() };
+    const transfer: Transferable[] = [];
+    if (wantModel) {
+      const pos = s.model_positions(), idx = s.model_indices();
+      if (pos.length) { out.model = { pos, idx }; transfer.push(pos.buffer, idx.buffer); modelKey = mkey; }
+    }
+    const pv = s.file("preview.png");
+    if (pv.length) { out["preview.png"] = pv; transfer.push(pv.buffer); }
+    if (p.opts.dry_run) { post({ done: out }, transfer); return; }
+    // meshes for the 3D view: parts in assembled position, plates as printed
+    const meshes: Record<string, Uint8Array> = {};
+    for (const [k] of JSON.parse(s.files()) as [string, number][]) {
+      if (/^(parts|plates)\/.*\.stl$/.test(k)) { const b = s.file(k); meshes[k] = b; transfer.push(b.buffer); }
+    }
+    out.meshes = meshes;
+    post({ stage: out }, transfer);
+    // the files, reported one by one
+    const t1 = performance.now();
+    const onFile = (path: string, bytes: number) => post({ file: { path, bytes, t: (performance.now() - t1) / 1000 } });
+    const fin = JSON.parse(s.write_files(say, onFile, cancel));
+    const done: Record<string, unknown> = { report: fin, total: (performance.now() - t0) / 1000, filesTime: (performance.now() - t1) / 1000, mode, memMB: memMB() };
+    const tr: Transferable[] = [];
+    // every output file (the page packs ZIPs of any group of them)
+    const list = JSON.parse(s.files()) as [string, number][];
+    done.files = list;
+    const data: Record<string, Uint8Array> = {};
+    for (const [k] of list) { const b = s.file(k); data[k] = b; tr.push(b.buffer); }
+    done.fileData = data;
+    s.clear_outputs();
+    post({ done }, tr);
+  } catch (e) {
+    const m = e instanceof Cancelled ? "cancelled" : String((e as Error)?.message ?? e);
+    if (m === "cancelled") { if (session) session.clear_outputs(); post({ cancelled: true }); }
+    else post({ error: m });
+  }
+};

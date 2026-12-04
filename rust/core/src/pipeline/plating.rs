@@ -27,6 +27,8 @@ pub(super) struct Layout {
 pub(super) fn plates(parts: &mut [Part], piece_tris: &[Vec<Tri>], grid: &Grid, o: &Opts, b: &Bed, rep: &mut Map<String, Value>, log: &mut dyn FnMut(&str)) -> Layout {
     let Bed { bx, by, by_cut, bz, .. } = *b;
     let whole = &grid.whole;
+    // posing and labels per piece, then packing
+    crate::progress::start(crate::progress::PLATES, 2 * parts.len() + 1);
     let mut print_tris: Vec<Vec<Tri>> = vec![];
     let mut print_box: Vec<([f64; 3], [f64; 3])> = vec![];
     // whole levels that only fit turned in plan are turned before posing and packing
@@ -46,6 +48,7 @@ pub(super) fn plates(parts: &mut [Part], piece_tris: &[Vec<Tri>], grid: &Grid, o
     }).collect();
     if o.optimise_plates {
         let picks: Vec<_> = base_tris.par_iter().map(|t| {
+            crate::progress::add(1);
             let up = crate::plates::pose_stats(t, crate::plates::Pose::Upright, o.overhang_deg);
             if o.lay_down { crate::plates::choose_pose(t, [bx, by_cut, bz], o.overhang_deg) } else { (up, up) }
         }).collect();
@@ -84,6 +87,7 @@ pub(super) fn plates(parts: &mut [Part], piece_tris: &[Vec<Tri>], grid: &Grid, o
     // piece's own box seen from above (an L, a courtyard, the corners of a turned level),
     // else in a strip in front of the piece that the packer keeps free; else none
     let labels: Vec<Option<Lab>> = parts.par_iter().zip(&print_tris).zip(&print_box).map(|((p, pt), b)| {
+        crate::progress::add(1);
         if !(o.plate_labels && o.threemf) {
             return None;
         }

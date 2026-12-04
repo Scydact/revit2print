@@ -18,7 +18,8 @@ pub struct Prepared {
     pub why: String,
     /// the file was a scale model at 1:from_scale (0: a real-size export)
     pub from_scale: f64,
-    factor: f64,
+    /// export units -> metres (with a scale model's own scale)
+    pub factor: f64,
     seed: u64,
 }
 
@@ -60,7 +61,7 @@ impl Prepared {
     }
 
     /// Redo the analysis for another units or file-scale choice (mesh is scaled back to export units first).
-    pub(super) fn change_units(self, units_opt: &str, from_opt: f64, name: &str, log: &mut dyn FnMut(&str)) -> Result<Prepared, String> {
+    pub fn change_units(self, units_opt: &str, from_opt: f64, name: &str, log: &mut dyn FnMut(&str)) -> Result<Prepared, String> {
         let mut m = self.mesh;
         m.scale((1.0 / self.factor) as f32);
         log("export units or file scale changed: redoing the analysis");

@@ -221,8 +221,14 @@ fn plan_turn(pv: &[[f64; 3]], f: &[[u32; 3]], est: &[usize], zcuts: Option<&[f64
     if cands.is_empty() {
         log(&format!("plan rotation: main walls at {:.2} deg ({how}): already aligned", r.angle_deg));
     } else {
+        crate::progress::start(crate::progress::PLAN, cands.len() + 2);
         let e0 = layout_estimate(pv, f, est, zcuts, 0.0, s, bed, no_rotate);
-        let es: Vec<Option<(usize, usize, f64)>> = cands.iter().map(|c| layout_estimate(pv, f, est, zcuts, c.0, s, bed, no_rotate)).collect();
+        crate::progress::add(1);
+        let es: Vec<Option<(usize, usize, f64)>> = cands.iter().map(|c| {
+            let e = layout_estimate(pv, f, est, zcuts, c.0, s, bed, no_rotate);
+            crate::progress::add(1);
+            e
+        }).collect();
         // fewer plates, then fewer pieces; on a tie, the smaller total of piece footprints
         // (boxes that pack tighter); a 1% margin keeps the model as exported when it is close
         let better = |x: Option<(usize, usize, f64)>, y: Option<(usize, usize, f64)>| match (x, y) {

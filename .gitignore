@@ -13,9 +13,11 @@ python/dist/
 # rust
 rust/target/
 rust/dist/
-rust/web/pkg-st/
-rust/web/pkg-mt/
-rust/web/printers.json
+rust/web/public/pkg-st/
+rust/web/public/pkg-mt/
+rust/web/public/printers.json
+rust/web/node_modules/
+rust/web/dist/
 
 # tool output next to models
 *_print/

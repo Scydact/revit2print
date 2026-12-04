@@ -7,7 +7,7 @@ Rust. One core crate builds three front ends:
 |---|---|---|
 | CLI | Same options and outputs as `python/revit2print.py` | `revit2print` |
 | Desktop GUI | egui; same workflow as the Tkinter GUI, plus drag and drop | `revit2print-gui` |
-| Web page | Static, client-side, WebAssembly; output as a ZIP download | `web/index.html` |
+| Web page | Static, client-side, WebAssembly (Preact + Vite page); output as a ZIP download | `web/` |
 
 No Python, Embree or PyInstaller needed.
 
@@ -43,10 +43,22 @@ result is used when it needs fewer plates than packing by boxes (report.json `pa
 Every run (CLI, GUI, web) also writes `preview.png`: the cleaned model at print size in an
 iso view, the usable bed beside it and a map-style scale bar (real metres and printed mm).
 The web page is laid out for a desktop browser (it stacks on narrow screens): settings on the
-left in tabs (Print, Model, Split, Plates) with the file drop above and one button, Clean, scale and
-split, below; results on the right in tabs (Preview, Summary, Images, Log) under a live step strip
-(Read, Analyse, Clean, Plan cuts, Cut, Plates, Files). It checks automatically on file load and on
-every option change. Option help is behind (?) icons, and an STL can be dropped anywhere.
+left in tabs (Print, Clean, Split, Plates, and a cog for settings) with the file drop above and two
+buttons, Clean and Clean and split, below; results on the right in tabs (3D, Summary, Images, Files, Log, About)
+under a live step strip with counts (Read 312 / 622 MB, Exterior 410 / 6,116 elements, Plan cuts
+2 / 4 layouts, Files 5, 38 MB...). Picking a file only reads it and shows it in 3D as exported
+(Original; simplified above 2M triangles); Clean adds the cleaned model, Clean and split the
+exploded pieces and plates. With no model, the 3D tab shows a short animation of what the app does and a
+button to choose a file. The About tab has the version (tag, commit, build time; set by
+`vite.config.ts` from git, so Pages checks out the full history). The cog tab of the settings
+exports, imports and resets them; import and reset first list each setting that would change.
+The Files tab downloads everything as one ZIP, a ZIP per kind (slicer project, plates as 3MF
+or STL, parts, images, model and report) or single files; the page packs the ZIPs itself. The
+3D view has display styles (shaded + edges by default, shaded, wireframe, x-ray),
+shadows from a fixed sun onto a ground, and a section plane across X, Y or Z. Option changes run nothing: the results say when they are out of date.
+While a model is read, checked or cut the settings are locked and a big progress bar with Cancel
+shows (a card when there is nothing to look at yet; along the bottom otherwise, with the 3D view
+still usable). Option help is behind (?) icons, and an STL can be dropped anywhere.
 
 ## Layout
 
@@ -65,12 +77,12 @@ every option change. Option help is behind (?) icons, and an STL can be dropped 
 | `cli/` | `revit2print` CLI |
 | `gui/` | `revit2print-gui` desktop app |
 | `wasm/` | wasm-bindgen wrapper (`Session`), feature `threads` = wasm-bindgen-rayon |
-| `web/` | `index.html`, `worker.js`, `viewer.js` (3D view: exploded pieces or one plate, orbit / pan / zoom, view kept in the browser; three.js in `vendor/three`, MIT), `options.js` (generated option help), `coi-serviceworker.js` (isolation service worker for GitHub Pages, third party, MIT); `pkg-st/`, `pkg-mt/` are build output |
-| `serve_coi.py` | Local server for `web/` with COOP/COEP headers |
+| `web/` | The page (Preact, TypeScript, Vite; three.js, MIT): `src/` (see Web page), `public/coi-serviceworker.js` (isolation service worker for GitHub Pages, third party, MIT); `public/pkg-st/`, `public/pkg-mt/`, `dist/` are build output |
+| `serve_coi.py` | Local server for `web/dist` with COOP/COEP headers |
 | `build_wasm.sh` | Builds both WASM variants |
 | `compare_outputs.py`, `compare_dumps.py` | Python vs Rust checks (run with `../.venv/bin/python`) |
 
-Options: `core/src/options.rs` holds `Opts`, its defaults and `OPTIONS`, one table of each option's JSON key, CLI flag and help text. The CLI parses flags and prints its help from it, the WASM build and the desktop app build `Opts` with `Opts::from_json`, and the web page fills its hints from `web/options.js`, generated from the table (`R2P_UPDATE=1 cargo test` rewrites it; a test fails when it is stale). A new option: a field and default, an `OPTIONS` entry, an arm in `Opts::set`, then its control in the web page (and desktop app).
+Options: `core/src/options.rs` holds `Opts`, its defaults and `OPTIONS`, one table of each option's JSON key, CLI flag and help text. The CLI parses flags and prints its help from it, the WASM build and the desktop app build `Opts` with `Opts::from_json`, and the web page fills its hints from `web/src/options.ts`, generated from the table (`R2P_UPDATE=1 cargo test` rewrites it; a test fails when it is stale). A new option: a field and default, an `OPTIONS` entry, an arm in `Opts::set`, then its control in the web page (and desktop app).
 
 Warnings: stages call `warn(rep, log, code, message)`; it logs the line and adds {code, message} to report.json `warnings` (always present, last). The web summary and desktop app list them as they are, so a new warning needs no front-end code. Codes so far: too_many_pieces, no_floors, open_cuts, slivers, labels, brim.
 
@@ -97,7 +109,7 @@ is set (`--scale` is optional for a scale model).
 
 The printer list `core/src/printers.json` comes from OrcaSlicer's printer profiles
 (v2.5.3); `tools/gen_printers.py` has the steps to regenerate it. `build_wasm.sh` copies it
-to `web/printers.json` for the page's picker.
+to `web/public/printers.json` for the page's picker.
 Run `revit2print --help` for details.
 
 ## Windows
@@ -118,20 +130,30 @@ The GUI has no console window in release builds.
 rustup target add wasm32-unknown-unknown
 rustup toolchain install nightly --profile minimal --component rust-src --target wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.130 --locked   # must match Cargo.lock
-./build_wasm.sh
-python3 serve_coi.py                     # http://127.0.0.1:8766
+./build_wasm.sh                          # WASM into web/public/pkg-st, web/public/pkg-mt
+cd web && npm ci
+npm run dev                              # http://127.0.0.1:8766, reloads on edits
+npm run build                            # type-check, then the site in web/dist
+python3 ../serve_coi.py                  # serves web/dist (as deployed) on the same port
 ```
 
-- Deploy: `.github/workflows/pages.yml` builds and publishes `web/` to GitHub Pages on every
-  push to main. Any other static host works too: copy `web/` with `pkg-st/` and `pkg-mt/`.
-- Threads need cross-origin isolation (COOP/COEP headers). `serve_coi.py` sends them.
+- The page: Preact with signals, TypeScript, Vite (`web/src`): `engine.ts` (worker client and
+  run state), `worker.ts`, `viewer.ts` (three.js), `settings.ts` (form, saved in the browser,
+  export / import), `components/`. `src/options.ts` is generated (option help).
+- Deploy: `.github/workflows/pages.yml` builds the WASM and the page and publishes `web/dist` to
+  GitHub Pages on every push to main. Any other static host works too: copy `web/dist`.
+- Threads need cross-origin isolation (COOP/COEP headers). The Vite servers and `serve_coi.py` send them.
   GitHub Pages cannot, so `coi-serviceworker.js` (coi-serviceworker 0.1.7, loaded first in the
   page head; it reloads the page once) adds them.
   Without isolation the page falls back to the single-thread build.
 - The threaded build needs explicit linker flags on current nightly
   (`--shared-memory`, `--import-memory`, TLS exports); see `build_wasm.sh`.
-- Test hooks: `?url=/ref.stl&scale=75` runs on the model given to `serve_coi.py --ref MODEL.stl`; `?dry` for a check only;
-  `?st` forces single thread. The result lands in `window.lastResult`.
+- Progress: `core::progress` keeps four counters (step, done, total, generation) in a fixed
+  place; in the threaded build the page reads them from the shared WASM memory every frame,
+  so the bars move while every thread is busy. The single-thread build updates per step.
+- Test hooks: `?url=/ref.stl` loads the model given to `serve_coi.py --ref MODEL.stl` (or
+  `R2P_REF=MODEL.stl npm run dev`); `?st` forces single thread; `window.r2p` is the engine
+  (signals `phase`, `checkResult`, `runResult`; `check()`, `run()`, `cancel()`).
 
 ## Testing the GUI without clicking
 

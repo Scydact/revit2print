@@ -1,6 +1,6 @@
 // Generated from rust/core/src/options.rs (OPTIONS): do not edit. The test
 // options_js_is_current checks it; R2P_UPDATE=1 cargo test rewrites it.
-const OPTION_HELP = {
+export const OPTION_HELP: Record<string, string> = {
   "scale": "Architectural scale denominator: 75 means 1:75, 1 means full size. A bigger number gives a smaller model and fewer pieces. A scale model keeps its own scale when none is given.",
   "printer": "A real printer (from OrcaSlicer's profiles) sets the bed size, minus no-go zones such as the Bambu cutter corner, and adds all_plates_orca_bambu.3mf, which opens with that printer's settings in OrcaSlicer or Bambu Studio. A generic bed only sets the size. Pieces are cut to fit, minus the brim margin on each side.",
   "bed": "Generic bed instead of a printer: bambu, a1mini, mk4, core-one, xl, ender3, k1, or WxDxH in mm (default bambu). No all-plates 3MF.",

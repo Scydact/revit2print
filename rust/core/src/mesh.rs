@@ -388,3 +388,60 @@ pub fn thin_elements(m: &Mesh, starts: &[u32], scale: f64, min_feature: f64) -> 
         })
         .collect()
 }
+
+/// A mesh for display only, with at most about `max_tris` triangles: vertices snapped to a
+/// grid (vertex clustering) when there are more, triangles that collapse dropped. Returns
+/// (xyz per vertex, three indices per triangle). Tested: the reference model, 12.4M
+/// triangles, becomes about 2M with its walls and floors still readable.
+pub fn display_mesh(m: &Mesh, max_tris: usize) -> (Vec<f32>, Vec<u32>) {
+    if m.f.len() <= max_tris {
+        return (m.p.iter().flatten().copied().collect(), m.f.iter().flatten().copied().collect());
+    }
+    let (mut lo, mut hi) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+    for p in &m.p {
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    let diag = ((0..3).map(|k| ((hi[k] - lo[k]) as f64).powi(2)).sum::<f64>()).sqrt().max(1e-9);
+    // from a cell that leaves about max_tris / 2 triangles on a model's surface, coarser
+    // (1.5 x) until under the budget
+    let mut cell = diag / (max_tris as f64).sqrt() * 2.0;
+    loop {
+        let key = |p: &V3| -> [i32; 3] { std::array::from_fn(|k| ((p[k] - lo[k]) as f64 / cell) as i32) };
+        let mut id: std::collections::HashMap<[i32; 3], u32> = std::collections::HashMap::new();
+        let mut sum: Vec<[f64; 4]> = vec![];
+        let vmap: Vec<u32> = m.p.iter().map(|p| {
+            let n = id.len() as u32;
+            let i = *id.entry(key(p)).or_insert(n);
+            if i as usize == sum.len() {
+                sum.push([0.0; 4]);
+            }
+            let s = &mut sum[i as usize];
+            for k in 0..3 {
+                s[k] += p[k] as f64;
+            }
+            s[3] += 1.0;
+            i
+        }).collect();
+        let mut seen = std::collections::HashSet::new();
+        let mut f = vec![];
+        for t in &m.f {
+            let q = t.map(|v| vmap[v as usize]);
+            if q[0] == q[1] || q[1] == q[2] || q[0] == q[2] {
+                continue;
+            }
+            let mut s = q;
+            s.sort_unstable();
+            if seen.insert(s) {
+                f.extend(q);
+            }
+        }
+        if f.len() / 3 <= max_tris || cell > diag {
+            let p = sum.iter().flat_map(|s| (0..3).map(|k| (s[k] / s[3]) as f32).collect::<Vec<_>>()).collect();
+            return (p, f);
+        }
+        cell *= 1.5;
+    }
+}

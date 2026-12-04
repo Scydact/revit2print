@@ -33,11 +33,13 @@ pub fn visibility_scores(m: &Mesh, b: &Bvh, starts: &[u32], samples: usize, nray
     let dirs = fib_dirs(nrays);
     let eps = 1e-3f32; // metres
     let nc = starts.len() - 1;
+    crate::progress::start(crate::progress::ANALYSE, nc);
     (0..nc)
         .into_par_iter()
         .with_min_len(4)
         .map_init(Vec::<f64>::new, |cum, e| {
             let (s0, s1) = (starts[e] as usize, starts[e + 1] as usize);
+            crate::progress::add(1);
             cum.clear();
             let mut acc = 0f64;
             for i in s0..s1 {

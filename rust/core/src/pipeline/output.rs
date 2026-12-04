@@ -228,8 +228,10 @@ pub(super) fn write_3mf(ps: &PlateSet, parts: &[Part], o: &Opts, b: &Bed, prn: O
     }
     let l = &ps.layout;
     let plates = &l.plates;
+    crate::progress::start(crate::progress::FILES, plates.len() + if prn.is_some() { plates.len().div_ceil(crate::threemf::MAX_PLATES) } else { 0 });
     for (pi, pl) in plates.iter().enumerate() {
         check(sink)?;
+        crate::progress::add(1);
         let objs = plate_objs(l, parts, o, b, pl, pi + 1, ps.shift[pi]);
         sink.put(&format!("plates/plate_{:02}.3mf", pi + 1), crate::threemf::plate_3mf(&objs, &format!("{input_name} plate {}", pi + 1)))?;
     }
@@ -246,6 +248,7 @@ pub(super) fn write_3mf(ps: &PlateSet, parts: &[Part], o: &Opts, b: &Bed, prn: O
                 format!("all_plates_orca_bambu_{:02}-{:02}.3mf", first, first + chunk.len() - 1)
             };
             check(sink)?;
+            crate::progress::add(1);
             sink.put(&name, crate::threemf::project_3mf(&objs, chunk.len(), first, p, input_name))?;
             names.push(name);
         }

@@ -755,6 +755,57 @@ Design (core/src/plates.rs), option --optimise-plates (off by default):
   (strips): the well between the flights crosses rails, landing and slab joints, and the
   penalty also punished the clean cut at 190 (a slab overlapping the wall by 1 to 2 mm).
 
+## Web page on Preact (2026-12-04)
+- User request: a framework for the frontend (chose Vite + TypeScript + Preact with signals),
+  then: a 3D view of the original STL, progress bars with counts, 3D tab by default, a clear
+  busy state (settings locked, big bar, previous model still usable), no cleaning on option
+  changes.
+- rust/web is a Vite project: src/ (engine.ts worker client and state, worker.ts, viewer.ts
+  three.js class, settings.ts, components/), public/ (coi-serviceworker.js; pkg-st, pkg-mt and
+  printers.json from build_wasm.sh). Pages builds web/dist. serve_coi.py serves web/dist;
+  `npm run dev` with R2P_REF serves /ref.stl too. The settings keep the old keys
+  (revit2print-settings-v1, export files), so saved settings still load.
+- Flow: pick a file -> read, weld, prepare (WASM Session.prepare: units, elements, stairs) and
+  the Original view (Session.raw_positions: core mesh::display_mesh, vertex clustering to at
+  most 2M triangles; Tested: reference 12.4M triangles, read in 3.5 s). Check = dry run (cleaned
+  model, summary, pieces per scale); Clean, scale and split = full run. Option changes run
+  nothing: a banner says the results are out of date; the Original view follows the scale.
+- Progress: core::progress (step, done, total, generation as atomics at a fixed address);
+  hooks in the exterior analysis (per element), clean, plan rotation (per layout estimate),
+  cut (per element), plating, 3MF files. The page reads them from the shared WASM memory each
+  frame. Tested reference: "Exterior 3,839 / 6,116 elements"; d8 "Plan cuts 2 / 4 layouts".
+- Tested headless (d8 and reference): load, check, run with files, cancel mid-run then check
+  without reading again, orbit while a check runs, single-thread mode (?st), stale banner.
+- 3D display styles (user request): shaded, shaded + edges (EdgesGeometry, 30 deg, made once
+  per mesh and only for what is on screen), wireframe, x-ray (18% opacity, no depth write,
+  blue edges); shadows: a sun fixed in the scene with a 4096 shadow map fitted to what is
+  shown, and a ShadowMaterial ground just under it (off in wireframe and x-ray). Kept with the
+  view state. Tested headless on d8: all four styles and shadows, no page errors.
+- Then (user requests): shaded + edges is the default style (a style saved before is reset
+  once); the Preview tab went into Images, each image with a heading; a Files tab: the worker
+  sends every output file (no WASM ZIP) and the page packs stored ZIPs on demand (src/zip.ts,
+  same format as core/src/zip.rs, no ZIP64: under 4 GB): everything (in a folder named after
+  the run, as before), per kind or one file. Tested: Python zipfile reads a page-made ZIP with
+  every CRC right; the full ZIP has 36 entries. The download button had vanished: a leftover
+  `#output { display:none }` from the old page CSS.
+- Then: About tab (the description left the header; version = git tag, commit (+ local
+  changes), build time and core crate version, set in vite.config.ts as __BUILD__; Pages
+  checks out with fetch-depth 0 for the tags); a cog tab in the settings with Export, Import
+  and Reset, Import and Reset showing a table of each change (setting, now, after) first;
+  the empty 3D tab shows an animated SVG (a building splitting into coloured storey pieces)
+  with the three steps and a Choose an STL file button. Logo: pending (the user's designer).
+- Then: welcome blocks showed black on load (no base fill; SVG draws black until the staggered
+  animation starts): base fill and `animation-fill-mode: both`. Appearance setting (cog tab):
+  system, light or dark, kept in this browser (not in exported settings), as data-theme on
+  <html> (set in index.html before the page script, so no flash); the 3D view follows it.
+- Then: names: settings tab Model -> Clean, buttons Check -> Clean and Clean, scale and split ->
+  Clean and split (the model is already shown at the chosen scale). Tips cut to one line
+  (user: "too much text"): a hand-written summary per option (Help.tsx SHORT) with "More in
+  the Guide"; a Guide tab holds the steps, the 3D view, the files, every option's full help
+  (from the core) and Revit export notes.
+- Test hooks: ?url=/ref.stl loads; window.r2p is the engine. The test driver deletes its
+  Chrome profile after each run (full /tmp made Chrome refuse a 67 MB download).
+
 ## Queue (user requests, 2026-12-03)
 1. Plate optimisation: done (see "Plate optimisation" above). Possible next steps: score poses
    by support volume (area x height) instead of area; check against a slicer; part strength

@@ -1,0 +1,473 @@
+// The 3D view: the original model as loaded (every element, before cleaning), the cleaned
+// model at print size (after a check), the pieces exploded (in assembled position, pulled
+// apart) or one plate as printed; orbit / pan / zoom, and a section plane across X, Y or Z
+// (original, model and exploded views). The camera of each mode, the mode, plate, explode
+// amount and section are kept in this browser, so new results or a reload show the same view.
+import * as THREE from "three";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import type { RawMesh, ModelInfo, Report, RunResult } from "./types";
+import { isDark } from "./theme";
+
+export type Mode = "original" | "model" | "exploded" | "plates";
+export type Section = { axis: "" | "x" | "y" | "z"; pos: number; flip: boolean };
+/// how surfaces are drawn: shaded, shaded with their sharp edges outlined, wireframe (every
+/// triangle edge), or x-ray (see-through surfaces with their edges, to see inside)
+export type Style = "shaded" | "edges" | "wireframe" | "xray";
+type State = { mode: Mode; plate: number; explode: number; cams: Partial<Record<Mode, { p: number[]; t: number[] }>>; model: string; section: Section; style: Style; shadows: boolean };
+
+// same palette as the exploded.png image (core/src/render.rs PIECE_COLOURS)
+const COLOURS = [[230, 90, 70], [70, 140, 220], [90, 180, 90], [220, 170, 50], [160, 100, 200],
+  [60, 190, 190], [240, 130, 170], [130, 110, 80], [120, 160, 40], [90, 90, 170]];
+const KEY = "revit2print-view";
+const MAX_LABELS = 200;
+const finite = (a: unknown): a is number[] => Array.isArray(a) && a.length === 3 && a.every(Number.isFinite);
+
+// binary STL -> flat-shaded geometry
+function stl(bytes: Uint8Array) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const n = dv.getUint32(80, true);
+  const pos = new Float32Array(n * 9);
+  for (let i = 0; i < n; i++) {
+    const o = 84 + 50 * i + 12;
+    for (let k = 0; k < 9; k++) pos[9 * i + k] = dv.getFloat32(o + 4 * k, true);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  g.computeVertexNormals();
+  g.computeBoundingBox();
+  return g;
+}
+function indexed(m: RawMesh) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(m.pos, 3));
+  g.setIndex(new THREE.BufferAttribute(m.idx, 1));
+  g.computeBoundingBox();
+  return g;
+}
+function clear(group: THREE.Object3D) {
+  group.traverse((o) => {
+    const m = o as THREE.Mesh;
+    m.geometry?.dispose();
+    for (const x of ([] as THREE.Material[]).concat((m.material as THREE.Material) || [])) x.dispose();
+  });
+  group.clear();
+}
+
+export class Viewer {
+  readonly ok: boolean;
+  state: State = { mode: "original", plate: 1, explode: 0.6, cams: {}, model: "", section: { axis: "", pos: 0.5, flip: false }, style: "edges", shadows: false };
+  plateNames: string[] = [];
+  has = { original: false, model: false, exploded: false, plates: false };
+  onChange: () => void = () => {};
+  private host: HTMLElement;
+  private renderer!: THREE.WebGLRenderer;
+  private labelsEl!: HTMLDivElement;
+  private scene = new THREE.Scene();
+  private camera = new THREE.PerspectiveCamera(35, 1, 1, 100000);
+  private controls!: OrbitControls;
+  private clip = new THREE.Plane(new THREE.Vector3(0, 0, -1), 1e9);
+  private camSun!: THREE.DirectionalLight;
+  private shadowSun = new THREE.DirectionalLight(0xffffff, 1.6);
+  private ground = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.28 }));
+  private groups = { original: new THREE.Group(), model: new THREE.Group(), exploded: new THREE.Group(), plates: new THREE.Group() };
+  private pieces: { mesh: THREE.Mesh; offset: THREE.Vector3; centre: THREE.Vector3; label: HTMLSpanElement }[] = [];
+  private plateGroups: THREE.Group[] = [];
+  private rawScale = { factor: 1, min: [0, 0, 0] as number[] };
+  private saveT = 0;
+  private ro: ResizeObserver | null = null;
+
+  constructor(host: HTMLElement) {
+    this.host = host;
+    try { Object.assign(this.state, JSON.parse(localStorage.getItem(KEY) || "{}")); } catch (_) { /* private mode */ }
+    this.state.section = Object.assign({ axis: "", pos: 0.5, flip: false }, this.state.section);
+    // shaded + edges became the default (2026-12-04): a style saved before then was the old default
+    if (!(this.state as { styleV?: number }).styleV || !["shaded", "edges", "wireframe", "xray"].includes(this.state.style)) this.state.style = "edges";
+    (this.state as { styleV?: number }).styleV = 1;
+    this.state.shadows = !!this.state.shadows;
+    let r: THREE.WebGLRenderer | null = null;
+    try { r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); } catch (e) { console.warn("3D view: no WebGL", e); }
+    this.ok = !!r;
+    if (!r) return;
+    this.renderer = r;
+    r.setPixelRatio(window.devicePixelRatio || 1);
+    r.localClippingEnabled = true;
+    host.appendChild(r.domElement);
+    this.labelsEl = document.createElement("div");
+    this.labelsEl.className = "v3labels";
+    host.appendChild(this.labelsEl);
+    const cam = this.camera;
+    cam.up.set(0, 0, 1);
+    cam.position.set(-600, -800, 600);
+    this.scene.add(cam);
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8a8a, 1.6));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.4);
+    sun.position.set(0.4, -0.5, 1);
+    cam.add(sun);
+    this.camSun = sun;
+    // shadows: a sun fixed in the scene (high, from the south-east) and a ground that only
+    // shows the shadows; placed to fit what is shown (see `lights`)
+    r.shadowMap.enabled = true;
+    r.shadowMap.type = THREE.PCFSoftShadowMap;
+    const ss = this.shadowSun;
+    ss.castShadow = true;
+    ss.shadow.mapSize.set(4096, 4096);
+    ss.shadow.bias = -0.0005;
+    ss.shadow.normalBias = 0.02;
+    this.scene.add(ss, ss.target);
+    this.ground.receiveShadow = true;
+    this.scene.add(this.ground);
+    this.controls = new OrbitControls(cam, r.domElement);
+    this.controls.screenSpacePanning = true;
+    this.controls.addEventListener("change", () => { this.render(); clearTimeout(this.saveT); this.saveT = window.setTimeout(() => this.remember(), 300); });
+    const g = this.groups;
+    this.scene.add(g.original, g.model, g.exploded, g.plates);
+    // the page's theme (light, dark or the system's)
+    const bg = () => { this.scene.background = new THREE.Color(isDark() ? 0x1b1b1b : 0xf4f4f2); this.render(); };
+    bg();
+    addEventListener("r2p-theme", bg);
+    this.ro = new ResizeObserver(() => this.resize());
+    this.ro.observe(host);
+  }
+
+  dispose() {
+    this.ro?.disconnect();
+    if (!this.ok) return;
+    for (const g of Object.values(this.groups)) clear(g);
+    this.controls.dispose();
+    this.renderer.dispose();
+    this.renderer.domElement.remove();
+    this.labelsEl.remove();
+  }
+
+  private save() { try { localStorage.setItem(KEY, JSON.stringify(this.state)); } catch (_) { /* private mode */ } }
+  private material(c: number[], clipped = true) {
+    return new THREE.MeshLambertMaterial({ color: new THREE.Color(c[0] / 255, c[1] / 255, c[2] / 255), side: THREE.DoubleSide, clippingPlanes: clipped ? [this.clip] : [] });
+  }
+  private flat(color: number) {
+    // flat shading from the screen-space derivatives: no normals to compute for an indexed mesh
+    return new THREE.MeshStandardMaterial({ color, roughness: 0.9, metalness: 0, flatShading: true, side: THREE.DoubleSide, clippingPlanes: [this.clip] });
+  }
+
+  /// The model as loaded (metres), shown at print size for `scale` (1:scale), from its corner.
+  setOriginal(m: RawMesh | null, info: ModelInfo | null, name: string, scale: number) {
+    if (!this.ok) return;
+    clear(this.groups.original);
+    this.has.original = !!m && !!info && m.pos.length > 0;
+    if (this.has.original) {
+      this.groups.original.add(new THREE.Mesh(indexed(m!), this.flat(0xb9c3cf)));
+      this.rawScale.min = info!.min_m;
+      this.setScale(scale);
+      this.keepCamera(`${name}|1:${scale}`);
+    }
+    this.apply(false);
+  }
+  /// The scale changed: the original model follows at once (it is not cleaned or cut).
+  setScale(scale: number) {
+    if (!this.ok || !(scale > 0)) return;
+    const s = 1000 / scale, g = this.groups.original, m = this.rawScale.min;
+    g.scale.setScalar(s);
+    g.position.set(-m[0] * s, -m[1] * s, -m[2] * s);
+    this.render();
+  }
+
+  /// The cleaned model of a check or run: { pos, idx } in model mm.
+  setModel(m: RawMesh | null, rep: Report | null) {
+    if (!this.ok) return;
+    clear(this.groups.model);
+    this.has.model = !!m && m.pos.length > 0;
+    if (this.has.model) {
+      this.groups.model.add(new THREE.Mesh(indexed(m!), this.flat(0xc9c4b8)));
+      if (rep) this.keepCamera(`${rep.input}|${rep.scale}`);
+      // new results are shown: the cleaned model after a check
+      if (this.state.mode === "original") this.state.mode = "model";
+    }
+    this.apply(false);
+  }
+
+  /// The pieces and plates of a run (meshes { "parts/P01_....stl": bytes, "plates/plate_01.stl": ... }).
+  setPieces(result: RunResult | null) {
+    if (!this.ok) return;
+    clear(this.groups.exploded); clear(this.groups.plates);
+    this.labelsEl.textContent = "";
+    this.pieces = []; this.plateGroups = []; this.plateNames = [];
+    this.has.exploded = this.has.plates = false;
+    if (result) this.loadPieces(result);
+    this.apply(false);
+  }
+  private loadPieces(result: RunResult) {
+    const rep = result.report, meshes = result.meshes || {};
+    const parts = rep.parts || [];
+    // explode offsets like exploded.png: a gap of 12% of the median piece size per cell,
+    // storeys three times further apart in floor mode
+    const sizes = parts.map((p) => Math.max(...p.size)).sort((a, b) => a - b);
+    const med = sizes.length ? sizes[sizes.length >> 1] : 0;
+    const gap = Math.max(0.12 * med, 10), zgap = rep.floors ? 3 * gap : gap;
+    parts.forEach((p, i) => {
+      const b = meshes[`parts/${p.name}.stl`];
+      if (!b) return;
+      const g = stl(b);
+      const mesh = new THREE.Mesh(g, this.material(COLOURS[i % COLOURS.length]));
+      this.groups.exploded.add(mesh);
+      const c = new THREE.Vector3(); g.boundingBox!.getCenter(c);
+      const label = document.createElement("span");
+      label.textContent = p.name.split("_")[0];
+      if (parts.length <= MAX_LABELS) this.labelsEl.appendChild(label);
+      this.pieces.push({ mesh, offset: new THREE.Vector3(p.cell[0] * gap, p.cell[1] * gap, p.cell[2] * zgap), centre: c, label });
+    });
+    // plates: the plate STL as printed on the usable bed
+    const bed = rep.bed_mm || [256, 256, 256], org = rep.bed_origin_mm || [0, 0];
+    const np = rep.plates || 0;
+    for (let k = 1; k <= np; k++) {
+      const b = meshes[`plates/plate_${String(k).padStart(2, "0")}.stl`];
+      const grp = new THREE.Group();
+      if (b) {
+        // each piece in its own colour, as in the exploded view (report parts[].plate_tris)
+        const g = stl(b);
+        const mats: THREE.Material[] = [];
+        parts.forEach((p, i) => {
+          if (p.plate !== k || !p.plate_tris || !p.plate_tris[1]) return;
+          g.addGroup(3 * p.plate_tris[0], 3 * p.plate_tris[1], mats.length);
+          mats.push(this.material(COLOURS[i % COLOURS.length], false));
+        });
+        grp.add(new THREE.Mesh(g, mats.length ? mats : this.material(COLOURS[(k - 1) % COLOURS.length], false)));
+      }
+      // usable bed outline and a light floor
+      const floor = new THREE.Mesh(new THREE.PlaneGeometry(bed[0], bed[1]), new THREE.MeshBasicMaterial({ color: 0x9a9a96, transparent: true, opacity: 0.25, side: THREE.DoubleSide }));
+      floor.position.set(org[0] + bed[0] / 2, org[1] + bed[1] / 2, -0.05);
+      grp.add(floor);
+      const edge = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(bed[0], bed[1])), new THREE.LineBasicMaterial({ color: 0x555555 }));
+      edge.position.copy(floor.position);
+      grp.add(edge);
+      grp.visible = false;
+      this.groups.plates.add(grp);
+      this.plateGroups.push(grp);
+      this.plateNames.push(parts.filter((p) => p.plate === k).map((p) => p.name.split("_")[0]).join(" "));
+    }
+    this.has.exploded = this.pieces.length > 0;
+    this.has.plates = np > 0;
+    // new results are shown: the pieces after a run
+    if (this.has.exploded && (this.state.mode === "original" || this.state.mode === "model")) this.state.mode = "exploded";
+    if (this.state.plate > np) this.state.plate = Math.max(1, np);
+    this.keepCamera(`${rep.input}|${rep.scale}`);
+  }
+
+  /// same model (file and scale) as last time: cameras kept; another one: each mode framed anew
+  private keepCamera(model: string) {
+    if (this.state.model !== model) { this.state.model = model; this.state.cams = {}; }
+  }
+
+  /// the mode shown: the one chosen, or the nearest one there is something to show for
+  shown(): Mode | null {
+    const order: Mode[] = ["plates", "exploded", "model", "original"];
+    if (this.has[this.state.mode]) return this.state.mode;
+    const i = order.indexOf(this.state.mode);
+    return order.slice(i).concat(order.slice(0, i).reverse()).find((m) => this.has[m]) ?? null;
+  }
+
+  setMode(m: Mode) { this.state.mode = m; this.apply(false); }
+  setExplode(v: number) { this.state.explode = v; this.apply(false); }
+  setPlate(k: number) { if (k >= 1 && k <= this.plateGroups.length) { this.state.plate = k; this.apply(false); } }
+  setSection(s: Partial<Section>) { this.state.section = { ...this.state.section, ...s }; this.section(); this.save(); this.render(); this.onChange(); }
+
+  /// the section plane from the state, over the bounds of what is shown
+  private section() {
+    const sec = this.state.section, ax = ({ x: 0, y: 1, z: 2 } as Record<string, number>)[sec.axis];
+    const off = () => { this.clip.normal.set(0, 0, -1); this.clip.constant = 1e9; };
+    const m = this.shown();
+    if (ax === undefined || !m || m === "plates") return off();
+    const box = new THREE.Box3().setFromObject(this.groups[m]);
+    if (box.isEmpty()) return off();
+    const lo = box.min.getComponent(ax), hi = box.max.getComponent(ax), v = lo + (+sec.pos || 0) * (hi - lo);
+    if (!Number.isFinite(v)) return off();
+    // keeps the side below the plane (a floor plan for Z), or above it when flipped
+    const n = new THREE.Vector3(); n.setComponent(ax, sec.flip ? 1 : -1);
+    this.clip.normal.copy(n); this.clip.constant = sec.flip ? -v : v;
+  }
+
+  setStyle(style: Style) { this.state.style = style; this.styleAll(); this.save(); this.render(); this.onChange(); }
+  setShadows(on: boolean) { this.state.shadows = on; this.styleAll(); this.lights(); this.save(); this.render(); this.onChange(); }
+
+  /// the display style and shadows on every mesh (each material keeps its own colour)
+  private styleAll() {
+    const st = this.state.style, m0 = this.shown();
+    // edge outlines cost time on a big mesh: made only for what is on screen
+    const onScreen = m0 === "plates" ? this.plateGroups[this.state.plate - 1] : m0 ? this.groups[m0] : null;
+    for (const g of Object.values(this.groups)) {
+      const vis = g === onScreen || (m0 === "plates" && g === this.groups.plates);
+      g.traverse((o) => {
+        if (m0 === "plates" && g === this.groups.plates && !onScreen?.children.includes(o as THREE.Object3D)) return;
+        const m = o as THREE.Mesh;
+        if (!m.isMesh || m.userData.helper) return;
+        const mats = ([] as THREE.Material[]).concat(m.material as THREE.Material);
+        // the plates' bed floor keeps its own look
+        if (mats.some((x) => (x as THREE.MeshBasicMaterial).isMeshBasicMaterial)) return;
+        for (const x of mats as (THREE.MeshLambertMaterial | THREE.MeshStandardMaterial)[]) {
+          x.wireframe = st === "wireframe";
+          x.transparent = st === "xray";
+          x.opacity = st === "xray" ? 0.18 : 1;
+          x.depthWrite = st !== "xray";
+          x.needsUpdate = true;
+        }
+        m.castShadow = m.receiveShadow = this.state.shadows && st !== "xray" && st !== "wireframe";
+        // outlines of the sharp edges (more than 30 degrees), made once per mesh when needed
+        const want = vis && (st === "edges" || st === "xray");
+        let e = m.userData.edges as THREE.LineSegments | undefined;
+        if (want && !e) {
+          e = new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry, 30), new THREE.LineBasicMaterial({ color: 0x222222, transparent: true, opacity: 0.55, clippingPlanes: [this.clip] }));
+          e.userData.helper = true;
+          m.add(e);
+          m.userData.edges = e;
+        }
+        if (e) {
+          e.visible = st === "edges" || st === "xray";
+          (e.material as THREE.LineBasicMaterial).color.set(st === "xray" ? 0x3060b0 : 0x222222);
+        }
+      });
+    }
+  }
+
+  /// the shadow sun and ground around what is shown
+  private lights() {
+    const on = this.state.shadows && this.state.style !== "xray" && this.state.style !== "wireframe";
+    const m = this.shown();
+    const g = m === "plates" ? this.plateGroups[this.state.plate - 1] : m ? this.groups[m] : null;
+    const box = new THREE.Box3();
+    if (g) box.setFromObject(g);
+    this.shadowSun.visible = this.ground.visible = on && !box.isEmpty();
+    this.camSun.intensity = on ? 0.6 : 1.4;
+    if (!this.shadowSun.visible) return;
+    const c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3()), r = size.length() / 2 || 1;
+    const ss = this.shadowSun, sc = ss.shadow.camera;
+    ss.target.position.copy(c);
+    ss.position.copy(c).add(new THREE.Vector3(0.5, -0.7, 1).normalize().multiplyScalar(3 * r));
+    sc.left = sc.bottom = -1.6 * r; sc.right = sc.top = 1.6 * r; sc.near = 0.1 * r; sc.far = 6 * r;
+    sc.updateProjectionMatrix();
+    ss.target.updateMatrixWorld();
+    // the ground just under the lowest point, wide enough for the long shadows
+    this.ground.scale.set(8 * r, 8 * r, 1);
+    this.ground.position.set(c.x, c.y, box.min.z - 0.02 * r);
+  }
+
+  /// show the current mode; `fit` frames it, else the camera saved for that mode is used
+  apply(fit: boolean) {
+    if (!this.ok) return;
+    const m = this.shown();
+    for (const k of Object.keys(this.groups) as Mode[]) this.groups[k].visible = k === m;
+    this.plateGroups.forEach((g, i) => { g.visible = m === "plates" && i === this.state.plate - 1; });
+    for (const p of this.pieces) p.mesh.position.copy(p.offset).multiplyScalar(this.state.explode);
+    this.labelsEl.style.display = m === "exploded" ? "block" : "none";
+    this.section();
+    this.styleAll();
+    this.lights();
+    const cam = m ? this.state.cams[m] : undefined;
+    if (m && (fit || !cam || !finite(cam.p) || !finite(cam.t))) this.frame();
+    else if (cam) { this.camera.position.fromArray(cam.p); this.controls.target.fromArray(cam.t); this.controls.update(); }
+    this.save();
+    this.render();
+    this.onChange();
+  }
+
+  frame() {
+    const m = this.shown();
+    if (!m) return;
+    const g = m === "plates" ? this.plateGroups[this.state.plate - 1] : this.groups[m];
+    const box = new THREE.Box3();
+    if (g) box.setFromObject(g);
+    if (box.isEmpty()) return;
+    const c = box.getCenter(new THREE.Vector3()), r = box.getSize(new THREE.Vector3()).length() / 2;
+    if (!(r > 0) || !Number.isFinite(r)) return;
+    const dir = m !== "plates" ? new THREE.Vector3(-1, -1.3, 0.9) : new THREE.Vector3(-0.15, -0.9, 1.1);
+    // the bounding sphere fits the narrower field of view, with a little room
+    const cam = this.camera;
+    const fov = THREE.MathUtils.degToRad(cam.fov) / 2, fit = Math.min(fov, Math.atan(Math.tan(fov) * cam.aspect));
+    cam.position.copy(c).addScaledVector(dir.normalize(), (r / Math.sin(fit)) * 1.05);
+    cam.near = r / 100; cam.far = r * 100; cam.updateProjectionMatrix();
+    this.controls.target.copy(c);
+    this.controls.update();
+    this.remember();
+    this.render();
+  }
+
+  private remember() {
+    const m = this.shown();
+    const p = this.camera.position.toArray(), t = this.controls.target.toArray();
+    if (!m || ![...p, ...t].every(Number.isFinite)) return;
+    this.state.cams[m] = { p, t };
+    this.save();
+  }
+
+  render() {
+    if (!this.ok) return;
+    const w = this.host.clientWidth, h = this.host.clientHeight;
+    if (!w || !h || !this.shown()) return;
+    // a view left broken (camera or section not finite) is reset rather than failing every frame
+    const bad = (v: THREE.Vector3) => !Number.isFinite(v.x) || !Number.isFinite(v.y) || !Number.isFinite(v.z);
+    if (bad(this.camera.position) || bad(this.controls.target) || bad(this.clip.normal) || !Number.isFinite(this.clip.constant)) {
+      this.clip.normal.set(0, 0, -1); this.clip.constant = 1e9;
+      this.camera.position.set(-600, -800, 600); this.controls.target.set(0, 0, 0);
+      this.frame(); this.section();
+    }
+    try {
+      this.renderer.render(this.scene, this.camera);
+    } catch (e) {
+      console.warn("3D view: render failed, view reset", e);
+      this.state.cams = {}; this.state.section.axis = ""; this.save();
+      this.clip.normal.set(0, 0, -1); this.clip.constant = 1e9;
+      return;
+    }
+    if (this.shown() !== "exploded") return;
+    const v = new THREE.Vector3();
+    for (const p of this.pieces) {
+      v.copy(p.centre).add(p.mesh.position);
+      // a piece the section removes (its centre on the cut side) loses its label
+      const cutAway = this.clip.distanceToPoint(v) < 0;
+      v.project(this.camera);
+      p.label.style.display = v.z > 1 || v.z < -1 || cutAway ? "none" : "";
+      p.label.style.transform = `translate(${((v.x + 1) / 2) * w}px, ${((1 - v.y) / 2) * h}px) translate(-50%, -50%)`;
+    }
+  }
+
+  private resize() {
+    if (!this.ok) return;
+    const w = this.host.clientWidth, h = this.host.clientHeight;
+    if (!w || !h) return;
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.render();
+  }
+
+  /// the view as a PNG, labels drawn in
+  saveImage(base: string) {
+    if (!this.ok) return;
+    this.render();
+    const src = this.renderer.domElement, c = document.createElement("canvas");
+    c.width = src.width; c.height = src.height;
+    const x = c.getContext("2d")!, k = src.width / Math.max(this.host.clientWidth, 1);
+    x.drawImage(src, 0, 0);
+    const m = this.shown();
+    if (m === "exploded") {
+      x.font = `600 ${Math.round(11 * k)}px system-ui, sans-serif`; x.textAlign = "center"; x.textBaseline = "middle";
+      const v = new THREE.Vector3();
+      for (const p of this.pieces) {
+        v.copy(p.centre).add(p.mesh.position).project(this.camera);
+        if (v.z > 1 || v.z < -1 || !p.label.isConnected || p.label.style.display === "none") continue;
+        const px = ((v.x + 1) / 2) * c.width, py = ((1 - v.y) / 2) * c.height, t = p.label.textContent || "", w = x.measureText(t).width + 8 * k;
+        x.fillStyle = "rgba(255,255,255,.85)"; x.fillRect(px - w / 2, py - 8 * k, w, 16 * k);
+        x.strokeStyle = "#333"; x.strokeRect(px - w / 2, py - 8 * k, w, 16 * k);
+        x.fillStyle = "#111"; x.fillText(t, px, py);
+      }
+    } else if (m === "plates") {
+      x.font = `600 ${Math.round(14 * k)}px system-ui, sans-serif`; x.fillStyle = "#111";
+      x.fillText(`Plate ${this.state.plate}: ${this.plateNames[this.state.plate - 1] || ""}`, 12 * k, 22 * k);
+    }
+    c.toBlob((b) => {
+      if (!b) return;
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(b);
+      a.download = `${base.replace(/\.stl$/i, "")}_${m === "plates" ? "plate_" + String(this.state.plate).padStart(2, "0") : m}.png`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    }, "image/png");
+  }
+}

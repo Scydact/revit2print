@@ -58,13 +58,14 @@ pub struct Session {
     out: MemSink,
     /// the files still to write after `run` (see `write_files`)
     files_left: Option<pipeline::Files>,
+    raw_idx: Vec<u32>,
 }
 
 #[wasm_bindgen]
 impl Session {
     #[wasm_bindgen(constructor)]
     pub fn new(size: f64) -> Session {
-        Session { size: size as u64, rd: StlReader::new(size as u64), bd: Bounds::default(), welder: None, mesh: None, prep: None, out: MemSink::default(), files_left: None }
+        Session { size: size as u64, rd: StlReader::new(size as u64), bd: Bounds::default(), welder: None, mesh: None, prep: None, out: MemSink::default(), files_left: None, raw_idx: vec![] }
     }
 
     pub fn feed_bounds(&mut self, chunk: &[u8]) {
@@ -149,6 +150,54 @@ impl Session {
     /// Its triangles, three vertex indices each.
     pub fn model_indices(&mut self) -> Vec<u32> {
         self.out.model.take().map(|m| m.1).unwrap_or_default()
+    }
+
+    /// Prepares the loaded model (units, elements, stairs; fast: the exterior analysis waits
+    /// for the first run) and returns what the page shows before any run, as JSON: {unit, why,
+    /// from_scale, factor (to metres), size_m, elements, stairs, triangles}.
+    pub fn prepare(&mut self, name: &str, units: &str, from_scale: f64, log: &js_sys::Function) -> Result<String, JsError> {
+        let mut lg = |s: &str| {
+            let _ = log.call1(&JsValue::NULL, &JsValue::from_str(s));
+        };
+        let p = match self.prep.take() {
+            Some(p) if p.units_opt == units && p.from_opt == from_scale => p,
+            Some(p) => p.change_units(units, from_scale, name, &mut lg).map_err(|e| JsError::new(&e))?,
+            None => {
+                let mesh = self.mesh.take().ok_or_else(|| JsError::new("load the STL first"))?;
+                Prepared::new(mesh, units, from_scale, name, 0, &mut lg).map_err(|e| JsError::new(&e))?
+            }
+        };
+        let (mut lo, mut hi) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+        for q in &p.mesh.p {
+            for k in 0..3 {
+                lo[k] = lo[k].min(q[k]);
+                hi[k] = hi[k].max(q[k]);
+            }
+        }
+        let info = serde_json::json!({"unit": p.unit, "why": p.why, "from_scale": p.from_scale, "factor": p.factor,
+            "min_m": lo, "size_m": [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]], "elements": p.starts.len() - 1,
+            "stairs": p.stairs.len(), "triangles": p.mesh.f.len()});
+        self.prep = Some(p);
+        Ok(info.to_string())
+    }
+
+    /// The prepared model as loaded (every element, metres), simplified to at most about
+    /// `max_tris` triangles for display: xyz per vertex. Call `raw_indices` right after.
+    pub fn raw_positions(&mut self, max_tris: usize) -> Vec<f32> {
+        let Some(p) = &self.prep else { return vec![] };
+        let (pos, idx) = r2p_core::mesh::display_mesh(&p.mesh, max_tris);
+        self.raw_idx = idx;
+        pos
+    }
+
+    pub fn raw_indices(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.raw_idx)
+    }
+
+    /// Address of the progress counters (four u32: step, done, total, generation) in the WASM
+    /// memory, for a page that reads the shared memory while a run is busy.
+    pub fn progress_address(&self) -> usize {
+        r2p_core::progress::address()
     }
 
     /// True when a loaded model (and possibly its exterior analysis) is cached.

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Static server for rust/web with cross-origin isolation headers
-(COOP/COEP), needed for SharedArrayBuffer and WASM threads.
+"""Static server for the built web app (rust/web/dist: cd rust/web && npm run build) with
+cross-origin isolation headers (COOP/COEP), needed for SharedArrayBuffer and WASM threads.
+For development use `npm run dev` in rust/web instead (R2P_REF=MODEL.stl serves /ref.stl too).
 
   python3 rust/serve_coi.py [--port 8766] [--ref MODEL.stl]
 
@@ -15,7 +16,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--port", type=int, default=8766)
 ap.add_argument("--ref", default=os.environ.get("R2P_REF", ""), help="STL served at /ref.stl (or env R2P_REF)")
 a = ap.parse_args()
-WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
+WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web", "dist")
 
 
 class H(SimpleHTTPRequestHandler):

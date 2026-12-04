@@ -10,6 +10,7 @@ pub mod orient;
 pub mod pack;
 pub mod pipeline;
 pub mod plates;
+pub mod progress;
 pub mod printers;
 pub mod render;
 pub mod sliver;
