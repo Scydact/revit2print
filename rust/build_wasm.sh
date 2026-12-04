@@ -13,6 +13,11 @@ RUSTFLAGS='-C target-feature=+atomics,+bulk-memory,+mutable-globals
 cargo +nightly build --release -p r2p-wasm --features threads --target wasm32-unknown-unknown \
   -Z build-std=panic_abort,std --target-dir target/mt
 wasm-bindgen --target web --out-dir web/pkg-mt target/mt/wasm32-unknown-unknown/release/r2p_wasm.wasm
+# wasm-bindgen-rayon 1.3 starts each thread with the old init(module, memory) call, which
+# newer wasm-bindgen warns about once per thread: pass the object form instead
+sed -i 's/pkg\.default(data\.module, data\.memory)/pkg.default({ module_or_path: data.module, memory: data.memory })/' \
+  web/pkg-mt/snippets/wasm-bindgen-rayon-*/src/workerHelpers*.js
+grep -q 'module_or_path: data.module' web/pkg-mt/snippets/wasm-bindgen-rayon-*/src/workerHelpers.no-bundler.js
 # printer list for the page's picker (same table as the Rust core)
 cp core/src/printers.json web/printers.json
 ls -la web/pkg-st/*.wasm web/pkg-mt/*.wasm
