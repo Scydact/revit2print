@@ -86,6 +86,8 @@ pub fn plan_cuts(lo: &[f64], hi: &[f64], l: f64, b: f64, w: &[f64]) -> (Vec<f64>
 /// deepest beams hanging under it (the lowest big downward face below the underside).
 #[derive(Clone, Copy, Debug)]
 pub struct Slab {
+    /// underside: its lowest face (a slab underside is rarely exactly flat; a cut at its
+    /// main height left a film of the slab on the storey below)
     pub under: Option<f64>,
     pub beams: Option<f64>,
     pub top: f64,
@@ -151,7 +153,8 @@ pub fn find_slabs(pt: &dyn Fn(u32) -> [f64; 3], f: &[[u32; 3]], foot: f64, mpm: 
         let Some((dir, z, area)) = horizontal(pt, t) else { continue };
         *planes[dir].entry((z * q).round() as i64).or_default() += area;
     }
-    let levels = |m: &HashMap<i64, f64>, min_area: f64| -> Vec<f64> {
+    // levels: (main plane, lowest plane, highest plane) of each group
+    let levels = |m: &HashMap<i64, f64>, min_area: f64| -> Vec<(f64, f64, f64)> {
         let mut p: Vec<(f64, f64)> = m.iter().map(|(&k, &a)| (k as f64 / q, a)).collect();
         p.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
         let mut out = vec![];
@@ -164,15 +167,23 @@ pub fn find_slabs(pt: &dyn Fn(u32) -> [f64; 3], f: &[[u32; 3]], foot: f64, mpm: 
             }
             let area: f64 = p[i..j].iter().map(|x| x.1).sum();
             if area >= min_area {
-                out.push(p[i..j].iter().fold(p[i], |m, x| if x.1 > m.1 { *x } else { m }).0);
+                // lowest and highest planes within 5 cm real of the main one (a group chains
+                // planes 5 cm apart and can reach much further)
+                let main = p[i..j].iter().fold(p[i], |m, x| if x.1 > m.1 { *x } else { m }).0;
+                let near = p[i..j].iter().map(|x| x.0).filter(|z| (z - main).abs() <= 0.05 * mpm);
+                let (lo, hi) = near.fold((main, main), |(l, h), z| (l.min(z), h.max(z)));
+                out.push((main, lo, hi));
             }
             i = j;
         }
         out
     };
-    let (ups, downs) = (levels(&planes[0], 0.15 * foot), levels(&planes[1], 0.15 * foot));
+    // slab tops at their highest plane, undersides and beam bottoms at their lowest: cuts
+    // just past them leave no film of the slab on the wrong piece
+    let ups: Vec<f64> = levels(&planes[0], 0.15 * foot).iter().map(|l| l.2).collect();
+    let downs: Vec<f64> = levels(&planes[1], 0.15 * foot).iter().map(|l| l.1).collect();
     // beam bottoms: downward faces of a smaller total area (a grid of beams)
-    let beam_levels = levels(&planes[1], 0.05 * foot);
+    let beam_levels: Vec<f64> = levels(&planes[1], 0.05 * foot).iter().map(|l| l.1).collect();
     let mut prev_top = f64::NEG_INFINITY;
     ups.iter()
         .map(|&top| {
@@ -231,6 +242,9 @@ pub fn slab_elements(pt: &dyn Fn(u32) -> [f64; 3], f: &[[u32; 3]], starts: &[u32
         .collect()
 }
 
+/// Distance (model mm) a floor cut keeps from the slab or beam faces it follows.
+pub const CUT_CLEAR: f64 = 0.05;
+
 /// Floor cut heights (model mm) for `every` storeys per piece. Beams: under the beams
 /// below each slab (its underside when it has none); under: at slab undersides; in both
 /// each piece carries its floor slab and the storey below stays open (lift-off model);
@@ -242,17 +256,18 @@ pub fn floor_cuts(slabs: &[Slab], height: f64, mpm: f64, every: usize, mode: Flo
     let under = mode != FloorCut::Top;
     for s in slabs {
         let beams = mode == FloorCut::Beams || (mode == FloorCut::Auto && s.beams_better);
+        // a hair (CUT_CLEAR) past the faces the cut follows: a cut plane on them could not be
+        // capped cleanly, and on a slab that is not exactly flat it left a film of the slab on
+        // the other piece; the hair of wall or column it moves is less than a layer
         let z = if let (true, Some(b)) = (beams, s.beams) {
-            // a hair below the beam bottoms: a cut plane on their faces could not be capped,
-            // and 0.05 mm of column under the beams is less than a layer
-            b - 0.05
+            b - CUT_CLEAR
         } else if under {
-            s.under.unwrap_or_else(|| {
+            s.under.map(|u| u - CUT_CLEAR).unwrap_or_else(|| {
                 notes.push(format!("slab top at {:.1} mm has no underside found: cut at its top", s.top));
-                s.top
+                s.top + CUT_CLEAR
             })
         } else {
-            s.top
+            s.top + CUT_CLEAR
         };
         // above the ground slab; in top mode a cut needs a real storey above it (not just a parapet)
         let above = if under { 0.1 } else { 1.5 } * mpm;

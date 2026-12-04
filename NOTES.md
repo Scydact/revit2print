@@ -685,6 +685,19 @@ Design (core/src/plates.rs), option --optimise-plates (off by default):
   of 3 in a full run; a 12-block one: 3 plates either way, fewer pieces turned.
 - Bug found by the test and fixed before commit: the first rule ranked pieces before plates.
 
+## Floor cuts a hair past the slab faces (2026-12-03)
+- User report: d8 pieces P09, P11, P12, P13 had junk on top, like a badly cut floor of the
+  next storey. Cause: slab undersides are not exactly flat (176.196 to 176.2 mm); the cut at
+  the main underside height (176.2) left a film of the next slab, a few microns thick, on
+  the storey below, spanning its rooms, with its own cap on top.
+- Fix: find_slabs keeps per level the main, lowest and highest plane (within 5 cm real of
+  the main one; groups chain planes 5 cm apart and can reach much further); undersides and
+  beam bottoms use the lowest, tops the highest; floor_cuts cuts CUT_CLEAR (0.05 mm) past
+  them. Tested d8: film under piece tops 0 mm2 (was up to ~70 mm2 of film per piece), cut
+  faces inside the pieces; 165 floating slivers instead of 57 (bodies hanging from the slab
+  that only the film held to the storey below; attached to the piece above, supports on);
+  Orca slices all 5 plates. Reference runs: same pieces and plates.
+
 ## Queue (user requests, 2026-12-03)
 1. Plate optimisation: done (see "Plate optimisation" above). Possible next steps: score poses
    by support volume (area x height) instead of area; check against a slicer; part strength

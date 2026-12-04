@@ -84,18 +84,19 @@ fn test_house_split_by_floor() {
     let o = Opts { scale: 50.0, floors: 1, ..Default::default() };
     let rep = pipeline::run(load(), "house.stl", &o, &mut Mem::default(), &mut |_| {}).unwrap();
     assert_eq!(rep["clean"]["elements_out"], 19);
+    // a hair (0.05 mm) under the slab undersides at 64, 124, 184 mm
     assert_eq!(rep["floors"]["floor_cuts_mm"], serde_json::json!([64.0, 124.0, 184.0]));
-    assert_eq!(rep["cuts_mm"]["z"], serde_json::json!([64.0, 124.0, 184.0]));
+    assert_eq!(rep["cuts_mm"]["z"], serde_json::json!([63.95, 123.95, 183.95]));
     assert_eq!(rep["pieces"], 8);
     assert_eq!(rep["cut_check"]["open_pieces"], 0);
     // on slab tops: no cut on the roof
     let o = Opts { scale: 50.0, floors: 1, floor_cut: r2p_core::split::FloorCut::Top, ..Default::default() };
     let rep = pipeline::run(load(), "house.stl", &o, &mut Mem::default(), &mut |_| {}).unwrap();
-    assert_eq!(rep["cuts_mm"]["z"], serde_json::json!([68.0, 128.0]));
+    assert_eq!(rep["cuts_mm"]["z"], serde_json::json!([68.05, 128.05]));
     // every 2 storeys
     let o = Opts { scale: 50.0, floors: 2, dry_run: true, ..Default::default() };
     let rep = pipeline::run(load(), "house.stl", &o, &mut Mem::default(), &mut |_| {}).unwrap();
-    assert_eq!(rep["cuts_mm"]["z"], serde_json::json!([124.0]));
+    assert_eq!(rep["cuts_mm"]["z"], serde_json::json!([123.95]));
 }
 
 /// 1:1 is a valid scale: Check reports the piece count, Run refuses past the
@@ -369,7 +370,7 @@ fn floating_slivers() {
         m
     };
     let run = |mode: SliverMode| {
-        let o = Opts { scale: 100.0, floors: 1, keep_interior: true, slivers: mode, exploded: false, threemf: false, ..Default::default() };
+        let o = Opts { scale: 100.0, floors: 1, keep_interior: true, slivers: mode, floor_cut: r2p_core::split::FloorCut::Under, exploded: false, threemf: false, ..Default::default() };
         pipeline::run(build(), "block.stl", &o, &mut Mem::default(), &mut |_| {}).unwrap()
     };
     let size_z = |r: &serde_json::Value, i: usize| r["parts"][i]["size"][2].as_f64().unwrap();
@@ -379,12 +380,13 @@ fn floating_slivers() {
     let att = run(SliverMode::Attach);
     assert_eq!(att["slivers"]["attached"], 1);
     // the piece above reaches 4 mm lower; the piece below is no taller than before
-    assert!((size_z(&att, 1) - size_z(&keep, 1) - 4.0).abs() < 0.05, "{} {}", att["parts"], keep["parts"]);
+    // sizes in the report are rounded to 0.1 mm
+    assert!((size_z(&att, 1) - size_z(&keep, 1) - 4.0).abs() < 0.15, "{} {}", att["parts"], keep["parts"]);
     let drop = run(SliverMode::Drop);
     assert_eq!(drop["slivers"]["dropped"], 1);
     assert_eq!(drop["parts"][1]["size"], keep["parts"][1]["size"]);
     // a bed 32 mm high: 30 mm storeys fit, the piece above with the beam would not: dropped
-    let o = Opts { scale: 100.0, floors: 1, keep_interior: true, bed: [256.0, 256.0, 32.0], exploded: false, threemf: false, ..Default::default() };
+    let o = Opts { scale: 100.0, floors: 1, keep_interior: true, bed: [256.0, 256.0, 32.0], floor_cut: r2p_core::split::FloorCut::Under, exploded: false, threemf: false, ..Default::default() };
     let low = pipeline::run(build(), "block.stl", &o, &mut Mem::default(), &mut |_| {}).unwrap();
     assert_eq!(low["slivers"]["attached"], 0, "{}", low["slivers"]);
     assert_eq!(low["slivers"]["dropped"], 1);
