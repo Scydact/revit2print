@@ -10,12 +10,19 @@ import { Files, DownloadAll } from "./components/Files";
 import { About } from "./components/About";
 import { Guide } from "./components/Guide";
 import { useTab } from "./components/tabs";
-import { pickFile, busy, workerMode, error } from "./engine";
+import { pickFile, busy, workerMode, error, sourceName, src, mb } from "./engine";
 
 const TABS = [["view3d", "3D"], ["summary", "Summary"], ["images", "Images"], ["files", "Files"], ["log", "Log"], ["guide", "Guide"], ["about", "About"]] as const;
 type Tab = (typeof TABS)[number][0];
 
+const FolderIcon = () => (
+  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+  </svg>
+);
+
 export function App() {
+  const name = sourceName.value, size = src.value?.file?.size;
   const [saved, setTab] = useTab<Tab>("rtabs3", "view3d");
   // a tab that no longer exists (Preview moved into Images) falls back to the 3D view
   const tab: Tab = TABS.some(([k]) => k === saved) ? saved : "view3d";
@@ -50,7 +57,12 @@ export function App() {
     <>
       <header>
         <h1>revit2print</h1>
-        <span class="sub">Revit STL export to cleaned, scaled, bed-sized print parts.</span>
+        {/* the loaded file, with a button to open another; before that, what the app does */}
+        {name
+          ? <span class="sub file"><b title={name}>{name}</b>{size ? <small> {mb(size)}</small> : null}
+              <button class="iconbtn" title="Open another STL" aria-label="Open another STL" disabled={busy.value} onClick={() => document.getElementById("file")?.click()}><FolderIcon /></button></span>
+          : <span class="sub">Revit STL export to cleaned, scaled, bed-sized print parts.</span>}
+        <input type="file" id="file" accept=".stl,.STL" hidden onChange={(e) => { const x = e.currentTarget.files?.[0]; if (x) pickFile({ file: x }); e.currentTarget.value = ""; }} />
         <span class="mode" id="mode">{mode}</span>
         <DownloadAll />
       </header>

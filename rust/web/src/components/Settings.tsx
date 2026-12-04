@@ -4,7 +4,7 @@
 import { useRef } from "preact/hooks";
 import { useSignal, signal } from "@preact/signals";
 import { form, setField, scaleTouched, printers, GENERIC, exportSettings, readSettingsFile, resetSettings, formDiff, DEFAULTS, type Form } from "../settings";
-import { busy, writing, check, run, cancel, pickFile, sourceName, log, src } from "../engine";
+import { busy, writing, check, run, cancel, sourceName, log } from "../engine";
 import { Help } from "./Help";
 import { theme } from "../theme";
 import { openGuide } from "./Guide";
@@ -93,22 +93,15 @@ function Confirm() {
 export function Settings() {
   const f = form.value;
   const [tab, setTab] = useTab<"print" | "model" | "split" | "plates" | "settings">("stabs", "print");
-  const fileIn = useRef<HTMLInputElement>(null), setIn = useRef<HTMLInputElement>(null);
+  const setIn = useRef<HTMLInputElement>(null);
   const b = busy.value;
   const noFloors = f.floors === "0";
   const name = sourceName.value;
-  const size = src.value?.file?.size;
   const msg = useSignal("");
   return (
     <aside id="setup">
       <div class="scrollable">
         <fieldset disabled={b}>
-          <div class="drop" id="drop" onClick={() => !b && fileIn.current?.click()}>
-            <span>Drop a Revit STL anywhere on this page or <u>choose a file</u>
-              <Help><span class="line">A Revit 3D view exported as STL, elements not merged.</span><a class="more" href="#" onClick={(e) => { e.preventDefault(); openGuide("export"); }}>More in the Guide</a></Help></span>
-            <br />{name && <span><b>{name}</b>{size ? ` (${(size / 1e6).toFixed(0)} MB)` : ""}</span>}
-          </div>
-          <input type="file" id="file" ref={fileIn} accept=".stl,.STL" hidden onChange={(e) => { const x = e.currentTarget.files?.[0]; if (x) pickFile({ file: x }); e.currentTarget.value = ""; }} />
           <nav class="tabs" role="tablist">
             {([["print", "Print"], ["model", "Clean"], ["split", "Split"], ["plates", "Plates"]] as const).map(([k, t]) =>
               <button type="button" class={tab === k ? "on" : ""} onClick={() => setTab(k)}>{t}</button>)}
