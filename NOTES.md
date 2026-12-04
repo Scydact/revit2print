@@ -741,6 +741,20 @@ Design (core/src/plates.rs), option --optimise-plates (off by default):
   flat shaded. Section: off, X, Y or Z, a position slider and flip, on the model and the
   exploded pieces (labels of cut-away pieces hidden); kept with the view in localStorage.
 
+## Longer pieces when they print turned (2026-12-04)
+- User report (reference 1:100, P1S, margin 2, every floor, auto): pieces either side of the
+  X cut each had part of the U staircase; a 1 to 2 mm strip of the right flight sat on the
+  other piece. The stair (one element per storey) spans x 190 to 249; with X pieces up to
+  the bed's 234 mm every allowed cut (205 to 234) went through it.
+- Fix: axis_limits: along X (or Y) a piece may be as long as the longer bed side when the
+  model's other side fits the shorter one (the packer turns it 90 deg). Here up to 252 mm:
+  the cut moves to 190 mm, along the stair walls, crossing cost 9.9 instead of 27; the stair
+  stays whole on the right pieces. Orca: all 13 plates slice; "floating" warnings on 7
+  plates instead of 12. Golden: only r100auto changes.
+- Tried and not kept: a section-area term and a penalty for faces parallel to the cut
+  (strips): the well between the flights crosses rails, landing and slab joints, and the
+  penalty also punished the clean cut at 190 (a slab overlapping the wall by 1 to 2 mm).
+
 ## Queue (user requests, 2026-12-03)
 1. Plate optimisation: done (see "Plate optimisation" above). Possible next steps: score poses
    by support volume (area x height) instead of area; check against a slicer; part strength

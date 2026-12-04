@@ -29,6 +29,16 @@ fn cut_intervals(p: &[[f64; 3]], f: &[[u32; 3]], est: &[usize], mn: &[[f64; 3]],
     (lo, hi, ww)
 }
 
+/// Longest piece along X and Y for a bed `bx` x `by`: the longer bed side when the model's
+/// other side fits the shorter one, since such pieces print turned 90 deg on the bed (the
+/// packer turns them). Tested, reference model 1:100 on a P1S (234 x 252 usable): every X cut
+/// up to 234 mm went through a staircase (a strip of steps on the other piece); up to 252 mm
+/// the cut runs along the stair walls at 190 mm, crossing 17 fewer elements (2026-12-04).
+pub(super) fn axis_limits(size: [f64; 3], bx: f64, by: f64) -> [f64; 2] {
+    let (long, short) = (bx.max(by), bx.min(by));
+    [if size[1] <= short { long } else { bx }, if size[0] <= short { long } else { by }]
+}
+
 /// Pieces and plates a layout would need, without cutting: the model (metres) turned by
 /// `deg` in plan, scaled, given the same 90 degree choice and cut planning as the real run
 /// (floor cuts left out), each cell's footprint taken from the bounds of the triangles in
@@ -89,8 +99,9 @@ fn layout_estimate(pv: &[[f64; 3]], f: &[[u32; 3]], est: &[usize], zcuts: Option
             }
             return e;
         }
-        let (l, h, ww) = cut_intervals(&q, f, est, &mn, &mx, &w, ax, bed[ax]);
-        let (c, _) = plan_cuts(&l, &h, size[ax], bed[ax], &ww);
+        let lim = if ax < 2 { axis_limits(size, bed[0], bed[1])[ax] } else { bed[2] };
+        let (l, h, ww) = cut_intervals(&q, f, est, &mn, &mx, &w, ax, lim);
+        let (c, _) = plan_cuts(&l, &h, size[ax], lim, &ww);
         let mut e = vec![0.0];
         e.extend(c);
         e.push(size[ax]);
@@ -497,7 +508,11 @@ pub(super) fn plan_grid(model: &Model, mn: &[[f64; 3]], mx: &[[f64; 3]], placed:
     let w: Vec<f64> = (0..nk).map(|b| 1.0 + (est[b + 1] - est[b]) as f64 / 5000.0).collect();
     let mut cuts: Vec<Vec<f64>> = vec![];
     let mut cuts_j = Map::new();
-    for (ax, bm, name) in [(0, bx, "x"), (1, by_cut, "y"), (2, bz, "z")] {
+    let lim = axis_limits(size, bx, by_cut);
+    if lim[0] > bx {
+        log(&format!("x: pieces up to {:.0} mm long (the model is {:.0} mm deep: they print turned 90 deg on the bed)", lim[0], size[1]));
+    }
+    for (ax, bm, name) in [(0, lim[0], "x"), (1, lim[1], "y"), (2, bz, "z")] {
         let (lo, hi, w) = cut_intervals(&pv, &f, &est, &mn, &mx, &w, ax, bm);
         let (c, cost) = match (&fl, ax) {
             (Some(fc), 2) => {
