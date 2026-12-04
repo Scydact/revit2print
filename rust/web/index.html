@@ -190,6 +190,9 @@
     <button id="go" class="pri">Clean, scale and split</button>
     <button id="stop" style="display:none" title="Stops the run at the next step or file; the loaded model is kept (changing a setting also stops it and starts again)">Stop</button>
     <button id="reset" title="Forget the saved settings and go back to the defaults">Reset settings</button>
+    <button id="sexp" title="Saves every setting as a small JSON file (for a bug report, or another computer)">Export settings</button>
+    <button id="simp" title="Loads settings from a JSON file made with Export settings">Import settings</button>
+    <input id="simpf" type="file" accept=".json,application/json" style="display:none">
     <span class="hint" id="runhint">Checking is automatic: picking a file and every change of an option cleans the model and plans the cuts, and the preview and summary update. This button also cuts the pieces, packs the plates and gives you a ZIP. The slow part (reading and the exterior analysis) runs once per file; changing the export units or the file scale redoes it.</span>
   </div>
 </aside>
@@ -611,6 +614,27 @@ function applyForm(s) {
   $("lay").disabled = !$("opt").checked;
   $("plab").disabled = !$("tmf").checked;
 }
+// export / import: the form as JSON, with the run options and the model file it was used on
+$("sexp").onclick = () => {
+  const src = curSrc();
+  const data = { app: "revit2print", kind: "settings", version: 2, saved: new Date().toISOString(),
+    model: src ? (src.file ? src.file.name : src.url) : null, form: readForm(), options: opts(false) };
+  const u = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: "application/json" }));
+  const a = document.createElement("a"); a.href = u; a.download = "revit2print_settings.json"; a.click();
+  setTimeout(() => URL.revokeObjectURL(u), 1000);
+};
+$("simp").onclick = () => $("simpf").click();
+$("simpf").onchange = async () => {
+  const f = $("simpf").files[0]; $("simpf").value = "";
+  if (!f) return;
+  try {
+    const d = JSON.parse(await f.text());
+    if (!d || !d.form) throw new Error("not a revit2print settings file");
+    applyForm(d.form); saveForm();
+    $("log").textContent += `\nsettings imported from ${f.name}${d.model ? ` (made for ${d.model})` : ""}\n`;
+    onOptionChange();
+  } catch (e) { $("log").innerHTML += `<span class="err">ERROR: settings not imported: ${esc(e.message || e)}</span>\n`; showTab("rtabs", "log"); }
+};
 function saveForm() { try { localStorage.setItem(SKEY, JSON.stringify({ ...readForm(), v2: true })); } catch (e) {} }
 for (const id of SAVED) $(id).addEventListener("change", saveForm);
 for (const id of SAVED) $(id).addEventListener("input", saveForm);
