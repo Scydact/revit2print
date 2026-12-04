@@ -314,6 +314,7 @@ pub(super) fn orient_and_scale(model: &mut Model, slabs_m: &Option<Vec<Slab>>, o
     rep.insert("model_size_mm".into(), json!(size.map(r1)));
     if o.preview {
         sink.put("preview.png", render::preview(&pv, &f, size, o.scale, p_from, [bx, by, bz]).png())?;
+        sink.model(pv, f);
     }
     rep.insert("rotated_90".into(), json!(rot));
     Ok(Placed { size, base })

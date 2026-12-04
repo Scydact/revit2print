@@ -29,6 +29,9 @@ pub trait Sink {
     fn cancelled(&self) -> bool {
         false
     }
+    /// The cleaned model at print size, as cut (model mm), with the preview image: for a
+    /// 3D preview. Ignored by default.
+    fn model(&mut self, _pv: &[[f64; 3]], _f: &[[u32; 3]]) {}
 }
 
 /// The error of a cancelled run.

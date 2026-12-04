@@ -24,6 +24,9 @@ struct MemSink {
     files: Vec<(String, Vec<u8>)>,
     cancel: Option<js_sys::Function>,
     on_put: Option<js_sys::Function>,
+    /// keep the cleaned model for the 3D preview (positions xyz, triangle indices)
+    want_model: bool,
+    model: Option<(Vec<f32>, Vec<u32>)>,
 }
 impl Sink for MemSink {
     fn put(&mut self, path: &str, data: Vec<u8>) -> Result<(), String> {
@@ -33,6 +36,11 @@ impl Sink for MemSink {
         self.files.retain(|(p, _)| p != path);
         self.files.push((path.to_string(), data));
         Ok(())
+    }
+    fn model(&mut self, pv: &[[f64; 3]], f: &[[u32; 3]]) {
+        if self.want_model {
+            self.model = Some((pv.iter().flat_map(|p| p.map(|x| x as f32)).collect(), f.iter().flatten().copied().collect()));
+        }
     }
     fn cancelled(&self) -> bool {
         self.cancel.as_ref().is_some_and(|f| f.call0(&JsValue::NULL).map(|v| v.is_truthy()).unwrap_or(false))
@@ -96,10 +104,12 @@ impl Session {
     /// images are left for `write_files`. `opts` is a JSON object keyed as
     /// `r2p_core::options::OPTIONS` (scale, printer, bed, margin, floors, ...). `log(line)` is
     /// called per step; `cancel()` returning true stops the run ("cancelled" error).
-    pub fn run(&mut self, name: &str, opts: &str, log: &js_sys::Function, cancel: Option<js_sys::Function>) -> Result<String, JsError> {
+    /// With `want_model`, the cleaned model at print size is kept for `model_positions` and
+    /// `model_indices` (a 3D preview).
+    pub fn run(&mut self, name: &str, opts: &str, log: &js_sys::Function, cancel: Option<js_sys::Function>, want_model: bool) -> Result<String, JsError> {
         let v: Value = serde_json::from_str(opts).map_err(|e| JsError::new(&e.to_string()))?;
         let o = Opts::from_json(&v).map_err(|e| JsError::new(&e))?;
-        self.out = MemSink { cancel, ..MemSink::default() };
+        self.out = MemSink { cancel, want_model, ..MemSink::default() };
         self.files_left = None;
         let t0 = js_sys::Date::now();
         let mut lg = |s: &str| {
@@ -129,6 +139,16 @@ impl Session {
         let r = left.write(&mut self.out, &mut lg);
         self.out.on_put = None;
         Ok(r.map_err(|e| JsError::new(&e))?.to_string())
+    }
+
+    /// The cleaned model of the last run (with `want_model`): xyz per vertex, model mm.
+    pub fn model_positions(&mut self) -> Vec<f32> {
+        self.out.model.as_mut().map(|m| std::mem::take(&mut m.0)).unwrap_or_default()
+    }
+
+    /// Its triangles, three vertex indices each.
+    pub fn model_indices(&mut self) -> Vec<u32> {
+        self.out.model.take().map(|m| m.1).unwrap_or_default()
     }
 
     /// True when a loaded model (and possibly its exterior analysis) is cached.

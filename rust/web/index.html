@@ -211,15 +211,19 @@
     </div>
     <div data-panel="view3d">
       <div class="v3bar" id="v3bar" style="display:none">
-        <span class="seg"><button id="v3mode-ex">Exploded</button><button id="v3mode-pl">Plates</button></span>
+        <span class="seg"><button id="v3mode-md" title="The cleaned model at print size, updated with every setting change">Model</button><button id="v3mode-ex">Exploded</button><button id="v3mode-pl">Plates</button></span>
         <label id="v3ex" class="v3ctl">Explode <input id="explode" type="range" min="0" max="1.5" step="0.05" value="0.6"></label>
         <span id="v3pl" class="v3ctl"><button id="v3prev" aria-label="Previous plate">&lsaquo;</button> <span id="v3plate"></span> <button id="v3next" aria-label="Next plate">&rsaquo;</button></span>
+        <span id="v3sec" class="v3ctl" title="Cuts the view with a plane across X, Y or Z: Z gives a floor plan; Flip shows the other side">Section
+          <select id="v3secax"><option value="">off</option><option value="x">X</option><option value="y">Y</option><option value="z">Z</option></select>
+          <input id="v3secpos" type="range" min="0" max="1" step="0.005" value="0.5" disabled>
+          <label class="v3ctl"><input id="v3secflip" type="checkbox" disabled> flip</label></span>
         <button id="v3fit" title="Frame the model">Fit</button>
         <button id="v3save" title="Save this view as a PNG">Save image</button>
         <span class="mode">drag to turn, right-drag or two fingers to pan, wheel to zoom</span>
       </div>
       <div id="v3host" style="display:none"></div>
-      <p class="empty" id="v3empty">After Clean, scale and split, the pieces appear here in 3D: exploded, or plate by plate as printed. The view is kept when you change settings and run again, and when you reload.</p>
+      <p class="empty" id="v3empty">Pick a model: it appears here in 3D, cleaned and at print size, and after Clean, scale and split so do the pieces, exploded or plate by plate as printed. The view is kept when you change settings and run again, and when you reload.</p>
     </div>
     <div data-panel="summary">
       <div id="results"><div id="summary"></div></div>
@@ -529,6 +533,8 @@ function setBusy(on) {
 $("stop").onclick = () => stopRun && stopRun();
 
 function show(r, dry, root, preview, o) {
+  // the cleaned model for the 3D view (sent only when it changed)
+  if (r.model) { if (window.r2pView) window.r2pView.loadModel(r.model, r.report); else window.r2pPendingModel = { model: r.model, report: r.report }; }
   // a scale model keeps its scale until the user sets one: show it in the field
   if (r.report.from_scale && !scaleTouched) $("scale").value = r.report.from_scale;
   if (r["preview.png"]) {

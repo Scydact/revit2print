@@ -726,6 +726,21 @@ Design (core/src/plates.rs), option --optimise-plates (off by default):
   value that writes the 3MF files, images and report.json; Sink::cancelled() is checked
   between stages and files (Err(CANCELLED)). run_prepared = both in a row.
 
+## Web: background files, stop at once, settings files, model 3D view (2026-12-04)
+- The worker posts `stage` (report, part and plate meshes) once the plates are packed, then
+  writes the 3MF files, images and ZIP (`file` per file, then `done`). The Files step shows
+  the count, size and last file (each file with its time in the tooltip); the output row
+  lists every file. Tested d8: report and 3D view at 4.5 to 5 s, files 8 to 10 s more.
+- A SharedArrayBuffer flag (cross-origin isolated pages) stops a run between stages, files
+  or STL chunks; the model stays loaded. A setting change or a new run stops the one in
+  progress and starts after it (Tested: stopped 0.5 s after a change in the files phase).
+  Without isolation the old behaviour stays (wait, or Stop terminates the worker).
+- Export / Import settings: JSON with the form, the run options and the model file name.
+- 3D tab, Model mode: the cleaned model at print size from every live preview (Sink::model,
+  indexed f32 positions and u32 indices, sent only when an option that shapes it changed),
+  flat shaded. Section: off, X, Y or Z, a position slider and flip, on the model and the
+  exploded pieces (labels of cut-away pieces hidden); kept with the view in localStorage.
+
 ## Queue (user requests, 2026-12-03)
 1. Plate optimisation: done (see "Plate optimisation" above). Possible next steps: score poses
    by support volume (area x height) instead of area; check against a slicer; part strength

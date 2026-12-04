@@ -41,7 +41,7 @@ const memMB = () => Math.round(wasm.memory.buffer.byteLength / 2 ** 20);
 
 // One cached session: the loaded model and its exterior analysis survive
 // between runs on the same file (Check then Run, or a new scale or bed).
-let session = null, sessionKey = "";
+let session = null, sessionKey = "", modelKey = "";
 const keyOf = (src) => src.file ? `file:${src.file.name}:${src.file.size}:${src.file.lastModified}` : `url:${src.url}`;
 
 self.onmessage = async (ev) => {
@@ -68,9 +68,17 @@ self.onmessage = async (ev) => {
       session = s; sessionKey = key;
     }
     const s = session;
-    const rep = JSON.parse(s.run(p.name, JSON.stringify(p.opts), say, cancel));
+    // the cleaned model for the 3D preview, only when it can differ from the one last sent
+    const { dry_run, exploded, labels, threemf, optimise_plates, lay_down, plate_labels, overhang_deg, slivers, max_pieces, ...geo } = p.opts;
+    const mkey = key + JSON.stringify(geo);
+    const wantModel = mkey !== modelKey;
+    const rep = JSON.parse(s.run(p.name, JSON.stringify(p.opts), say, cancel, wantModel));
     const out = { report: rep, total: (performance.now() - t0) / 1000, mode, memMB: memMB() };
     const transfer = [];
+    if (wantModel) {
+      const pos = s.model_positions(), idx = s.model_indices();
+      if (pos.length) { out.model = { pos, idx }; transfer.push(pos.buffer, idx.buffer); modelKey = mkey; }
+    }
     const pv = s.file("preview.png");
     if (pv.length) { out["preview.png"] = pv; transfer.push(pv.buffer); }
     if (p.opts.dry_run) { self.postMessage({ done: out }, transfer); return; }
