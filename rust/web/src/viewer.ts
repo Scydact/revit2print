@@ -13,7 +13,7 @@ export type Section = { axis: "" | "x" | "y" | "z"; pos: number; flip: boolean }
 /// how surfaces are drawn: shaded, shaded with their sharp edges outlined, wireframe (every
 /// triangle edge), or x-ray (see-through surfaces with their edges, to see inside)
 export type Style = "shaded" | "edges" | "wireframe" | "xray";
-type State = { mode: Mode; plate: number; explode: number; cams: Partial<Record<Mode, { p: number[]; t: number[] }>>; model: string; section: Section; style: Style; shadows: boolean };
+type State = { mode: Mode; plate: number; explode: number; cams: Partial<Record<string, { p: number[]; t: number[] }>>; model: string; section: Section; style: Style; shadows: boolean };
 
 // same palette as the exploded.png image (core/src/render.rs PIECE_COLOURS)
 const COLOURS = [[230, 90, 70], [70, 140, 220], [90, 180, 90], [220, 170, 50], [160, 100, 200],
@@ -53,6 +53,9 @@ function clear(group: THREE.Object3D) {
   group.clear();
 }
 
+/// one camera for the original, cleaned and exploded views (they line up), one for the plates
+const camKey = (m: Mode) => (m === "plates" ? "plates" : "scene");
+
 export class Viewer {
   readonly ok: boolean;
   state: State = { mode: "original", plate: 1, explode: 0.6, cams: {}, model: "", section: { axis: "", pos: 0.5, flip: false }, style: "edges", shadows: false };
@@ -75,7 +78,10 @@ export class Viewer {
   private plateLabels: { el: HTMLSpanElement; at: THREE.Vector3 }[] = [];
   private tipEl!: HTMLDivElement;
   private anim = 0;
-  private rawScale = { factor: 1, min: [0, 0, 0] as number[] };
+  private rawScale = { factor: 1, min: [0, 0, 0] as number[], scale: 100 };
+  /// the cleaned model's frame (report model_frame): the original is placed in it, so the
+  /// original, cleaned and exploded views line up and share one camera
+  private frame0: { turn_deg: number; base_m: number[]; size_m: number[]; rotated_90: boolean } | null = null;
   private saveT = 0;
   private ro: ResizeObserver | null = null;
 
@@ -199,9 +205,20 @@ export class Viewer {
   /// The scale changed: the original model follows at once (it is not cleaned or cut).
   setScale(scale: number) {
     if (!this.ok || !(scale > 0)) return;
-    const s = 1000 / scale, g = this.groups.original, m = this.rawScale.min;
-    g.scale.setScalar(s);
-    g.position.set(-m[0] * s, -m[1] * s, -m[2] * s);
+    this.rawScale.scale = scale;
+    const s = 1000 / scale, g = this.groups.original, m = this.rawScale.min, f = this.frame0;
+    g.matrixAutoUpdate = false;
+    if (f) {
+      // as the core does: turn about Z, minus base, times s, then (x, y) -> (y, size_x - x)
+      const M = new THREE.Matrix4().makeRotationZ(THREE.MathUtils.degToRad(f.turn_deg));
+      M.premultiply(new THREE.Matrix4().makeTranslation(-f.base_m[0], -f.base_m[1], -f.base_m[2]));
+      M.premultiply(new THREE.Matrix4().makeScale(s, s, s));
+      if (f.rotated_90) M.premultiply(new THREE.Matrix4().set(0, 1, 0, 0, -1, 0, 0, f.size_m[0] * s, 0, 0, 1, 0, 0, 0, 0, 1));
+      g.matrix.copy(M);
+    } else {
+      g.matrix.makeScale(s, s, s).setPosition(-m[0] * s, -m[1] * s, -m[2] * s);
+    }
+    g.matrixWorldNeedsUpdate = true;
     this.render();
   }
 
@@ -213,6 +230,8 @@ export class Viewer {
     if (this.has.model) {
       this.groups.model.add(new THREE.Mesh(indexed(m!), this.flat(0xc9c4b8)));
       if (rep) this.keepCamera(`${rep.input}|${rep.scale}`);
+      this.frame0 = (rep as { model_frame?: Viewer["frame0"] } | null)?.model_frame ?? null;
+      this.setScale(this.rawScale.scale);
       // new results are shown: the cleaned model after a check
       if (this.state.mode === "original") this.state.mode = "model";
     }
@@ -481,7 +500,7 @@ export class Viewer {
     this.styleAll();
     this.fadePlates();
     this.lights();
-    const cam = m ? this.state.cams[m] : undefined;
+    const cam = m ? this.state.cams[camKey(m)] : undefined;
     if (m && (fit || !cam || !finite(cam.p) || !finite(cam.t))) this.frame();
     else if (cam) { this.camera.position.fromArray(cam.p); this.controls.target.fromArray(cam.t); this.controls.update(); }
     this.save();
@@ -514,7 +533,7 @@ export class Viewer {
     const m = this.shown();
     const p = this.camera.position.toArray(), t = this.controls.target.toArray();
     if (!m || ![...p, ...t].every(Number.isFinite)) return;
-    this.state.cams[m] = { p, t };
+    this.state.cams[camKey(m)] = { p, t };
     this.save();
   }
 

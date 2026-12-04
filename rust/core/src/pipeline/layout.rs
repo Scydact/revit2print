@@ -334,6 +334,9 @@ pub(super) fn orient_and_scale(model: &mut Model, slabs_m: &Option<Vec<Slab>>, o
         sink.model(pv, f);
     }
     rep.insert("rotated_90".into(), json!(rot));
+    // how the model as loaded (metres) maps to these model mm, for viewers that show both:
+    // turn about Z, minus base, times 1000/scale, then the 90 degree turn (x, y) -> (y, size_x - x)
+    rep.insert("model_frame".into(), json!({"turn_deg": turn.0, "base_m": base, "size_m": if rot { [size[1] / s, size[0] / s, size[2] / s] } else { [size[0] / s, size[1] / s, size[2] / s] }, "rotated_90": rot}));
     Ok(Placed { size, base })
 }
 
