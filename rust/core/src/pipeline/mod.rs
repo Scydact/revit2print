@@ -24,6 +24,18 @@ pub use crate::options::{parse_bed, Opts, BEDS, MAX_PIECES};
 /// Where output files go: a folder (native) or a ZIP in memory (browser).
 pub trait Sink {
     fn put(&mut self, path: &str, data: Vec<u8>) -> Result<(), String>;
+    /// True once the run should stop (a newer run is waiting): the pipeline checks it
+    /// between stages and between output files, and returns Err(CANCELLED).
+    fn cancelled(&self) -> bool {
+        false
+    }
+}
+
+/// The error of a cancelled run.
+pub const CANCELLED: &str = "cancelled";
+
+fn check(sink: &dyn Sink) -> Result<(), String> {
+    if sink.cancelled() { Err(CANCELLED.into()) } else { Ok(()) }
 }
 
 
@@ -87,6 +99,43 @@ pub fn run(m: Mesh, input_name: &str, o: &Opts, sink: &mut dyn Sink, log: &mut d
 
 /// Run on a cached analysis (updated in place if the units option changed).
 pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sink: &mut dyn Sink, log: &mut dyn FnMut(&str)) -> Result<Value, String> {
+    match run_staged(prep, input_name, o, sink, log)? {
+        (rep, None) => Ok(rep),
+        (_, Some(files)) => files.write(sink, log),
+    }
+}
+
+/// The slow last stage of a run, still to do: 3MF files, images, report.json. The browser
+/// shows the pieces and plates first and writes these in the background.
+pub struct Files {
+    rep: Map<String, Value>,
+    ps: output::PlateSet,
+    parts: Vec<output::Part>,
+    piece_tris: Vec<Vec<Tri>>,
+    size: [f64; 3],
+    o: Opts,
+    b: Bed,
+    prn: Option<&'static crate::printers::Printer>,
+    input_name: String,
+}
+
+impl Files {
+    /// Writes the files; returns the final report.
+    pub fn write(self, sink: &mut dyn Sink, log: &mut dyn FnMut(&str)) -> Result<Value, String> {
+        let Files { rep, ps, parts, piece_tris, size, o, b, prn, input_name } = self;
+        output::write_3mf(&ps, &parts, &o, &b, prn, &input_name, sink, log)?;
+        check(sink)?;
+        output::write_images(&parts, &piece_tris, size, &o, sink, log)?;
+        let rep = finish(rep);
+        sink.put("report.json", report_bytes(&rep))?;
+        Ok(rep)
+    }
+}
+
+/// Runs every stage up to the plates (part and plate STLs, the full report but for the
+/// files); returns that report and, unless the run ended early (dry run, too many pieces),
+/// the files still to write.
+pub fn run_staged(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sink: &mut dyn Sink, log: &mut dyn FnMut(&str)) -> Result<(Value, Option<Files>), String> {
     if !(o.scale.is_finite() && o.scale >= 0.0) {
         return Err(format!("scale 1:{} is not valid: use a positive number, e.g. 1 for 1:1 or 75 for 1:75", o.scale));
     }
@@ -144,30 +193,36 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
     let p_from = p.from_scale;
     let b = Bed { bed, origin, bx, by, by_cut, bz };
 
+    check(sink)?;
     let clean::Cleaned { mut model, slabs_m } = clean::clean(p, o, &mut rep, log)?;
+    check(sink)?;
     let placed = layout::orient_and_scale(&mut model, &slabs_m, o, &b, p_from, &mut rep, sink, log)?;
+    check(sink)?;
     let (mn, mx) = layout::fix_inside_out(&mut model, &mut rep, log);
     let fl = layout::floor_levels(&slabs_m, &placed, o, &mut rep, log);
     if layout::estimate_pieces(&placed, &fl, o, &b, &mut rep, sink, log)? {
-        return Ok(finish(rep));
+        return Ok((finish(rep), None));
     }
+    check(sink)?;
     let grid = layout::plan_grid(&model, &mn, &mx, &placed, &fl, &b, &mut rep, log);
     rep.insert("pieces".into(), json!(grid.cells.len()));
     if o.dry_run {
         let rep = finish(rep);
         sink.put("report.json", report_bytes(&rep))?;
         log("dry run, report written");
-        return Ok(rep);
+        return Ok((rep, None));
     }
+    check(sink)?;
     let mut piece_tris = cutting::cut_pieces(model, &mn, &mx, &grid, &mut rep, log);
+    check(sink)?;
     let needs_support = cutting::slivers(&mut piece_tris, &grid, o, &b, &mut rep, log);
     let mut parts = output::write_parts(&piece_tris, &grid, &needs_support, sink)?;
+    check(sink)?;
     let lay = plating::plates(&mut parts, &piece_tris, &grid, o, &b, &mut rep, log);
-    output::write_plates(lay, &mut parts, &piece_tris, &grid, o, &b, prn, input_name, &mut rep, sink, log)?;
-    output::write_images(&parts, &piece_tris, placed.size, o, sink, log)?;
-    let rep = finish(rep);
-    sink.put("report.json", report_bytes(&rep))?;
-    Ok(rep)
+    check(sink)?;
+    let ps = output::write_plates(lay, &mut parts, &piece_tris, &grid, o, &b, &mut rep, sink, log)?;
+    let now = finish(rep.clone());
+    Ok((now, Some(Files { rep, ps, parts, piece_tris, size: placed.size, o: o.clone(), b, prn, input_name: input_name.to_string() })))
 }
 
 pub use crate::options::DEFAULT_MARGIN;

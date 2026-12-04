@@ -714,6 +714,18 @@ Design (core/src/plates.rs), option --optimise-plates (off by default):
   no bars on piece tops, every floor flat except P02, P03 (real beams 0.25 m deep), Orca
   slices all 5 plates. Caveat: a separate body wholly inside the band becomes a flat sheet.
 
+## Pieces copied whole into the level above (fixed 2026-12-04)
+- User report: reference model 1:100, P1S, margin 2, every floor, floor cut auto: P13 (the
+  top level, printed whole) overlapped P11 and P12. Cause (from 7adbada, cuts CUT_CLEAR under
+  the faces): columns ending exactly at the roof underside reach 0.05 mm past the cut; the
+  cell range counted them in the level above (`<=`) while the clip test (`edge < mx - tol`)
+  did not clip there, so they went whole into both cells. Fix: cell_range uses the clip's own
+  comparisons. Tested: no overlapping part boxes; golden h25f (test house 1:25) had the same
+  duplication ("volume kept within 100%"), now 0%. Golden case r100auto added.
+- Pipeline staged (core): run_staged returns the report up to the plates and a `Files`
+  value that writes the 3MF files, images and report.json; Sink::cancelled() is checked
+  between stages and files (Err(CANCELLED)). run_prepared = both in a row.
+
 ## Queue (user requests, 2026-12-03)
 1. Plate optimisation: done (see "Plate optimisation" above). Possible next steps: score poses
    by support volume (area x height) instead of area; check against a slicer; part strength

@@ -55,52 +55,62 @@ pub(super) fn write_parts(piece_tris: &[Vec<Tri>], grid: &Grid, needs_support: &
 
 /// plates/plate_NN.stl and .3mf, all_plates_orca_bambu*.3mf, and the report's parts list.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn write_plates(layout: Layout, parts: &mut [Part], piece_tris: &[Vec<Tri>], grid: &Grid, o: &Opts, b: &Bed, prn: Option<&crate::printers::Printer>, input_name: &str, rep: &mut Map<String, Value>, sink: &mut dyn Sink, log: &mut dyn FnMut(&str)) -> Result<(), String> {
-    let Layout { print_tris, print_box, labels, item, plates } = layout;
-    let (bed, origin) = (b.bed, b.origin);
-    let whole = &grid.whole;
-    // bed position of the piece and of its label for a placement (a turned item turns its
-    // label with it)
-    let place = |pc: &crate::pack::Place| -> ((f64, f64), Option<(f64, f64)>) {
-        let (x, y) = (pc.x + o.margin + origin[0], pc.y + o.margin + origin[1]);
-        let w = print_box[pc.piece].1[0];
-        match &labels[pc.piece] {
-            None => ((x, y), None),
-            Some(Lab { spot: Some((sx, sy)), size, .. }) => {
-                if pc.rot {
-                    ((x, y), Some((x + sy, y + w - sx - size[0])))
-                } else {
-                    ((x, y), Some((x + sx, y + sy)))
-                }
-            }
-            Some(Lab { spot: None, size, .. }) => {
-                let iw = item[pc.piece].0;
-                if pc.rot {
-                    ((x + LABEL_STRIP, y + iw - w), Some((x, y + iw - size[0])))
-                } else {
-                    ((x, y + LABEL_STRIP), Some((x, y)))
-                }
+/// Bed position of a placed piece and of its label (a turned item turns its label with it).
+fn place(l: &Layout, o: &Opts, origin: [f64; 2], pc: &crate::pack::Place) -> ((f64, f64), Option<(f64, f64)>) {
+    let (x, y) = (pc.x + o.margin + origin[0], pc.y + o.margin + origin[1]);
+    let w = l.print_box[pc.piece].1[0];
+    match &l.labels[pc.piece] {
+        None => ((x, y), None),
+        Some(Lab { spot: Some((sx, sy)), size, .. }) => {
+            if pc.rot {
+                ((x, y), Some((x + sy, y + w - sx - size[0])))
+            } else {
+                ((x, y), Some((x + sx, y + sy)))
             }
         }
-    };
-    let plate_objs = |parts: &[Part], pl: &[crate::pack::Place], plate: usize, sh: (f64, f64)| -> Vec<crate::threemf::Obj> {
-        pl.iter().flat_map(|pc| {
-            let p = &parts[pc.piece];
-            let (mn, sz) = print_box[pc.piece];
-            let ((px, py), lab) = place(pc);
-            let ((px, py), lab) = ((px + sh.0, py + sh.1), lab.map(|(lx, ly)| (lx + sh.0, ly + sh.1)));
-            let (w, d) = if pc.rot { (sz[1], sz[0]) } else { (sz[0], sz[1]) };
-            let mut v = vec![crate::threemf::Obj { name: p.name.clone(), tris: &print_tris[pc.piece], min: mn, size: sz, x: px, y: py, rot: pc.rot, plate,
-                settings: piece_settings(edge_distance([px, py], [w, d], bed, origin), p.needs_support) }];
-            if let (Some((lx, ly)), Some(l)) = (lab, &labels[pc.piece]) {
-                // one layer of text: no brim, nothing to support
-                v.push(crate::threemf::Obj { name: format!("{} label", p.name.split('_').next().unwrap()), tris: &l.tris, min: [0.0; 3],
-                    size: [l.size[0], l.size[1], crate::plates::LABEL_H], x: lx, y: ly, rot: pc.rot, plate,
-                    settings: vec![("brim_type", "no_brim".into()), ("enable_support", "0".into())] });
+        Some(Lab { spot: None, size, .. }) => {
+            let iw = l.item[pc.piece].0;
+            if pc.rot {
+                ((x + LABEL_STRIP, y + iw - w), Some((x, y + iw - size[0])))
+            } else {
+                ((x, y + LABEL_STRIP), Some((x, y)))
             }
-            v
-        }).collect()
-    };
+        }
+    }
+}
+
+/// The 3MF objects of one plate (pieces and their labels), shifted by `sh`.
+fn plate_objs<'a>(l: &'a Layout, parts: &[Part], o: &Opts, b: &Bed, pl: &[crate::pack::Place], plate: usize, sh: (f64, f64)) -> Vec<crate::threemf::Obj<'a>> {
+    pl.iter().flat_map(|pc| {
+        let p = &parts[pc.piece];
+        let (mn, sz) = l.print_box[pc.piece];
+        let ((px, py), lab) = place(l, o, b.origin, pc);
+        let ((px, py), lab) = ((px + sh.0, py + sh.1), lab.map(|(lx, ly)| (lx + sh.0, ly + sh.1)));
+        let (w, d) = if pc.rot { (sz[1], sz[0]) } else { (sz[0], sz[1]) };
+        let mut v = vec![crate::threemf::Obj { name: p.name.clone(), tris: &l.print_tris[pc.piece], min: mn, size: sz, x: px, y: py, rot: pc.rot, plate,
+            settings: piece_settings(edge_distance([px, py], [w, d], b.bed, b.origin), p.needs_support) }];
+        if let (Some((lx, ly)), Some(lb)) = (lab, &l.labels[pc.piece]) {
+            // one layer of text: no brim, nothing to support
+            v.push(crate::threemf::Obj { name: format!("{} label", p.name.split('_').next().unwrap()), tris: &lb.tris, min: [0.0; 3],
+                size: [lb.size[0], lb.size[1], crate::plates::LABEL_H], x: lx, y: ly, rot: pc.rot, plate,
+                settings: vec![("brim_type", "no_brim".into()), ("enable_support", "0".into())] });
+        }
+        v
+    }).collect()
+}
+
+/// Plates laid out and centred: what the 3MF files are written from.
+pub(super) struct PlateSet {
+    pub layout: Layout,
+    pub shift: Vec<(f64, f64)>,
+}
+
+/// plates/plate_NN.stl (centred on the bed), the bed edge warning and the parts list.
+pub(super) fn write_plates(layout: Layout, parts: &mut [Part], piece_tris: &[Vec<Tri>], grid: &Grid, o: &Opts, b: &Bed, rep: &mut Map<String, Value>, sink: &mut dyn Sink, log: &mut dyn FnMut(&str)) -> Result<PlateSet, String> {
+    let (bed, origin) = (b.bed, b.origin);
+    let whole = &grid.whole;
+    let l = &layout;
+    let plates = &l.plates;
     let mut edge: Vec<(usize, f64)> = vec![];
     // each plate's pieces are centred in the free bed, away from the edges where they can be
     let mut shift: Vec<(f64, f64)> = vec![];
@@ -108,10 +118,10 @@ pub(super) fn write_plates(layout: Layout, parts: &mut [Part], piece_tris: &[Vec
         let mut tris: Vec<Tri> = vec![];
         let mut ranges = vec![];
         for pc in pl {
-            let (mn, sz) = print_box[pc.piece];
-            let ((ox, oy), _) = place(pc);
-            ranges.push((pc.piece, tris.len(), print_tris[pc.piece].len()));
-            for t in &print_tris[pc.piece] {
+            let (mn, sz) = l.print_box[pc.piece];
+            let ((ox, oy), _) = place(l, o, origin, pc);
+            ranges.push((pc.piece, tris.len(), l.print_tris[pc.piece].len()));
+            for t in &l.print_tris[pc.piece] {
                 tris.push(t.map(|v| {
                     let q = [v[0] as f64 - mn[0], v[1] as f64 - mn[1], v[2] as f64 - mn[2]];
                     let q = if pc.rot { [q[1], sz[0] - q[0], q[2]] } else { q };
@@ -128,8 +138,8 @@ pub(super) fn write_plates(layout: Layout, parts: &mut [Part], piece_tris: &[Vec
         }
         // labels in a strip in front of a piece lie outside it
         for pc in pl {
-            if let (((_, _), Some((lx, ly))), Some(l)) = (place(pc), &labels[pc.piece]) {
-                let (w, d) = if pc.rot { (l.size[1], l.size[0]) } else { (l.size[0], l.size[1]) };
+            if let (((_, _), Some((lx, ly))), Some(lb)) = (place(l, o, origin, pc), &l.labels[pc.piece]) {
+                let (w, d) = if pc.rot { (lb.size[1], lb.size[0]) } else { (lb.size[0], lb.size[1]) };
                 lo = [lo[0].min(lx), lo[1].min(ly)];
                 hi = [hi[0].max(lx + w), hi[1].max(ly + d)];
             }
@@ -148,10 +158,6 @@ pub(super) fn write_plates(layout: Layout, parts: &mut [Part], piece_tris: &[Vec
             edge.push((pi + 1, e));
         }
         sink.put(&format!("plates/plate_{:02}.stl", pi + 1), stl_bytes(&tris))?;
-        if o.threemf {
-            let objs = plate_objs(&parts, pl, pi + 1, shift[pi]);
-            sink.put(&format!("plates/plate_{:02}.3mf", pi + 1), crate::threemf::plate_3mf(&objs, &format!("{input_name} plate {}", pi + 1)))?;
-        }
         for pc in pl {
             parts[pc.piece].plate = pi + 1;
         }
@@ -169,35 +175,13 @@ pub(super) fn write_plates(layout: Layout, parts: &mut [Part], piece_tris: &[Vec
         warn(rep, log, "brim", &m);
         rep.insert("edge_warning".into(), json!({"plates": edge.iter().map(|e| e.0).collect::<Vec<_>>(), "min_edge_mm": r1(min), "message": m}));
     }
-    if let (true, Some(p)) = (o.threemf, prn) {
-        // slicers crash on projects with more than MAX_PLATES plates: split
-        let max = crate::threemf::MAX_PLATES;
-        let mut names = vec![];
-        for (ci, chunk) in plates.chunks(max).enumerate() {
-            let first = ci * max + 1;
-            let objs: Vec<crate::threemf::Obj> = chunk.iter().enumerate().flat_map(|(pi, pl)| plate_objs(&parts, pl, pi + 1, shift[ci * max + pi])).collect();
-            let name = if plates.len() <= max {
-                "all_plates_orca_bambu.3mf".to_string()
-            } else {
-                format!("all_plates_orca_bambu_{:02}-{:02}.3mf", first, first + chunk.len() - 1)
-            };
-            sink.put(&name, crate::threemf::project_3mf(&objs, chunk.len(), first, p, input_name))?;
-            names.push(name);
-        }
-        log(&format!("3MF: plates/plate_NN.3mf (any slicer) and {} ({} plates, {} in OrcaSlicer / Bambu Studio)", names.join(", "), plates.len(), p.model));
-        if names.len() > 1 {
-            log(&format!("{} plates: split over {} project files, since Bambu Studio and OrcaSlicer crash on more than {max} plates in one", plates.len(), names.len()));
-        }
-    } else if o.threemf {
-        log("3MF: plates/plate_NN.3mf (any slicer); no all-plates project for a generic bed (choose a real printer for it)");
-    }
     rep.insert("plates".into(), json!(plates.len()));
     log(&format!("{} pieces on {} plate(s)", parts.len(), plates.len()));
     rep.insert("parts".into(), json!(parts.iter().map(|p| json!({
         "name": p.name, "cell": p.cell, "tris": piece_tris[p.id].len(), "min": p.min, "size": p.size, "plate": p.plate, "plate_tris": [p.plate_tris.0, p.plate_tris.1],
         "print_pose": p.pose.name(), "plate_turn_deg": whole[p.cell[2]].unwrap_or(0.0), "support_mm2": if o.optimise_plates { json!({"printed": p.support.0.round(), "upright": p.support.1.round()}) } else { Value::Null },
     })).collect::<Vec<_>>()));
-    Ok(())
+    Ok(PlateSet { shift, layout })
 }
 
 /// Distance (mm) from a footprint at `at` of size `wd` to the edge of the usable bed.
@@ -234,6 +218,45 @@ fn brim_settings(e: f64) -> Vec<(&'static str, String)> {
     } else {
         vec![("brim_type", "outer_only".into()), ("brim_width", render::g(w))]
     }
+}
+
+/// plates/plate_NN.3mf and, with a real printer, the all-plates project. Stops between
+/// files when the run is cancelled.
+pub(super) fn write_3mf(ps: &PlateSet, parts: &[Part], o: &Opts, b: &Bed, prn: Option<&crate::printers::Printer>, input_name: &str, sink: &mut dyn Sink, log: &mut dyn FnMut(&str)) -> Result<(), String> {
+    if !o.threemf {
+        return Ok(());
+    }
+    let l = &ps.layout;
+    let plates = &l.plates;
+    for (pi, pl) in plates.iter().enumerate() {
+        check(sink)?;
+        let objs = plate_objs(l, parts, o, b, pl, pi + 1, ps.shift[pi]);
+        sink.put(&format!("plates/plate_{:02}.3mf", pi + 1), crate::threemf::plate_3mf(&objs, &format!("{input_name} plate {}", pi + 1)))?;
+    }
+    if let (true, Some(p)) = (o.threemf, prn) {
+        // slicers crash on projects with more than MAX_PLATES plates: split
+        let max = crate::threemf::MAX_PLATES;
+        let mut names = vec![];
+        for (ci, chunk) in plates.chunks(max).enumerate() {
+            let first = ci * max + 1;
+            let objs: Vec<crate::threemf::Obj> = chunk.iter().enumerate().flat_map(|(pi, pl)| plate_objs(l, parts, o, b, pl, pi + 1, ps.shift[ci * max + pi])).collect();
+            let name = if plates.len() <= max {
+                "all_plates_orca_bambu.3mf".to_string()
+            } else {
+                format!("all_plates_orca_bambu_{:02}-{:02}.3mf", first, first + chunk.len() - 1)
+            };
+            check(sink)?;
+            sink.put(&name, crate::threemf::project_3mf(&objs, chunk.len(), first, p, input_name))?;
+            names.push(name);
+        }
+        log(&format!("3MF: plates/plate_NN.3mf (any slicer) and {} ({} plates, {} in OrcaSlicer / Bambu Studio)", names.join(", "), plates.len(), p.model));
+        if names.len() > 1 {
+            log(&format!("{} plates: split over {} project files, since Bambu Studio and OrcaSlicer crash on more than {max} plates in one", plates.len(), names.len()));
+        }
+    } else if o.threemf {
+        log("3MF: plates/plate_NN.3mf (any slicer); no all-plates project for a generic bed (choose a real printer for it)");
+    }
+    Ok(())
 }
 
 /// assembly.png and exploded.png.

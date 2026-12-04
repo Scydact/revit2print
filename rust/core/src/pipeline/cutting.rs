@@ -11,10 +11,13 @@ pub(super) fn cut_pieces(model: Model, mn: &[[f64; 3]], mx: &[[f64; 3]], grid: &
     let cell_id = |c: [usize; 3]| grid.id(c);
     let nk = est.len() - 1;
     let tol = 0.05;
+    // the cells an element reaches by more than `tol`, with the same comparisons as the clip
+    // below (`mn + tol < edge`, `edge < mx - tol`): an element ending `tol` past a cut is
+    // neither clipped there nor counted in the next cell (it was both counted and unclipped,
+    // so copied whole into the next cell: Tested, reference 1:100 top level, 2026-12-04)
     let cell_range = |e: &Vec<f64>, lo: f64, hi: f64| -> (usize, usize) {
-        let ss = |x: f64| e.partition_point(|&v| v <= x); // searchsorted right
-        let i0 = ss(lo + tol).saturating_sub(1).min(e.len() - 2);
-        let i1 = (ss(hi - tol) as i64 - 1).clamp(0, e.len() as i64 - 2) as usize;
+        let i0 = e.partition_point(|&v| !(lo + tol < v)).saturating_sub(1).min(e.len() - 2);
+        let i1 = (e.partition_point(|&v| v < hi - tol) as i64 - 1).clamp(0, e.len() as i64 - 2) as usize;
         (i0, i1.max(i0))
     };
     let tri_of = |t: &[u32; 3]| -> Tri { t.map(|v| pv[v as usize].map(|x| x as f32)) };
