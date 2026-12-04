@@ -850,6 +850,12 @@ Design (core/src/plates.rs), option --optimise-plates (off by default):
   detector (narrow vertical prism, storey high, something on top within a slab depth, found
   with Bvh::hit_within) kept like stairs. Workaround meanwhile: threshold 0.005 or keep
   interior.
+- Done (main): columns are kept like stairs when hidden: an element at least 80% of a storey
+  tall (and 2 m), at most 1.5 m across and twice as tall as wide (door frames are shorter).
+  ESTRUCTURAL: 39 kept (520 -> 539 elements); still dropped: 3 blocks 2 x 3.5 m (piers or core
+  segments, too wide for the rule) and 2 too thin. Reference model: 204 hidden columns kept
+  (768 -> 972 elements at 1:100), same pieces and plates. With the brace fix, open elements
+  cut without caps 39 -> 6 (1:100, every floor).
 
 ## Queue (user requests, 2026-12-03)
 1. Plate optimisation: done (see "Plate optimisation" above). Possible next steps: score poses
