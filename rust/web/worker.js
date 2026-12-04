@@ -70,6 +70,11 @@ self.onmessage = async (ev) => {
     if (!p.opts.dry_run) {
       out.zip = s.zip(p.root);
       transfer.push(out.zip.buffer);
+      // meshes for the 3D view: parts in assembled position, plates as printed
+      out.meshes = {};
+      for (const [k] of JSON.parse(s.files())) {
+        if (/^(parts|plates)\/.*\.stl$/.test(k)) { const b = s.file(k); out.meshes[k] = b; transfer.push(b.buffer); }
+      }
       for (const k of ["assembly.png", "exploded.png"]) {
         const b = s.file(k);
         if (b.length) { out[k] = b; transfer.push(b.buffer); }

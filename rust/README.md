@@ -65,7 +65,7 @@ every option change. Option help is behind (?) icons, and an STL can be dropped 
 | `cli/` | `revit2print` CLI |
 | `gui/` | `revit2print-gui` desktop app |
 | `wasm/` | wasm-bindgen wrapper (`Session`), feature `threads` = wasm-bindgen-rayon |
-| `web/` | `index.html`, `worker.js`, `options.js` (generated option help), `coi-serviceworker.js` (isolation service worker for GitHub Pages, third party, MIT); `pkg-st/`, `pkg-mt/` are build output |
+| `web/` | `index.html`, `worker.js`, `viewer.js` (3D view: exploded pieces or one plate, orbit / pan / zoom, view kept in the browser; three.js in `vendor/three`, MIT), `options.js` (generated option help), `coi-serviceworker.js` (isolation service worker for GitHub Pages, third party, MIT); `pkg-st/`, `pkg-mt/` are build output |
 | `serve_coi.py` | Local server for `web/` with COOP/COEP headers |
 | `build_wasm.sh` | Builds both WASM variants |
 | `compare_outputs.py`, `compare_dumps.py` | Python vs Rust checks (run with `../.venv/bin/python`) |

@@ -1,0 +1,211 @@
+// revit2print 3D view: the pieces exploded (in assembled position, pulled apart) or one
+// plate as printed, with orbit / pan / zoom. The camera, mode, plate and explode amount are
+// kept in this browser, so a new run (other settings) or a reload shows the same view.
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+const $ = (id) => document.getElementById(id);
+// same palette as the exploded.png image (core/src/render.rs PIECE_COLOURS)
+const COLOURS = [[230, 90, 70], [70, 140, 220], [90, 180, 90], [220, 170, 50], [160, 100, 200],
+  [60, 190, 190], [240, 130, 170], [130, 110, 80], [120, 160, 40], [90, 90, 170]];
+const KEY = "revit2print-view";
+const MAX_LABELS = 200;
+
+let state = { mode: "exploded", plate: 1, explode: 0.6, cams: {}, model: "" };
+try { Object.assign(state, JSON.parse(localStorage.getItem(KEY) || "{}")); } catch (_) {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (_) {} };
+
+const host = $("v3host");
+// no WebGL (disabled, or no GPU): say so in the 3D tab; the images tab still has the views
+let renderer = null;
+try { renderer = new THREE.WebGLRenderer({ antialias: true }); } catch (e) { console.warn("3D view: no WebGL", e); }
+if (!renderer) {
+  $("v3empty").textContent = "The 3D view needs WebGL, which this browser has turned off. The exploded view and assembly map are in the Images tab.";
+  window.r2pView = { load() {} };
+  throw new Error("3D view: no WebGL");
+}
+renderer.setPixelRatio(window.devicePixelRatio || 1);
+host.appendChild(renderer.domElement);
+const labelsEl = document.createElement("div");
+labelsEl.className = "v3labels";
+host.appendChild(labelsEl);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(35, 1, 1, 100000);
+camera.up.set(0, 0, 1);
+camera.position.set(-600, -800, 600);
+scene.add(camera);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8a8a, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 1.4);
+sun.position.set(0.4, -0.5, 1);
+camera.add(sun);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.screenSpacePanning = true;
+
+const groups = { exploded: new THREE.Group(), plates: new THREE.Group() };
+scene.add(groups.exploded, groups.plates);
+let pieces = [];   // { mesh, offset (full explode), centre, label }
+let plateMeshes = [], plateNames = [], loaded = false;
+
+function background() {
+  const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+  scene.background = new THREE.Color(dark ? 0x1b1b1b : 0xf4f4f2);
+}
+background();
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { background(); render(); });
+
+// binary STL -> flat-shaded geometry
+function stl(bytes) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const n = dv.getUint32(80, true);
+  const pos = new Float32Array(n * 9);
+  for (let i = 0; i < n; i++) {
+    const o = 84 + 50 * i + 12;
+    for (let k = 0; k < 9; k++) pos[9 * i + k] = dv.getFloat32(o + 4 * k, true);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  g.computeVertexNormals();
+  g.computeBoundingBox();
+  return g;
+}
+const material = (c) => new THREE.MeshLambertMaterial({ color: new THREE.Color(c[0] / 255, c[1] / 255, c[2] / 255), side: THREE.DoubleSide });
+
+function clear(group) {
+  for (const m of [...group.children]) {
+    group.remove(m);
+    m.geometry && m.geometry.dispose();
+    m.material && m.material.dispose();
+  }
+}
+
+// one result of a full run: meshes { "parts/P01_....stl": bytes, "plates/plate_01.stl": ... }
+function load(result) {
+  const rep = result.report, meshes = result.meshes || {};
+  clear(groups.exploded); clear(groups.plates);
+  labelsEl.textContent = "";
+  pieces = []; plateMeshes = []; plateNames = [];
+  const parts = rep.parts || [];
+  // explode offsets like exploded.png: a gap of 12% of the median piece size per cell,
+  // storeys three times further apart in floor mode
+  const sizes = parts.map((p) => Math.max(...p.size)).sort((a, b) => a - b);
+  const med = sizes.length ? sizes[sizes.length >> 1] : 0;
+  const gap = Math.max(0.12 * med, 10), zgap = rep.floors ? 3 * gap : gap;
+  parts.forEach((p, i) => {
+    const b = meshes[`parts/${p.name}.stl`];
+    if (!b) return;
+    const g = stl(b);
+    const mesh = new THREE.Mesh(g, material(COLOURS[i % COLOURS.length]));
+    groups.exploded.add(mesh);
+    const c = new THREE.Vector3(); g.boundingBox.getCenter(c);
+    const label = document.createElement("span");
+    label.textContent = p.name.split("_")[0];
+    if (parts.length <= MAX_LABELS) labelsEl.appendChild(label);
+    pieces.push({ mesh, offset: new THREE.Vector3(p.cell[0] * gap, p.cell[1] * gap, p.cell[2] * zgap), centre: c, label });
+  });
+  // plates: the plate STL as printed on the usable bed
+  const bed = rep.bed_mm || [256, 256, 256], org = rep.bed_origin_mm || [0, 0];
+  const np = rep.plates || 0;
+  for (let k = 1; k <= np; k++) {
+    const b = meshes[`plates/plate_${String(k).padStart(2, "0")}.stl`];
+    const grp = new THREE.Group();
+    if (b) grp.add(new THREE.Mesh(stl(b), material(COLOURS[(k - 1) % COLOURS.length])));
+    // usable bed outline and a light floor
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(bed[0], bed[1]), new THREE.MeshBasicMaterial({ color: 0x9a9a96, transparent: true, opacity: 0.25, side: THREE.DoubleSide }));
+    floor.position.set(org[0] + bed[0] / 2, org[1] + bed[1] / 2, -0.05);
+    grp.add(floor);
+    const edge = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(bed[0], bed[1])), new THREE.LineBasicMaterial({ color: 0x555555 }));
+    edge.position.copy(floor.position);
+    grp.add(edge);
+    grp.visible = false;
+    groups.plates.add(grp);
+    plateMeshes.push(grp);
+    plateNames.push(parts.filter((p) => p.plate === k).map((p) => p.name.split("_")[0]).join(" "));
+  }
+  loaded = true;
+  $("v3empty").style.display = "none";
+  host.style.display = "block";
+  $("v3bar").style.display = "flex";
+  // same model (file and scale) as last time: keep the camera; another model: frame it
+  const model = `${rep.input}|${rep.scale}`;
+  const keep = state.model === model;
+  state.model = model;
+  if (state.plate > np) state.plate = Math.max(1, np);
+  apply(!keep);
+}
+
+// show the current mode; `fit` frames it, else the camera saved for that mode is used
+function apply(fit) {
+  const ex = state.mode === "exploded";
+  groups.exploded.visible = ex; groups.plates.visible = !ex;
+  plateMeshes.forEach((g, i) => { g.visible = !ex && i === state.plate - 1; });
+  for (const p of pieces) p.mesh.position.copy(p.offset).multiplyScalar(state.explode);
+  labelsEl.style.display = ex ? "block" : "none";
+  $("v3mode-ex").classList.toggle("on", ex); $("v3mode-pl").classList.toggle("on", !ex);
+  $("v3ex").style.display = ex ? "" : "none"; $("v3pl").style.display = ex ? "none" : "";
+  $("explode").value = state.explode;
+  $("v3plate").textContent = plateMeshes.length ? `Plate ${state.plate} of ${plateMeshes.length}: ${plateNames[state.plate - 1] || ""}` : "no plates";
+  const cam = state.cams[state.mode];
+  if (fit || !cam) frame(); else { camera.position.fromArray(cam.p); controls.target.fromArray(cam.t); controls.update(); }
+  save();
+  render();
+}
+
+function frame() {
+  const box = new THREE.Box3();
+  const g = state.mode === "exploded" ? groups.exploded : plateMeshes[state.plate - 1];
+  if (g) box.setFromObject(g);
+  if (box.isEmpty()) return;
+  const c = box.getCenter(new THREE.Vector3()), r = box.getSize(new THREE.Vector3()).length() / 2;
+  const dir = state.mode === "exploded" ? new THREE.Vector3(-1, -1.3, 0.9) : new THREE.Vector3(-0.15, -0.9, 1.1);
+  // the bounding sphere fits the narrower field of view, with a little room
+  const fov = THREE.MathUtils.degToRad(camera.fov) / 2, fit = Math.min(fov, Math.atan(Math.tan(fov) * camera.aspect));
+  camera.position.copy(c).addScaledVector(dir.normalize(), (r / Math.sin(fit)) * 1.05);
+  camera.near = r / 100; camera.far = r * 100; camera.updateProjectionMatrix();
+  controls.target.copy(c);
+  controls.update();
+  remember();
+}
+
+function remember() {
+  state.cams[state.mode] = { p: camera.position.toArray(), t: controls.target.toArray() };
+  save();
+}
+
+let saveT = 0;
+controls.addEventListener("change", () => { render(); clearTimeout(saveT); saveT = setTimeout(remember, 300); });
+
+function render() {
+  if (!loaded) return;
+  const w = host.clientWidth, h = host.clientHeight;
+  if (!w || !h) return;
+  renderer.render(scene, camera);
+  if (state.mode !== "exploded") return;
+  const v = new THREE.Vector3();
+  for (const p of pieces) {
+    v.copy(p.centre).add(p.mesh.position).project(camera);
+    const hidden = v.z > 1 || v.z < -1;
+    p.label.style.display = hidden ? "none" : "";
+    p.label.style.transform = `translate(${((v.x + 1) / 2) * w}px, ${((1 - v.y) / 2) * h}px) translate(-50%, -50%)`;
+  }
+}
+
+function resize() {
+  const w = host.clientWidth, h = host.clientHeight;
+  if (!w || !h) return;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  render();
+}
+new ResizeObserver(resize).observe(host);
+
+$("v3mode-ex").onclick = () => { state.mode = "exploded"; apply(false); };
+$("v3mode-pl").onclick = () => { state.mode = "plates"; apply(false); };
+$("v3prev").onclick = () => { if (state.plate > 1) { state.plate--; apply(false); } };
+$("v3next").onclick = () => { if (state.plate < plateMeshes.length) { state.plate++; apply(false); } };
+$("v3fit").onclick = () => { frame(); render(); };
+$("explode").addEventListener("input", () => { state.explode = +$("explode").value; apply(false); });
+
+window.r2pView = { load };
+if (window.r2pPendingView) { load(window.r2pPendingView); window.r2pPendingView = null; }

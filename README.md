@@ -118,3 +118,5 @@ The printer list (`rust/core/src/printers.json`) is derived from the printer pro
 `rust/web/coi-serviceworker.js` is [coi-serviceworker](https://github.com/gzuidhof/coi-serviceworker)
 0.1.7 by Guido Zuidhof and contributors, MIT licence (header kept in the file); it gives the web
 app cross-origin isolation, and so threads, on GitHub Pages.
+`rust/web/vendor/three/` is [three.js](https://threejs.org) r160 (the core module and OrbitControls),
+MIT licence (`rust/web/vendor/three/LICENSE`), for the web app's 3D view.

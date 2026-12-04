@@ -134,6 +134,7 @@ pub fn run_prepared(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sin
         rep.insert("printer".into(), json!(p.name));
     }
     rep.insert("bed_mm".into(), json!(bed.map(num)));
+    rep.insert("bed_origin_mm".into(), json!(origin.map(num)));
     rep.insert("margin_mm".into(), json!(o.margin));
     rep.insert("engine".into(), json!(format!("rust {}", env!("CARGO_PKG_VERSION"))));
     rep.insert("units".into(), json!({"unit": p.unit, "reason": p.why}));

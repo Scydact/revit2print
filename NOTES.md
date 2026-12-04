@@ -642,6 +642,22 @@ Design (core/src/plates.rs), option --optimise-plates (off by default):
   more. The 1:200 beams cuts left 4 pieces with hair-thin gaps (a ramp meeting the cut
   almost tangentially; 0.0007 mm wide slivers) that Orca reads as manifold.
 
+## Web 3D view (2026-12-03)
+- User request: plate preview, interactive exploded view (like kakudai), keep the view when
+  settings change and on reload.
+- web/viewer.js (module; three.js r160 vendored from kakudai, MIT, core + OrbitControls):
+  results tab "3D", Exploded (parts in assembled position, offsets like exploded.png, explode
+  slider, piece colours and labels projected each frame, up to 200) or Plates (plate STL on
+  the usable bed outline; report.json bed_origin_mm added for it; previous / next, the plate's
+  piece names). The worker passes parts/*.stl and plates/*.stl with each full run.
+- Kept in localStorage "revit2print-view": mode, plate, explode amount, camera per mode. The
+  camera is kept while the model (file name and scale) stays the same, else framed; Fit
+  reframes. No WebGL: the tab says so (the images stay).
+- Tested in headless Chrome with SwiftShader (the app's browser pane, hidden, has no WebGL):
+  test house exploded and plates, zoom kept through a margin change and re-run, mode / plate
+  / camera kept after closing and reopening the page; d8 (1.3 M triangles): 15 labels,
+  tab switch 313 ms. Driver: scratchpad cdp/drive.mjs (Node 22 WebSocket + Chrome DevTools).
+
 ## Queue (user requests, 2026-12-03)
 1. Plate optimisation: done (see "Plate optimisation" above). Possible next steps: score poses
    by support volume (area x height) instead of area; check against a slicer; part strength

@@ -7,6 +7,9 @@
      (GitHub Pages) this service worker adds them and reloads the page once (coi-serviceworker, MIT). -->
 <script src="coi-serviceworker.js"></script>
 <script src="options.js"></script>
+<script type="importmap">
+{ "imports": { "three": "./vendor/three/build/three.module.js", "three/addons/": "./vendor/three/examples/jsm/" } }
+</script>
 <title>revit2print</title>
 <style>
   :root { --bg:#f4f4f2; --fg:#1b1b1b; --mut:#666; --card:#fff; --line:#dcdcd8; --acc:#2f6fdb; --ok:#2e8b57; --err:#c0392b; --side:400px; }
@@ -70,6 +73,16 @@
   .err { color:var(--err); }
   td.cur { background:color-mix(in srgb, var(--acc) 18%, transparent); }
   .scroll { overflow-x:auto; }
+  .v3bar { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:0 0 8px; }
+  .v3bar .seg button { border-radius:0; }
+  .v3bar .seg button:first-child { border-radius:6px 0 0 6px; }
+  .v3bar .seg button:last-child { border-radius:0 6px 6px 0; margin-left:-1px; }
+  .v3bar .seg button.on { background:var(--acc); color:#fff; border-color:var(--acc); }
+  .v3ctl, label.v3ctl { display:inline-flex; flex-direction:row; gap:6px; align-items:center; font-size:13px; margin:0; }
+  #v3host { position:relative; height:calc(100vh - 230px); min-height:320px; border:1px solid var(--line); border-radius:6px; overflow:hidden; }
+  #v3host canvas { width:100%; height:100%; display:block; touch-action:none; }
+  .v3labels { position:absolute; inset:0; pointer-events:none; }
+  .v3labels span { position:absolute; left:0; top:0; font:600 11px/1 system-ui, sans-serif; padding:2px 4px; background:rgba(255,255,255,.85); color:#111; border:1px solid #333; border-radius:3px; white-space:nowrap; }
   .hint { display:block; font-size:12px; line-height:1.35; color:var(--mut); margin:4px 0 0; font-weight:normal; }
   .hint.err { color:var(--err); font-weight:600; }
   .lt { display:inline-flex; align-items:center; gap:2px; }
@@ -184,12 +197,23 @@
     <div id="output"><span id="dlrow"></span></div>
   </div>
   <nav class="tabs rtabs" id="rtabs" role="tablist">
-    <button data-tab="preview" class="on">Preview</button><button data-tab="summary">Summary</button><button data-tab="images">Images</button><button data-tab="log">Log</button>
+    <button data-tab="preview" class="on">Preview</button><button data-tab="view3d">3D</button><button data-tab="summary">Summary</button><button data-tab="images">Images</button><button data-tab="log">Log</button>
   </nav>
   <div class="rbody">
     <div data-panel="preview" class="on">
       <div id="pv" style="display:none"><img id="pvimg" alt="The cleaned model at print size, next to the printer bed, with a scale bar"></div>
       <p class="empty" id="pvempty">Pick a Revit STL: it is analysed right away, and the preview shows the cleaned model at print size next to the printer bed, with a scale bar.</p>
+    </div>
+    <div data-panel="view3d">
+      <div class="v3bar" id="v3bar" style="display:none">
+        <span class="seg"><button id="v3mode-ex">Exploded</button><button id="v3mode-pl">Plates</button></span>
+        <label id="v3ex" class="v3ctl">Explode <input id="explode" type="range" min="0" max="1.5" step="0.05" value="0.6"></label>
+        <span id="v3pl" class="v3ctl"><button id="v3prev" aria-label="Previous plate">&lsaquo;</button> <span id="v3plate"></span> <button id="v3next" aria-label="Next plate">&rsaquo;</button></span>
+        <button id="v3fit" title="Frame the model">Fit</button>
+        <span class="mode">drag to turn, right-drag or two fingers to pan, wheel to zoom</span>
+      </div>
+      <div id="v3host" style="display:none"></div>
+      <p class="empty" id="v3empty">After Clean, scale and split, the pieces appear here in 3D: exploded, or plate by plate as printed. The view is kept when you change settings and run again, and when you reload.</p>
     </div>
     <div data-panel="summary">
       <div id="results"><div id="summary"></div></div>
@@ -494,6 +518,8 @@ function show(r, dry, root, preview, o) {
     const u = URL.createObjectURL(new Blob([r.zip], { type: "application/zip" })); urls.push(u);
     $("dlrow").innerHTML = `<a class="btn" href="${u}" download="${root}.zip" title="plates/ (STL + 3MF) to print, all_plates_orca_bambu*.3mf, parts/, clean_full.stl, assembly.png, exploded.png, report.json">Download ZIP (${Math.max(1, Math.round(r.zip.length / 1e6))} MB)</a>
       <span id="stale" class="hint err" style="display:none">Settings changed since this ZIP: run again to update it.</span>`;
+    // the 3D view (viewer.js, a module that may still be loading)
+    if (r.meshes) { if (window.r2pView) window.r2pView.load(r); else window.r2pPendingView = r; }
     $("imgs").innerHTML = "";
     for (const k of ["exploded.png", "assembly.png"]) if (r[k]) {
       const iu = URL.createObjectURL(new Blob([r[k]], { type: "image/png" })); urls.push(iu);
@@ -571,5 +597,6 @@ async function init() {
 }
 init();
 </script>
+<script type="module" src="viewer.js"></script>
 </body>
 </html>
