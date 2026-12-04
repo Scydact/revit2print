@@ -182,7 +182,8 @@ function section() {
   if (ax === undefined) { clip.normal.set(0, 0, -1); clip.constant = 1e9; return; }
   const box = new THREE.Box3().setFromObject(shown() === "model" ? groups.model : groups.exploded);
   if (box.isEmpty()) return;
-  const lo = box.min.getComponent(ax), hi = box.max.getComponent(ax), v = lo + sec.pos * (hi - lo);
+  const lo = box.min.getComponent(ax), hi = box.max.getComponent(ax), v = lo + (+sec.pos || 0) * (hi - lo);
+  if (!Number.isFinite(v)) { clip.normal.set(0, 0, -1); clip.constant = 1e9; return; }
   // keeps the side below the plane (a floor plan for Z), or above it when flipped
   const n = new THREE.Vector3(); n.setComponent(ax, sec.flip ? 1 : -1);
   clip.normal.copy(n); clip.constant = sec.flip ? -v : v;
@@ -202,7 +203,8 @@ function apply(fit) {
   $("explode").value = state.explode;
   $("v3plate").textContent = plateMeshes.length ? `Plate ${state.plate} of ${plateMeshes.length}: ${plateNames[state.plate - 1] || ""}` : "no plates";
   const cam = state.cams[m];
-  if (fit || !cam) frame(); else { camera.position.fromArray(cam.p); controls.target.fromArray(cam.t); controls.update(); }
+  const ok = (a) => Array.isArray(a) && a.length === 3 && a.every(Number.isFinite);
+  if (fit || !cam || !ok(cam.p) || !ok(cam.t)) frame(); else { camera.position.fromArray(cam.p); controls.target.fromArray(cam.t); controls.update(); }
   save();
   render();
 }
@@ -214,6 +216,7 @@ function frame() {
   if (g) box.setFromObject(g);
   if (box.isEmpty()) return;
   const c = box.getCenter(new THREE.Vector3()), r = box.getSize(new THREE.Vector3()).length() / 2;
+  if (!(r > 0) || !Number.isFinite(r)) return;
   const dir = m !== "plates" ? new THREE.Vector3(-1, -1.3, 0.9) : new THREE.Vector3(-0.15, -0.9, 1.1);
   // the bounding sphere fits the narrower field of view, with a little room
   const fov = THREE.MathUtils.degToRad(camera.fov) / 2, fit = Math.min(fov, Math.atan(Math.tan(fov) * camera.aspect));
@@ -225,7 +228,9 @@ function frame() {
 }
 
 function remember() {
-  state.cams[shown()] = { p: camera.position.toArray(), t: controls.target.toArray() };
+  const p = camera.position.toArray(), t = controls.target.toArray();
+  if (![...p, ...t].every(Number.isFinite)) return;
+  state.cams[shown()] = { p, t };
   save();
 }
 
@@ -236,7 +241,22 @@ function render() {
   if (!loaded) return;
   const w = host.clientWidth, h = host.clientHeight;
   if (!w || !h) return;
-  renderer.render(scene, camera);
+  // a view left broken (camera or section not finite, e.g. switched while the pieces were
+  // being replaced) is reset rather than failing on every frame
+  const bad = (v) => !Number.isFinite(v.x) || !Number.isFinite(v.y) || !Number.isFinite(v.z);
+  if (bad(camera.position) || bad(controls.target) || bad(clip.normal) || !Number.isFinite(clip.constant)) {
+    clip.normal.set(0, 0, -1); clip.constant = 1e9;
+    camera.position.set(-600, -800, 600); controls.target.set(0, 0, 0);
+    frame(); section();
+  }
+  try {
+    renderer.render(scene, camera);
+  } catch (e) {
+    console.warn("3D view: render failed, view reset", e);
+    state.cams = {}; state.section.axis = ""; save();
+    clip.normal.set(0, 0, -1); clip.constant = 1e9;
+    return;
+  }
   if (shown() !== "exploded") return;
   const v = new THREE.Vector3();
   for (const p of pieces) {
