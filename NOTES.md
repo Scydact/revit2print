@@ -658,6 +658,20 @@ Design (core/src/plates.rs), option --optimise-plates (off by default):
   / camera kept after closing and reopening the page; d8 (1.3 M triangles): 15 labels,
   tab switch 313 ms. Driver: scratchpad cdp/drive.mjs (Node 22 WebSocket + Chrome DevTools).
 
+## Bridge detection: tried, not kept (2026-12-03)
+- Idea: flat overhangs whose span between walls is under ~20 mm are bridged by the slicer,
+  so they need no support (raster of the faces and of the cross-section just under them,
+  runs along X / Y anchored at both ends). Implemented and tested on synthetic portals.
+- Reference 1:75 optimised: upright estimate 7,295 to 6,615 cm2 (-9%); one pose changed.
+  Most overhang is room ceilings wider than 20 mm.
+- Not kept: the P1S process preset our 3MF names ("0.20mm Standard @BBL X1C", OrcaSlicer
+  2.5.3) has max_bridge_length = 0 and bridge_no_support = 0, i.e. with supports on every
+  bridge is supported, whatever its length (Tested: G-code config). Counting flat spans as
+  needing support matches it. Revisit if a preset bridges without support.
+- Also in that preset: support_type tree(auto), support_threshold_angle 30 (from the
+  horizontal). Our overhang limit is 45 from vertical (= 45 from horizontal), stricter than
+  the preset's 60-from-vertical equivalent. Not changed without a slicing comparison.
+
 ## Queue (user requests, 2026-12-03)
 1. Plate optimisation: done (see "Plate optimisation" above). Possible next steps: score poses
    by support volume (area x height) instead of area; check against a slicer; part strength
