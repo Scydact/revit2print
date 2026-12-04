@@ -203,3 +203,6 @@ header .sub.file { display:flex; align-items:center; gap:8px; color:var(--fg); f
 header .sub.file b { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 header .sub.file small { color:var(--mut); white-space:nowrap; }
 button.iconbtn { display:inline-flex; align-items:center; justify-content:center; padding:5px 7px; }
+/* the settings tabs sit at the top of the sidebar */
+aside .scrollable { padding-top:0; }
+aside .scrollable .tabs { margin-top:0; }
