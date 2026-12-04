@@ -8,10 +8,12 @@ use std::collections::HashMap;
 /// How floating slivers are handled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum SliverMode {
-    /// moved to the piece above (dropped when that piece would no longer fit the bed)
-    #[default]
+    /// moved to the piece above (dropped when that piece would no longer fit the bed): it
+    /// then hangs under that piece's floor, which no longer sits on the bed
     Attach,
-    /// removed
+    /// removed: the default (Tested: on d8, attached lintels 0.5 mm deep lifted whole floors
+    /// off the bed, and the user asked for flat floors, 2026-12-04)
+    #[default]
     Drop,
     /// left in place, loose
     Keep,

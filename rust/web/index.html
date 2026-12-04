@@ -153,8 +153,10 @@
           <span class="hint" data-opt="floors"></span></label>
         <label>Floor cut<select id="fcut" disabled><option value="beams">under the beams</option><option value="auto">auto (beams of a frame go up)</option><option value="under">under each slab</option><option value="top">on slab tops</option></select>
           <span class="hint" data-opt="floor_cut"></span></label>
-        <label>Floating slivers<select id="sliv"><option value="attach">attach to the piece above</option><option value="drop">drop</option><option value="keep">keep, loose</option></select>
+        <label>Floating slivers<select id="sliv"><option value="drop">drop</option><option value="attach">attach to the piece above</option><option value="keep">keep, loose</option></select>
           <span class="hint" data-opt="slivers"></span></label>
+        <label>Flatten under slabs (m)<input id="flat" type="number" min="0" max="1" step="0.05" value="0" disabled>
+          <span class="hint" data-opt="flatten"></span></label>
       </div>
       <div class="group">Plan rotation</div>
       <div class="fields">
@@ -316,7 +318,7 @@ function opts(dry) {
   return { scale: +$("scale").value, from_scale: +$("from").value || 0, scale_from_file: !scaleTouched, bed, printer, units: $("units").value, margin: +$("margin").value, slivers: $("sliv").value, threshold: +$("thr").value,
            min_feature: +$("minf").value, plan_angle: $("pang").value === "" ? "auto" : +$("pang").value, keep_interior: $("keepint").checked, no_rotate: $("norot").checked,
            dry_run: dry, exploded: $("expl").checked, labels: $("lbl").checked, threemf: $("tmf").checked, optimise_plates: $("opt").checked, lay_down: $("lay").checked, plate_labels: $("plab").checked,
-           floors: +$("floors").value, floor_cut: $("fcut").value };
+           floors: +$("floors").value, floor_cut: $("fcut").value, flatten: +$("flat").value || 0 };
 }
 const sameOutput = (a, b) => a && b && JSON.stringify({ ...a, dry_run: 0 }) === JSON.stringify({ ...b, dry_run: 0 });
 
@@ -333,11 +335,11 @@ function onOptionChange() {
   $("live").textContent = cached ? "updating..." : "analysing...";
   timer = setTimeout(() => run(true, src, cached), 250);
 }
-for (const id of ["scale", "bed", "bw", "bd", "bh", "margin", "sliv", "thr", "minf", "pang", "keepint", "norot", "units", "floors", "fcut"])
+for (const id of ["scale", "bed", "bw", "bd", "bh", "margin", "sliv", "thr", "minf", "pang", "keepint", "norot", "units", "floors", "fcut", "flat"])
   $(id).addEventListener(["keepint", "norot", "bed", "units", "floors", "fcut"].includes(id) ? "change" : "input", onOptionChange);
 $("from").addEventListener("change", onOptionChange);
 $("scale").addEventListener("input", () => { scaleTouched = true; });
-$("floors").addEventListener("change", () => { $("fcut").disabled = $("floors").value === "0"; });
+$("floors").addEventListener("change", () => { $("fcut").disabled = $("flat").disabled = $("floors").value === "0"; });
 for (const id of ["expl", "lbl", "tmf", "opt", "lay", "plab"]) $(id).addEventListener("change", markStale);
 $("tmf").addEventListener("change", () => { $("plab").disabled = !$("tmf").checked; });
 $("opt").addEventListener("change", () => { $("lay").disabled = !$("opt").checked; });
@@ -536,7 +538,7 @@ function show(r, dry, root, preview, o) {
 $("go").onclick = () => run(false);
 
 // ---- settings: every option is saved in this browser and restored on the next visit
-const SAVED = ["scale", "bed", "bw", "bd", "bh", "units", "margin", "sliv", "thr", "minf", "pang", "opt", "lay", "plab", "keepint", "norot", "expl", "lbl", "tmf", "floors", "fcut"];
+const SAVED = ["scale", "bed", "bw", "bd", "bh", "units", "margin", "sliv", "thr", "minf", "pang", "opt", "lay", "plab", "keepint", "norot", "expl", "lbl", "tmf", "floors", "fcut", "flat"];
 const SKEY = "revit2print-settings-v1";
 let defaults = null;
 const readForm = () => Object.fromEntries(SAVED.map((id) => [id, $(id).type === "checkbox" ? $(id).checked : $(id).value]));
@@ -548,11 +550,11 @@ function applyForm(s) {
   }
   $("custom").style.display = $("bed").value === "custom" ? "flex" : "none";
   $("lbl").disabled = !$("expl").checked;
-  $("fcut").disabled = $("floors").value === "0";
+  $("fcut").disabled = $("flat").disabled = $("floors").value === "0";
   $("lay").disabled = !$("opt").checked;
   $("plab").disabled = !$("tmf").checked;
 }
-function saveForm() { try { localStorage.setItem(SKEY, JSON.stringify(readForm())); } catch (e) {} }
+function saveForm() { try { localStorage.setItem(SKEY, JSON.stringify({ ...readForm(), v2: true })); } catch (e) {} }
 for (const id of SAVED) $(id).addEventListener("change", saveForm);
 for (const id of SAVED) $(id).addEventListener("input", saveForm);
 $("reset").onclick = () => {
@@ -589,6 +591,9 @@ async function init() {
   defaults = readForm();
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem(SKEY) || "null"); } catch (e) {}
+  // 2026-12-04 the slivers default went from attach to drop: settings saved before then
+  // carry the old default, not a choice
+  if (saved && !saved.v2) { delete saved.sliv; saved.v2 = true; try { localStorage.setItem(SKEY, JSON.stringify({ ...saved, sliv: defaults.sliv })); } catch (e) {} }
   if (saved) applyForm(saved);
   if (q.get("url")) {
     if (q.get("scale")) $("scale").value = q.get("scale");

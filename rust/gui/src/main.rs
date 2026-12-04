@@ -82,6 +82,7 @@ struct App {
     floors: usize,
     floor_cut: String,
     slivers: String,
+    flatten: String,
     log: String,
     rx: Option<Receiver<Msg>>,
     cache: Cache,
@@ -124,7 +125,8 @@ impl Default for App {
             plate_labels: false,
             floors: 0,
             floor_cut: "beams".into(),
-            slivers: "attach".into(),
+            slivers: "drop".into(),
+            flatten: "0".into(),
             log: "Pick a Revit STL (or drop it on this window), choose scale and bed, then run Check first to see piece counts per scale.\n".into(),
             rx: None,
             cache: Arc::new(Mutex::new(None)),
@@ -155,10 +157,10 @@ fn settings_path() -> Option<PathBuf> {
 impl App {
     fn settings(&self) -> Value {
         serde_json::json!({
-            "scale": self.scale, "vendor": self.vendor, "printer": self.printer, "bed": self.bed, "custom": self.custom,
+            "v2": true, "scale": self.scale, "vendor": self.vendor, "printer": self.printer, "bed": self.bed, "custom": self.custom,
             "units": self.units, "margin": self.margin, "threshold": self.threshold, "min_feature": self.min_feature,
             "keep_interior": self.keep_interior, "no_rotate": self.no_rotate, "plan_angle": self.plan_angle, "exploded": self.exploded, "labels": self.labels,
-            "threemf": self.threemf, "optimise_plates": self.optimise_plates, "lay_down": self.lay_down, "plate_labels": self.plate_labels, "floors": self.floors, "floor_cut": self.floor_cut, "slivers": self.slivers,
+            "threemf": self.threemf, "optimise_plates": self.optimise_plates, "lay_down": self.lay_down, "plate_labels": self.plate_labels, "floors": self.floors, "floor_cut": self.floor_cut, "slivers": self.slivers, "flatten": self.flatten,
         })
     }
 
@@ -178,7 +180,11 @@ impl App {
         }
         s("units", &mut self.units);
         s("plan_angle", &mut self.plan_angle);
-        s("slivers", &mut self.slivers);
+        // settings saved before 2026-12-04 carry the old slivers default (attach), not a choice
+        if v.get("v2").is_some() {
+            s("slivers", &mut self.slivers);
+        }
+        s("flatten", &mut self.flatten);
         s("margin", &mut self.margin);
         s("threshold", &mut self.threshold);
         s("min_feature", &mut self.min_feature);
@@ -245,7 +251,7 @@ impl App {
             "plan_angle": self.plan_angle.trim(), "keep_interior": self.keep_interior, "no_rotate": self.no_rotate,
             "dry_run": dry, "exploded": self.exploded, "labels": self.labels, "threemf": self.threemf,
             "optimise_plates": self.optimise_plates, "lay_down": self.lay_down, "plate_labels": self.plate_labels,
-            "floors": self.floors, "floor_cut": self.floor_cut, "slivers": self.slivers,
+            "floors": self.floors, "floor_cut": self.floor_cut, "slivers": self.slivers, "flatten": self.flatten,
         }))?;
         let out = if self.output.trim().is_empty() {
             let stem = stl.file_stem().unwrap_or_default().to_string_lossy().to_string();
@@ -599,11 +605,13 @@ impl eframe::App for App {
                     ui.radio_value(&mut self.floor_cut, "auto".to_string(), "auto").on_hover_text(help("floor_cut")).on_disabled_hover_text(help("floor_cut"));
                     ui.radio_value(&mut self.floor_cut, "under".to_string(), "under slab").on_hover_text(help("floor_cut")).on_disabled_hover_text(help("floor_cut"));
                     ui.radio_value(&mut self.floor_cut, "top".to_string(), "on slab top").on_hover_text(help("floor_cut")).on_disabled_hover_text(help("floor_cut"));
+                    ui.label("flatten m").on_hover_text(help("flatten")).on_disabled_hover_text(help("flatten"));
+                    ui.add(egui::TextEdit::singleline(&mut self.flatten).desired_width(32.0)).on_hover_text(help("flatten"));
                 });
                 ui.add_space(12.0);
                 ui.label("Floating slivers").on_hover_text(help("slivers"));
                 egui::ComboBox::from_id_salt("slivers").selected_text(self.slivers.clone()).width(70.0).show_ui(ui, |ui| {
-                    for m in ["attach", "drop", "keep"] {
+                    for m in ["drop", "attach", "keep"] {
                         ui.selectable_value(&mut self.slivers, m.to_string(), m);
                     }
                 }).response.on_hover_text(help("slivers"));

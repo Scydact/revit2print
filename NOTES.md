@@ -698,6 +698,22 @@ Design (core/src/plates.rs), option --optimise-plates (off by default):
   that only the film held to the storey below; attached to the piece above, supports on);
   Orca slices all 5 plates. Reference runs: same pieces and plates.
 
+## Slivers dropped by default; flatten under slabs (2026-12-04)
+- User report (d8): floors of P08, P12 not flat (a stub and 0.5 mm lintels hanging under
+  them), and thin bars across the tops of P08, P12, P13. Cause 1: attached slivers hang under
+  the floor of the piece above and lift all of it off the bed (Tested: P12 floor 0.46 mm up,
+  P08 2.2 mm). Default slivers is now drop (attach, keep still selectable); the web and
+  desktop GUI drop a saved "attach" from before this change once (settings flag v2).
+- Cause 2: d8 is a remeshed (subdivided, "liso") model: 30% of its triangles are bevels,
+  slab undersides wobble, and edge beams and lintels 0.1 to 0.2 m deep (real) hang under the
+  slabs, too small (under 5% of the footprint) to count as beams, so they stay on top of the
+  storey below. New option flatten (CLI --flatten M, real metres, default 0 = off): every
+  vertex up to M under a slab underside moves up onto it (z only, never reversing the order
+  of heights, so walls stay vertical and the mesh closed); zero-area triangles are dropped
+  and slabs found again. Tested d8 --flatten 0.2: 99255 vertices moved, slivers 165 -> 3,
+  no bars on piece tops, every floor flat except P02, P03 (real beams 0.25 m deep), Orca
+  slices all 5 plates. Caveat: a separate body wholly inside the band becomes a flat sheet.
+
 ## Queue (user requests, 2026-12-03)
 1. Plate optimisation: done (see "Plate optimisation" above). Possible next steps: score poses
    by support volume (area x height) instead of area; check against a slicer; part strength

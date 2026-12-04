@@ -209,6 +209,23 @@ pub fn find_slabs(pt: &dyn Fn(u32) -> [f64; 3], f: &[[u32; 3]], foot: f64, mpm: 
         .collect()
 }
 
+/// Flattens what hangs just under each slab: every vertex less than `depth` under a slab's
+/// underside is moved up onto it (z only, so walls stay vertical; a map of z that never
+/// reverses the order of heights keeps a closed mesh closed). Shallow downstands, lintels,
+/// edge beams and a wavy underside (models remeshed or subdivided in a sculpting program,
+/// Tested: d8) then merge into a flat slab. Returns how many vertices moved.
+pub fn flatten_under(pv: &mut [[f64; 3]], slabs: &[Slab], depth: f64) -> usize {
+    let unders: Vec<f64> = slabs.iter().filter_map(|s| s.under).collect();
+    let mut n = 0;
+    for p in pv.iter_mut() {
+        if let Some(&u) = unders.iter().find(|&&u| p[2] < u && p[2] >= u - depth) {
+            p[2] = u;
+            n += 1;
+        }
+    }
+    n
+}
+
 /// Horizontal triangle: (0 up / 1 down, z, area).
 fn horizontal(pt: &dyn Fn(u32) -> [f64; 3], t: &[u32; 3]) -> Option<(usize, f64, f64)> {
     let [a, b, c] = t.map(pt);

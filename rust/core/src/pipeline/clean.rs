@@ -91,6 +91,36 @@ pub(super) fn clean(p: &mut Prepared, o: &Opts, rep: &mut Map<String, Value>, lo
         est.push(f.len());
     }
     drop(vmap);
+    let mut slabs_m = slabs_m;
+    if let (Some(sl), true) = (&slabs_m, o.flatten > 0.0) {
+        let moved = crate::split::flatten_under(&mut pv, sl, o.flatten);
+        // triangles flattened to a line (the sides of a downstand) have no area: dropped
+        let area2 = |t: &[u32; 3]| {
+            let [a, b, c] = t.map(|v| pv[v as usize]);
+            let (u, w) = ([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]);
+            let n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+            n[0] * n[0] + n[1] * n[1] + n[2] * n[2]
+        };
+        let (mut f2, mut est2) = (Vec::with_capacity(f.len()), vec![0usize]);
+        for e in 0..est.len() - 1 {
+            let r = &f[est[e]..est[e + 1]];
+            let k0 = f2.len();
+            f2.extend(r.iter().filter(|t| area2(t) > 1e-18));
+            if f2.len() == k0 {
+                f2.extend_from_slice(r);
+            }
+            est2.push(f2.len());
+        }
+        let gone = f.len() - f2.len();
+        (f, est) = (f2, est2);
+        // the slabs again, now flat
+        let pt = |v: u32| pv[v as usize];
+        let foot = crate::mesh::plan_area(&p.mesh);
+        let sl2 = find_slabs(&pt, &f, foot, 1.0);
+        log(&format!("flatten: {moved} vertices up to {} m under {} slab underside(s) moved onto them, {gone} triangles flattened away", g(o.flatten), sl.len()));
+        rep.insert("flatten".into(), json!({"depth_m": o.flatten, "vertices_moved": moved, "triangles_removed": gone}));
+        slabs_m = Some(sl2);
+    }
     let nk = kept.len();
     log(&format!("kept {nk} elements, {} / {n0} triangles{}", f.len(), if n_degen > 0 { format!(" ({n_degen} zero-area triangles dropped)") } else { String::new() }));
     rep.insert("clean".into(), json!({"elements_in": nc, "stairs_kept": stairs.len(), "thin_dropped": thin_dropped,

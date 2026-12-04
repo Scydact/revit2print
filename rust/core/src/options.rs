@@ -59,6 +59,9 @@ pub struct Opts {
     pub margin: f64,
     pub threshold: f32,
     pub min_feature: f64,
+    /// floor mode: everything up to this depth (real metres) under a slab's underside is
+    /// snapped onto it (0 off)
+    pub flatten: f64,
     pub keep_interior: bool,
     pub no_rotate: bool,
     pub dry_run: bool,
@@ -77,7 +80,7 @@ pub struct Opts {
     /// refuse a full run whose cut grid has more cells than this (0 = no limit);
     /// a dry run still reports the count. Guards against e.g. 1:1 on a whole building.
     pub max_pieces: usize,
-    /// floating slivers under a cut: attach to the piece above (default), drop or keep
+    /// floating slivers under a cut: drop (default), attach to the piece above, or keep
     pub slivers: crate::sliver::SliverMode,
 }
 
@@ -101,6 +104,7 @@ impl Default for Opts {
             margin: DEFAULT_MARGIN,
             threshold: 0.04,
             min_feature: 0.4,
+            flatten: 0.0,
             keep_interior: false,
             no_rotate: false,
             dry_run: false,
@@ -112,7 +116,7 @@ impl Default for Opts {
             printer: None,
             seed: 0,
             max_pieces: MAX_PIECES,
-            slivers: crate::sliver::SliverMode::Attach,
+            slivers: crate::sliver::SliverMode::Drop,
         }
     }
 }
@@ -155,7 +159,8 @@ pub const OPTIONS: &[OptInfo] = &[
     opt("min_feature", "--min-feature", "MM", "Elements thinner than this at print scale are dropped (glass, railings, mullions). Use your nozzle width; 0 keeps everything. Default 0.4."),
     opt("floors", "--floors", "N", "Cuts between storeys so each floor lifts off: one piece per N storeys (0 off). Floors are found from large horizontal slab faces. A level that fits the bed (turned on the plate if needed) stays whole; one that does not gets cuts in X and Y, and a stack taller than the bed gets an extra cut."),
     opt("floor_cut", "--floor-cut", "C", "Under the beams (beams, default): the beams under each slab go with the floor above, so each storey ends in columns and walls with nothing across their tops to support; the slab between the beams starts a beam depth above the bed. On masonry, lintels and window heads can read as beams: use auto or under there. Auto: per floor, under the beams where that leaves less overhang (a frame, where beams outweigh the slab between them), else under the slab. Under the slab (under): each piece carries its own floor slab; beams under it stay with the storey below, as a ring across its top. In all three the storey below stays open on top, so lifting a floor shows the rooms below. Top: the slab stays with the storey below as its ceiling."),
-    opt("slivers", "--slivers", "M", "Bodies that hang below a slab (beam drops, soffits) and end up in the piece under the cut, touching only the cut plane: printed upright they start in mid-air. Attach (default): moved to the piece above, or dropped when that piece would no longer fit the bed. Drop: removed. Keep: left loose. A warning says when there are any."),
+    opt("slivers", "--slivers", "M", "Bodies that hang below a slab (beam drops, soffits) and end up in the piece under the cut, touching only the cut plane: printed upright they start in mid-air. Drop (default): removed, so every piece keeps a flat floor. Attach: moved to the piece above (or dropped when that piece would no longer fit the bed); it hangs under that piece's floor, which then needs supports. Keep: left loose. A warning says when there are any."),
+    opt("flatten", "--flatten", "M", "Flatten under slabs, for models remeshed or subdivided in a sculpting program, whose slab undersides are wavy and whose edges carry small lips: with split by floor, everything up to this depth (real metres) under each slab's underside is snapped up onto it, so shallow downstands, lintels and edge beams join a flat slab and no thin bar is left across the top of the storey below. Deeper beams stay. 0 (default): off. Try 0.2."),
     opt("plan_angle", "--plan-angle", "A", "Turns the model about the vertical axis before cutting, so cuts and the bed follow the building's own walls. Auto (default, empty): main wall direction, kept only if it does not need more pieces. Off or 0: off. A number: degrees counterclockwise. Floors and walls always stay level."),
     switch("no_rotate", "--no-rotate", true, "By default the model also turns 90 degrees in plan when that needs fewer pieces; this keeps it as it is.", ""),
     opt("max_pieces", "--max-pieces", "N", "Refuse a run that needs more pieces than this (default 5000, 0 = no limit); a dry run still reports the count."),
@@ -289,6 +294,7 @@ impl Opts {
             "margin" => self.margin = num(key, v)?,
             "threshold" => self.threshold = num(key, v)? as f32,
             "min_feature" => self.min_feature = num(key, v)?,
+            "flatten" => self.flatten = num(key, v)?.max(0.0),
             "keep_interior" => self.keep_interior = boolean(key, v)?,
             "no_rotate" => self.no_rotate = boolean(key, v)?,
             "dry_run" => self.dry_run = boolean(key, v)?,

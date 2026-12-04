@@ -340,7 +340,7 @@ fn brim_warning_when_tight() {
 }
 
 /// A beam hanging under a slab, not touching the walls, ends up under the floor cut in
-/// the storey below: attached to the piece above by default, or dropped, or kept.
+/// the storey below: dropped by default, or attached to the piece above, or kept.
 #[test]
 fn floating_slivers() {
     use r2p_core::sliver::SliverMode;
@@ -386,10 +386,15 @@ fn floating_slivers() {
     assert_eq!(drop["slivers"]["dropped"], 1);
     assert_eq!(drop["parts"][1]["size"], keep["parts"][1]["size"]);
     // a bed 32 mm high: 30 mm storeys fit, the piece above with the beam would not: dropped
-    let o = Opts { scale: 100.0, floors: 1, keep_interior: true, bed: [256.0, 256.0, 32.0], floor_cut: r2p_core::split::FloorCut::Under, exploded: false, threemf: false, ..Default::default() };
+    let o = Opts { scale: 100.0, floors: 1, keep_interior: true, bed: [256.0, 256.0, 32.0], slivers: SliverMode::Attach, floor_cut: r2p_core::split::FloorCut::Under, exploded: false, threemf: false, ..Default::default() };
     let low = pipeline::run(build(), "block.stl", &o, &mut Mem::default(), &mut |_| {}).unwrap();
     assert_eq!(low["slivers"]["attached"], 0, "{}", low["slivers"]);
     assert_eq!(low["slivers"]["dropped"], 1);
+    // flatten 0.5 m: the 0.4 m beam goes up into the slab, no sliver is left
+    let o = Opts { scale: 100.0, floors: 1, keep_interior: true, flatten: 0.5, floor_cut: r2p_core::split::FloorCut::Under, exploded: false, threemf: false, ..Default::default() };
+    let flat = pipeline::run(build(), "block.stl", &o, &mut Mem::default(), &mut |_| {}).unwrap();
+    assert!(flat["flatten"]["vertices_moved"].as_u64().unwrap() >= 4, "{}", flat["flatten"]);
+    assert!(flat["slivers"].is_null(), "{}", flat["slivers"]);
 }
 
 /// Floor cuts on a frame (slabs with beams under them, columns between): under the slab,
