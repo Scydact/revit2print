@@ -28,6 +28,8 @@ struct MemSink {
     /// keep the cleaned model for the 3D preview (positions xyz, triangle indices)
     want_model: bool,
     model: Option<(Vec<f32>, Vec<u32>)>,
+    /// meshes for the 3D view only (plate labels), never output files
+    views: Vec<(String, Vec<u8>)>,
 }
 impl Sink for MemSink {
     fn put(&mut self, path: &str, data: Vec<u8>) -> Result<(), String> {
@@ -42,6 +44,9 @@ impl Sink for MemSink {
         if self.want_model {
             self.model = Some((pv.iter().flat_map(|p| p.map(|x| x as f32)).collect(), f.iter().flatten().copied().collect()));
         }
+    }
+    fn view(&mut self, path: &str, data: Vec<u8>) {
+        self.views.push((path.to_string(), data));
     }
     fn cancelled(&self) -> bool {
         self.cancel.as_ref().is_some_and(|f| f.call0(&JsValue::NULL).map(|v| v.is_truthy()).unwrap_or(false))
@@ -141,6 +146,16 @@ impl Session {
         let r = left.write(&mut self.out, &mut lg);
         self.out.on_put = None;
         Ok(r.map_err(|e| JsError::new(&e))?.to_string())
+    }
+
+    /// The 3D-view meshes of the last run (plates/plate_NN_labels.stl), as JSON [path, bytes].
+    pub fn views(&self) -> String {
+        serde_json::to_string(&self.out.views.iter().map(|(p, d)| (p.clone(), d.len())).collect::<Vec<_>>()).unwrap()
+    }
+
+    /// One 3D-view mesh by path, empty if missing.
+    pub fn view(&self, path: &str) -> Vec<u8> {
+        self.out.views.iter().find(|(p, _)| p == path).map(|(_, d)| d.clone()).unwrap_or_default()
     }
 
     /// The cleaned model of the last run (with `want_model`): xyz per vertex, model mm.

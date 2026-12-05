@@ -33,6 +33,9 @@ pub trait Sink {
     /// The cleaned model at print size, as cut (model mm), with the preview image: for a
     /// 3D preview. Ignored by default.
     fn model(&mut self, _pv: &[[f64; 3]], _f: &[[u32; 3]]) {}
+    /// Extra meshes for a 3D view only, never output files (plates/plate_NN_labels.stl: the
+    /// plate labels where the 3MF puts them). Ignored by default.
+    fn view(&mut self, _path: &str, _data: Vec<u8>) {}
 }
 
 /// The error of a cancelled run.

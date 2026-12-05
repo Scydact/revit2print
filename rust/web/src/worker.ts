@@ -39,6 +39,8 @@ type Session = {
   zip(root: string): Uint8Array;
   file(p: string): Uint8Array;
   files(): string;
+  views(): string;
+  view(p: string): Uint8Array;
   free(): void;
 };
 
@@ -185,6 +187,8 @@ scope.onmessage = async (ev: MessageEvent) => {
     for (const [k] of JSON.parse(s.files()) as [string, number][]) {
       if (/^(parts|plates)\/.*\.stl$/.test(k)) { const b = s.file(k); meshes[k] = b; transfer.push(b.buffer); }
     }
+    // the plate labels, for the view only
+    for (const [k] of JSON.parse(s.views()) as [string, number][]) { const b = s.view(k); meshes[k] = b; transfer.push(b.buffer); }
     out.meshes = meshes;
     post({ stage: out }, transfer);
     // the files, reported one by one

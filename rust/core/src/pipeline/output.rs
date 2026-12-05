@@ -158,6 +158,19 @@ pub(super) fn write_plates(layout: Layout, parts: &mut [Part], piece_tris: &[Vec
             edge.push((pi + 1, e));
         }
         sink.put(&format!("plates/plate_{:02}.stl", pi + 1), stl_bytes(&tris))?;
+        // the plate labels for a 3D view, placed as in the 3MF (turned with their piece)
+        let mut lt: Vec<Tri> = vec![];
+        for pc in pl {
+            if let (((_, _), Some((lx, ly))), Some(lb)) = (place(l, o, origin, pc), &l.labels[pc.piece]) {
+                lt.extend(lb.tris.iter().map(|t| t.map(|v| {
+                    let q = if pc.rot { [v[1] as f64, lb.size[0] - v[0] as f64] } else { [v[0] as f64, v[1] as f64] };
+                    [(q[0] + lx + sh[0]) as f32, (q[1] + ly + sh[1]) as f32, v[2]]
+                })));
+            }
+        }
+        if !lt.is_empty() {
+            sink.view(&format!("plates/plate_{:02}_labels.stl", pi + 1), stl_bytes(&lt));
+        }
         for pc in pl {
             parts[pc.piece].plate = pi + 1;
         }

@@ -144,7 +144,10 @@ export class Viewer {
   private shadowSun = new THREE.DirectionalLight(0xffffff, 1.6);
   private ground = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.28 }));
   private groups = { original: new THREE.Group(), model: new THREE.Group(), exploded: new THREE.Group(), plates: new THREE.Group() };
-  private pieces: { mesh: THREE.Mesh; offset: THREE.Vector3; centre: THREE.Vector3; label: HTMLSpanElement }[] = [];
+  private pieces: { mesh: THREE.Mesh; offset: THREE.Vector3; centre: THREE.Vector3; label: HTMLSpanElement; plate: number }[] = [];
+  /// the right-click menu on a piece (show it in the other view)
+  private menuEl!: HTMLDivElement;
+  private flashId = 0;
   private plateGroups: THREE.Group[] = [];
   private plateLabels: { el: HTMLSpanElement; at: THREE.Vector3 }[] = [];
   private tipEl!: HTMLDivElement;
@@ -206,13 +209,23 @@ export class Viewer {
     this.tipEl.className = "v3tip";
     this.tipEl.hidden = true;
     host.appendChild(this.tipEl);
+    this.menuEl = document.createElement("div");
+    this.menuEl.className = "v3menu";
+    this.menuEl.hidden = true;
+    host.appendChild(this.menuEl);
+    const closeMenu = (e: Event) => { if (!this.menuEl.hidden && !this.menuEl.contains(e.target as Node)) this.menuEl.hidden = true; };
+    addEventListener("pointerdown", closeMenu, true);
+    addEventListener("keydown", (e: KeyboardEvent) => { if (e.key === "Escape") this.menuEl.hidden = true; });
     let down: [number, number] | null = null, hoverT = 0;
     const el = r.domElement;
+    el.addEventListener("wheel", () => { this.menuEl.hidden = true; }, { passive: true });
     el.addEventListener("pointerdown", (e) => { down = [e.clientX, e.clientY]; });
     el.addEventListener("pointerup", (e) => {
       if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) { down = null; return; }
       down = null;
       const hit = this.pick(e.clientX, e.clientY);
+      // a right click (not a pan) on a piece: show it in the other view
+      if (e.button === 2) { if (hit?.name) this.openMenu(hit.name, e); return; }
       if (hit?.plate) this.setPlate(hit.plate);
       this.selected = hit && this.shown() === "exploded" ? this.pieces.find((q) => q.label.textContent === hit.name)?.mesh ?? null : null;
       this.fadePlates();
@@ -235,6 +248,60 @@ export class Viewer {
     addEventListener("r2p-theme", bg);
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(host);
+  }
+
+  /// the menu for a right-clicked piece (short name, as labelled)
+  private openMenu(name: string, e: PointerEvent) {
+    const m = this.shown(), p = this.pieces.find((q) => q.label.textContent === name);
+    if (!p) return;
+    this.tipEl.hidden = true;
+    const b = document.createElement("button");
+    b.textContent = m === "plates" ? "Show in exploded view" : `Show on its plate (${p.plate})`;
+    b.onclick = () => { this.menuEl.hidden = true; if (m === "plates") this.showExploded(name); else this.showOnPlate(name); };
+    const t = document.createElement("div");
+    t.className = "title";
+    t.textContent = m === "plates" ? `${name}, plate ${p.plate}` : name;
+    this.menuEl.replaceChildren(t, b);
+    this.menuEl.hidden = false;
+    const r = this.host.getBoundingClientRect();
+    const x = Math.min(e.clientX - r.left, r.width - this.menuEl.offsetWidth - 8), y = Math.min(e.clientY - r.top, r.height - this.menuEl.offsetHeight - 8);
+    this.menuEl.style.transform = `translate(${x}px, ${y}px)`;
+  }
+
+  /// the exploded view, the piece selected (as if clicked) and in the middle, blinking
+  showExploded(name: string) {
+    const p = this.pieces.find((q) => q.label.textContent === name);
+    if (!p || !this.has.exploded) return;
+    this.setMode("exploded");
+    this.selected = p.mesh;
+    this.fadePlates();
+    this.slideTo(p.mesh);
+    this.flash([p.mesh.material as THREE.Material]);
+  }
+
+  /// its plate in focus, in the plates view, the piece blinking on it
+  showOnPlate(name: string) {
+    const p = this.pieces.find((q) => q.label.textContent === name);
+    if (!p || !this.has.plates || !p.plate) return;
+    this.setMode("plates");
+    this.setPlate(p.plate);
+    const mesh = this.plateGroups[p.plate - 1]?.children.find((o) => (o as THREE.Mesh).userData.ranges) as THREE.Mesh | undefined;
+    const r = (mesh?.userData.ranges as { name: string; mat: number }[] | undefined)?.find((q) => q.name === name);
+    if (mesh && r) this.flash([(mesh.material as THREE.Material[])[r.mat]]);
+  }
+
+  /// a few pulses of the accent colour on the given materials, so the piece is found at once
+  private flash(mats: THREE.Material[]) {
+    const id = ++this.flashId, t0 = performance.now(), acc = new THREE.Color(0x2f6fdb);
+    const set = (k: number) => { for (const m of mats) (m as THREE.MeshLambertMaterial).emissive?.copy(acc).multiplyScalar(k); };
+    const step = () => {
+      const u = (performance.now() - t0) / 1600;
+      if (id !== this.flashId || u >= 1) { set(0); this.render(); return; }
+      set(0.8 * Math.max(0, Math.sin(u * 3 * Math.PI)));
+      this.render();
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
   }
 
   /// a warning shown at once next to its marker (in place of a slow, small native title)
@@ -354,7 +421,7 @@ export class Viewer {
       const label = document.createElement("span");
       label.textContent = p.name.split("_")[0];
       if (parts.length <= MAX_LABELS) this.labelsEl.appendChild(label);
-      this.pieces.push({ mesh, offset: new THREE.Vector3(p.cell[0] * gap, p.cell[1] * gap, p.cell[2] * zgap), centre: c, label });
+      this.pieces.push({ mesh, offset: new THREE.Vector3(p.cell[0] * gap, p.cell[1] * gap, p.cell[2] * zgap), centre: c, label, plate: p.plate });
     });
     // plates: the plate STL as printed on the usable bed
     const bed = rep.bed_mm || [256, 256, 256], org = rep.bed_origin_mm || [0, 0];
@@ -369,17 +436,20 @@ export class Viewer {
         const g = stl(b);
         const mats: THREE.Material[] = [];
         // which triangles are which piece (for its name under the pointer)
-        const ranges: { start: number; count: number; name: string }[] = [];
+        const ranges: { start: number; count: number; name: string; mat: number }[] = [];
         parts.forEach((p, i) => {
           if (p.plate !== k || !p.plate_tris || !p.plate_tris[1]) return;
+          ranges.push({ start: p.plate_tris[0], count: p.plate_tris[1], name: p.name.split("_")[0], mat: mats.length });
           g.addGroup(3 * p.plate_tris[0], 3 * p.plate_tris[1], mats.length);
           mats.push(this.material(COLOURS[i % COLOURS.length], false));
-          ranges.push({ start: p.plate_tris[0], count: p.plate_tris[1], name: p.name.split("_")[0] });
         });
         const mesh = new THREE.Mesh(g, mats.length ? mats : this.material(COLOURS[(k - 1) % COLOURS.length], false));
         mesh.userData.ranges = ranges;
         grp.add(mesh);
       }
+      // the plate labels (Label pieces on the plate): one layer of text, where the 3MF has it
+      const lb = meshes[`plates/plate_${String(k).padStart(2, "0")}_labels.stl`];
+      if (lb) grp.add(new THREE.Mesh(stl(lb), this.material(isDark() ? [235, 235, 230] : [40, 40, 40], false)));
       // usable bed outline and a light floor
       const floor = new THREE.Mesh(new THREE.PlaneGeometry(bed[0], bed[1]), new THREE.MeshBasicMaterial({ color: 0x9a9a96, transparent: true, opacity: 0.25, side: THREE.DoubleSide }));
       floor.position.set(org[0] + bed[0] / 2, org[1] + bed[1] / 2, -0.05);
