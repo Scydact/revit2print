@@ -119,6 +119,8 @@ function Navigator({ v }: { v: Viewer }) {
     return () => { v.onCamera = () => {}; };
   }, [v]);
   const o = v.state.v, st = v.state.style;
+  // the cube (and its axes) mounted again: turn it to the camera now, not at the next move
+  useEffect(() => { v.render(); }, [o.cube]);
   const items: [string, boolean, () => void][] = [
     ["3D navigator", o.cube, () => v.setOpt("cube", !o.cube)],
     ["Zoom button", o.zoom, () => v.setOpt("zoom", !o.zoom)],
