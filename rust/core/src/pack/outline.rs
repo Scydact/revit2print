@@ -45,9 +45,11 @@ pub fn shadow(tris: &[Tri]) -> (usize, usize, Vec<Vec<u64>>) {
     let mut rows = vec![vec![0u64; words]; h];
     for t in tris {
         let p: Vec<[f64; 2]> = t.iter().map(|v| [v[0] as f64 / CELL, v[1] as f64 / CELL]).collect();
-        let x0 = p.iter().map(|q| q[0]).fold(f64::MAX, f64::min).floor().max(0.0) as usize;
+        // clamped to the bitmap on both ends: a triangle on the far edge, within the float
+        // noise allowed above, starts in the last cell, not past it
+        let x0 = (p.iter().map(|q| q[0]).fold(f64::MAX, f64::min).floor().max(0.0) as usize).min(w - 1);
         let x1 = (p.iter().map(|q| q[0]).fold(f64::MIN, f64::max).ceil() as usize).min(w - 1);
-        let y0 = p.iter().map(|q| q[1]).fold(f64::MAX, f64::min).floor().max(0.0) as usize;
+        let y0 = (p.iter().map(|q| q[1]).fold(f64::MAX, f64::min).floor().max(0.0) as usize).min(h - 1);
         let y1 = (p.iter().map(|q| q[1]).fold(f64::MIN, f64::max).ceil() as usize).min(h - 1);
         let a2 = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[2][0] - p[0][0]) * (p[1][1] - p[0][1]);
         let thin = x1 - x0 <= 1 || y1 - y0 <= 1;
@@ -218,6 +220,17 @@ mod tests {
         assert!(s1.0 <= 12 && s1.1 >= 30, "{} x {}", s1.0, s1.1);
         let s2 = shadow(&quarter(&t, 2));
         assert!(s2.0 >= 30 && s2.1 <= 12);
+    }
+
+    #[test]
+    fn triangle_on_the_far_edge() {
+        // a sliver at x = 2.0005: inside the float noise, so the shadow is 2 cells wide and
+        // the sliver lands in the last one (it used to start past it: overflow in debug)
+        let mut t = rect(0.0, 0.0, 2.0, 2.0);
+        t.push([[2.0005, 0.0, 0.0], [2.0005, 2.0005, 0.0], [2.0, 1.0, 0.0]]);
+        let (w, h, rows) = shadow(&t);
+        assert_eq!((w, h), (2, 2));
+        assert!(rows.iter().all(|r| r[0] == 0b11));
     }
 
     #[test]

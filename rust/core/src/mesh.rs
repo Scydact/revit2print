@@ -491,6 +491,10 @@ pub fn thin_elements(m: &Mesh, starts: &[u32], scale: f64, min_feature: f64) -> 
         .collect()
 }
 
+/// Triangles the 3D view is sent at most (larger meshes go through `display_mesh`): millions
+/// more freeze the page while it builds the view (Tested: Scale only of the reference model).
+pub const VIEW_MAX_TRIS: usize = 2_000_000;
+
 /// A mesh for display only, with at most about `max_tris` triangles: vertices snapped to a
 /// grid (vertex clustering) when there are more, triangles that collapse dropped. Returns
 /// (xyz per vertex, three indices per triangle). Tested: the reference model, 12.4M
