@@ -1,7 +1,6 @@
 // The Files tab: the print files of the last run, as one ZIP, a ZIP per kind (plates as 3MF
 // or STL, parts, images...) or file by file. ZIPs are packed in the page when asked for.
-import { runResult, mb } from "../engine";
-import { zipBlob, save } from "../zip";
+import { runResult, mb, outputs, saveOutputs } from "../engine";
 import { Empty } from "./Empty";
 import { opts, sameOutput } from "../settings";
 
@@ -31,19 +30,15 @@ const GROUPS: Group[] = [
   { key: "model", title: "Model and report", about: "The model at print size (clean_full.stl, cleaned; scaled.stl, scale only) and report.json (every figure of the run).", match: (p) => p === "clean_full.stl" || p === "scaled.stl" || p === "report.json" },
 ];
 
-const all = () => {
-  const r = runResult.value;
-  return r?.done && r.r.fileData ? Object.entries(r.r.fileData).sort((a, b) => a[0].localeCompare(b[0])) : [];
-};
-const sizeOf = (fs: [string, Uint8Array][]) => fs.reduce((a, f) => a + f[1].length, 0);
-const mime = (p: string) => (p.endsWith(".png") ? "image/png" : p.endsWith(".json") ? "application/json" : p.endsWith(".3mf") ? "model/3mf" : "model/stl");
-const saveFile = (p: string, d: Uint8Array) => save(new Blob([d as BlobPart], { type: mime(p) }), p.split("/").pop()!);
+const all = () => outputs.value;
+const sizeOf = (fs: [string, number][]) => fs.reduce((a, f) => a + f[1], 0);
+const saveFile = (p: string) => saveOutputs([p]);
 
 /// Everything, under one folder named after the model, scale and printer (as the CLI writes it).
 export function saveAll() {
   const r = runResult.value;
   if (!r) return;
-  save(zipBlob(all().map(([p, d]) => [`${r.root}/${p}`, d])), `${r.root}.zip`);
+  saveOutputs(all().map(([p]) => p), `${r.root}.zip`, r.root);
 }
 
 /// The button in the top bar.
@@ -87,12 +82,12 @@ export function Files() {
               <Icon k={g.key} />
               <div><b>{g.title}</b><small>{fs.length} file{fs.length > 1 ? "s" : ""}, {mb(sizeOf(fs))}. {g.about}</small></div>
               {fs.length === 1
-                ? <button onClick={(e) => { e.preventDefault(); saveFile(fs[0][0], fs[0][1]); }}>Download</button>
-                : <button onClick={(e) => { e.preventDefault(); save(zipBlob(fs), `${r.root}_${g.key}.zip`); }}>Download ZIP</button>}
+                ? <button onClick={(e) => { e.preventDefault(); saveFile(fs[0][0]); }}>Download</button>
+                : <button onClick={(e) => { e.preventDefault(); saveOutputs(fs.map(([p]) => p), `${r.root}_${g.key}.zip`); }}>Download ZIP</button>}
             </summary>
             <table><tbody>
-              {fs.map(([p, d]) => (
-                <tr><td>{p}</td><td class="num">{mb(d.length)}</td><td class="num"><a href="#" onClick={(e) => { e.preventDefault(); saveFile(p, d); }}>download</a></td></tr>
+              {fs.map(([p, n]) => (
+                <tr><td>{p}</td><td class="num">{mb(n)}</td><td class="num"><a href="#" onClick={(e) => { e.preventDefault(); saveFile(p); }}>download</a></td></tr>
               ))}
             </tbody></table>
           </details>

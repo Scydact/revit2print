@@ -1,0 +1,25 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "revit2print",
+  "version": "0.1.0",
+  "identifier": "io.github.scydact.revit2print",
+  "build": {
+    "frontendDist": "../web/dist",
+    "devUrl": "http://127.0.0.1:8766",
+    "beforeDevCommand": "npm --prefix web run dev",
+    "beforeBuildCommand": "npm --prefix web run build"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{ "title": "revit2print", "width": 1440, "height": 920, "minWidth": 900, "minHeight": 600, "dragDropEnabled": true }],
+    "security": { "csp": null }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis", "msi", "appimage", "deb"],
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.png", "icons/icon.ico"],
+    "category": "Utility",
+    "shortDescription": "Revit STL exports to bed-sized 3D print parts",
+    "licenseFile": "../../LICENSE"
+  }
+}

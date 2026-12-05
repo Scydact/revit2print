@@ -1,7 +1,8 @@
 // Shapes shared by the page, the worker and the 3D view.
 
 /// An STL to load: a picked file, or a URL (automated tests: ?url=/ref.stl).
-export type Src = { file?: File; url?: string };
+/// In the desktop app, a path on this computer.
+export type Src = { file?: File; url?: string; path?: string };
 
 /// A mesh as flat arrays: xyz per vertex, three vertex indices per triangle.
 export type RawMesh = { pos: Float32Array; idx: Uint32Array };

@@ -4,9 +4,11 @@ import "./theme";
 import { App } from "./App";
 import { loadPrinters } from "./settings";
 import { pickFile } from "./engine";
+import { installNative } from "./native";
 
 render(<App />, document.getElementById("app")!);
 loadPrinters();
+installNative((path) => pickFile({ path }));
 // automated tests: ?url=/ref.stl loads that model
 const q = new URLSearchParams(location.search);
 if (q.get("url")) pickFile({ url: q.get("url")! });

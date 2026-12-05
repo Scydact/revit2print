@@ -4,6 +4,8 @@
 import { signal, computed, batch } from "@preact/signals";
 import type { Src, ModelInfo, RawMesh, RunResult } from "./types";
 import { form, toOpts, scaleTouched, bedSize, type Opts } from "./settings";
+import { isNative, NativeWorker, nativeCancel, saveOutputsNative } from "./native";
+import { zipBlob, save } from "./zip";
 
 export type Phase = "idle" | "loading" | "checking" | "running";
 
@@ -95,17 +97,18 @@ const startPoll = () => { if (counters && !pollId) pollId = requestAnimationFram
 
 // ---- the worker
 const q = new URLSearchParams(location.search);
-const cancelFlag = self.crossOriginIsolated && typeof SharedArrayBuffer !== "undefined" ? new Int32Array(new SharedArrayBuffer(4)) : null;
-let worker: Worker | null = null;
+// (the desktop app stops through a command: its flag is only for the page's bookkeeping)
+const cancelFlag = isNative ? new Int32Array(1) : self.crossOriginIsolated && typeof SharedArrayBuffer !== "undefined" ? new Int32Array(new SharedArrayBuffer(4)) : null;
+let worker: Worker | NativeWorker | null = null;
 let queued: (() => void) | null = null;
 let current: { kind: "load" | "check" | "run"; onMsg: (d: any) => void; finish: (err?: string) => void } | null = null;
 
 function getWorker() {
   if (worker) return worker;
-  worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
-  worker.onerror = (e) => { e.preventDefault(); current?.finish(`worker crashed: ${e.message || "out of memory?"}`); };
+  worker = isNative ? new NativeWorker() : new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
+  worker.onerror = (e: ErrorEvent) => { e.preventDefault(); current?.finish(`worker crashed: ${e.message || "out of memory?"}`); };
   worker.onmessageerror = () => current?.finish("worker sent an unreadable message");
-  worker.onmessage = (e) => {
+  worker.onmessage = (e: { data: any }) => {
     const d = e.data;
     if (d.ready) {
       workerMode.value = d.ready.mode;
@@ -123,8 +126,8 @@ function killWorker() {
 }
 
 export const log = (s: string) => { logLines.value = [...logLines.value, s]; };
-const nameOf = (s: Src) => (s.file ? s.file.name : s.url!.split("/").pop() || "model.stl");
-const keyOf = (s: Src) => (s.file ? `file:${s.file.name}:${s.file.size}:${s.file.lastModified}` : `url:${s.url}`);
+const nameOf = (s: Src) => (s.file ? s.file.name : (s.path ?? s.url!).split(/[\\/]/).pop() || "model.stl");
+const keyOf = (s: Src) => (s.file ? `file:${s.file.name}:${s.file.size}:${s.file.lastModified}` : s.path ? `path:${s.path}` : `url:${s.url}`);
 let loadedKey = "", loadedUnits = "", loadedFrom = "";
 export const busy = computed(() => phase.value !== "idle");
 
@@ -140,7 +143,7 @@ function whenFree(fn: () => void) {
 export function cancel(keepQueue = false) {
   if (!keepQueue) queued = null;
   if (!current) return;
-  if (cancelFlag) { Atomics.store(cancelFlag, 0, 1); stepNote.value = "stopping..."; }
+  if (cancelFlag) { Atomics.store(cancelFlag, 0, 1); if (isNative) nativeCancel(); stepNote.value = "stopping..."; }
   else { const c = current; killWorker(); loadedKey = ""; c.finish("cancelled"); }
 }
 
@@ -222,7 +225,7 @@ function load(s: Src, then?: () => void) {
         // a scale model keeps its own scale until the user sets one
         if (i.from_scale && !scaleTouched.value) form.value = { ...form.value, scale: String(i.from_scale) };
         view.value = { raw: { mesh: d.loaded.raw, info: i, name: nameOf(s) } };
-        log(`loaded in ${d.loaded.total.toFixed(1)} s (${d.loaded.mode}, wasm memory ${d.loaded.memMB} MB): ${i.triangles.toLocaleString()} triangles, ${i.elements} elements, units ${i.unit} (${i.why})`);
+        log(`loaded in ${d.loaded.total.toFixed(1)} s (${d.loaded.mode}${d.loaded.memMB ? `, wasm memory ${d.loaded.memMB} MB` : ""}): ${i.triangles.toLocaleString()} triangles, ${i.elements} elements, units ${i.unit} (${i.why})`);
       });
       finish();
       then?.();
@@ -262,7 +265,7 @@ export function check() {
       if (d.done) {
         const r: RunResult = d.done;
         batch(() => { showPreview(r); showModel(r); checkResult.value = { r, opts: o }; });
-        log(`total ${r.total.toFixed(1)} s (${r.mode}, wasm memory ${r.memMB} MB)`);
+        log(`total ${r.total.toFixed(1)} s (${r.mode}${r.memMB ? `, wasm memory ${r.memMB} MB` : ""})`);
         finish();
       }
     });
@@ -308,7 +311,7 @@ export function run() {
           runResult.value = { r: { ...r, meshes: prev?.r.meshes, model: undefined }, opts: o, root: used, images, imageNames, done: true };
           steps.value = steps.value.map((x) => x.key === "files" ? { ...x, detail: `${filesN} files, ${mb(filesB)}` } : x);
         });
-        log(`total ${r.total.toFixed(1)} s (${r.mode}, wasm memory ${r.memMB} MB)`);
+        log(`total ${r.total.toFixed(1)} s (${r.mode}${r.memMB ? `, wasm memory ${r.memMB} MB` : ""})`);
         finish();
       }
     });
@@ -335,7 +338,7 @@ export function scaleOnly() {
           view.value = { ...view.value, pieces: undefined };
           steps.value = steps.value.map((x) => x.key === "files" ? { ...x, detail: `${(r.files || []).length} files` } : x);
         });
-        log(`total ${r.total.toFixed(1)} s (${r.mode}, wasm memory ${r.memMB} MB)`);
+        log(`total ${r.total.toFixed(1)} s (${r.mode}${r.memMB ? `, wasm memory ${r.memMB} MB` : ""})`);
         finish();
       }
     });
@@ -367,3 +370,22 @@ export const estimate = computed(() => {
 });
 
 export const sourceName = computed(() => (src.value ? nameOf(src.value) : null));
+
+// ---- output files of the last run
+
+/// [path, bytes] of every output file of the last finished run, by path.
+export const outputs = computed<[string, number][]>(() => {
+  const r = runResult.value;
+  return r?.done && r.r.files ? [...r.r.files].sort((a, b) => a[0].localeCompare(b[0])) : [];
+});
+
+const mime = (p: string) => (p.endsWith(".png") ? "image/png" : p.endsWith(".json") ? "application/json" : p.endsWith(".3mf") ? "model/3mf" : p.endsWith(".zip") ? "application/zip" : "model/stl");
+
+/// Saves output files: one file as itself, several (or `zipName` given) as a ZIP with every
+/// path under `prefix`. In the desktop app the app writes them (they never pass the page).
+export function saveOutputs(paths: string[], zipName?: string, prefix = "") {
+  if (isNative) { saveOutputsNative(paths, zipName, prefix); return; }
+  const fd = runResult.value?.r.fileData || {};
+  if (!zipName && paths.length === 1) { const p = paths[0]; save(new Blob([fd[p] as BlobPart], { type: mime(p) }), p.split("/").pop()!); return; }
+  save(zipBlob(paths.map((p) => [prefix ? `${prefix}/${p}` : p, fd[p]])), zipName || "files.zip");
+}
