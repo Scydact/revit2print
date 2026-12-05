@@ -581,9 +581,19 @@ export class Viewer {
     if (box.isEmpty()) return;
     const size = box.getSize(new THREE.Vector3()), big = Math.max(size.x, size.y, size.z);
     if (this.state.v.axes) {
-      const a = new THREE.AxesHelper(0.35 * big);
+      const L = 0.35 * big, a = new THREE.AxesHelper(L);
       a.position.set(box.min.x, box.min.y, box.min.z);
       this.helpers.add(a);
+      // the letters at the ends
+      ([["X", [1, 0, 0], "#e5484d"], ["Y", [0, 1, 0], "#3fb950"], ["Z", [0, 0, 1], "#3b82f6"]] as const).forEach(([t, d, col]) => {
+        const cv = document.createElement("canvas"); cv.width = cv.height = 64;
+        const x = cv.getContext("2d")!; x.font = "bold 48px system-ui, sans-serif"; x.fillStyle = col; x.textAlign = "center"; x.textBaseline = "middle"; x.fillText(t, 32, 34);
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), depthTest: false }));
+        sp.scale.setScalar(0.06 * big);
+        sp.position.set(box.min.x + d[0] * L * 1.08, box.min.y + d[1] * L * 1.08, box.min.z + d[2] * L * 1.08);
+        sp.renderOrder = 11;
+        this.helpers.add(sp);
+      });
     }
     if (this.state.v.grid) {
       // an endless grid (10 mm, 50 mm lines darker) under what is shown; on the beds' level in

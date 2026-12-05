@@ -87,12 +87,14 @@ const FACES: [string, number[], number[]][] = [
   ["Back", [0, 1, 0], [0, 0, 1]], ["Right", [1, 0, 0], [0, 0, 1]], ["Left", [-1, 0, 0], [0, 0, 1]],
 ];
 const cross = (a: number[], b: number[]) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const H = 34; // half the cube, px
+const H = 42; // half the cube, px
+// the axes drawn from the cube's front-left-bottom corner: [label, direction, colour]
+const AXES: [string, number[], string][] = [["X", [1, 0, 0], "#e5484d"], ["Y", [0, 1, 0], "#3fb950"], ["Z", [0, 0, 1], "#3b82f6"]];
 
 /// The view cube (it turns with the camera; a face shows that view), and the isometric, view
 /// menu and fit buttons, as in OrcaSlicer.
 function Navigator({ v }: { v: Viewer }) {
-  const cube = useRef<HTMLDivElement>(null);
+  const cube = useRef<HTMLDivElement>(null), axes = useRef<SVGSVGElement>(null);
   const [menu, setMenu] = useState(false);
   // the menu shows each option's state: drawn again after every toggle
   const [, redraw] = useState(0);
@@ -102,6 +104,16 @@ function Navigator({ v }: { v: Viewer }) {
       // world -> screen: the camera's rotation, then y down (CSS)
       const m = [e[0], -e[1], e[2], 0, e[4], -e[5], e[6], 0, e[8], -e[9], e[10], 0, 0, 0, 0, 1];
       if (cube.current) cube.current.style.transform = `matrix3d(${m.join(",")})`;
+      // the axes: the corner and each axis end projected the same way (x right, y down)
+      const P = (p: number[]) => [64 + m[0] * p[0] + m[4] * p[1] + m[8] * p[2], 64 + m[1] * p[0] + m[5] * p[1] + m[9] * p[2]];
+      const c = [-H, -H, -H], o = P(c);
+      const svg = axes.current;
+      if (svg) AXES.forEach(([, d], k) => {
+        const e = P(c.map((x, i) => x + d[i] * (2 * H + 22)));
+        const ln = svg.children[2 * k] as SVGLineElement, tx = svg.children[2 * k + 1] as SVGTextElement;
+        ln.setAttribute("x1", String(o[0])); ln.setAttribute("y1", String(o[1])); ln.setAttribute("x2", String(e[0])); ln.setAttribute("y2", String(e[1]));
+        tx.setAttribute("x", String(e[0] + (e[0] - o[0]) * 0.12)); tx.setAttribute("y", String(e[1] + (e[1] - o[1]) * 0.12 + 4));
+      });
     };
     v.render();
     return () => { v.onCamera = () => {}; };
@@ -126,6 +138,9 @@ function Navigator({ v }: { v: Viewer }) {
     <div class="v3nav">
       {o.cube && (
         <div class="cubebox" title="Click a face to look at it">
+          <svg class="cubeaxes" ref={axes} viewBox="0 0 128 128" width="128" height="128">
+            {AXES.map(([t, , col]) => <><line stroke={col} stroke-width="3" stroke-linecap="round" /><text fill={col} text-anchor="middle">{t}</text></>)}
+          </svg>
           <div class="cube" ref={cube}>
             {FACES.map(([t, n, up]) => {
               const r = cross(up, n);

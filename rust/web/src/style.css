@@ -211,8 +211,8 @@ aside .scrollable .tabs { margin-top:0; }
          background:color-mix(in srgb, var(--card) 88%, transparent); border:1px solid var(--line); border-radius:8px; font-size:13px; white-space:nowrap; }
 .v3sec input[type=number] { width:64px; }
 .v3sec input[type=range] { width:140px; }
-.v3nav { position:absolute; left:14px; bottom:14px; z-index:6; display:flex; align-items:flex-end; gap:10px; }
-.cubebox { width:96px; height:96px; perspective:none; display:flex; align-items:center; justify-content:center; }
+.v3nav { position:absolute; left:28px; bottom:18px; z-index:6; display:flex; align-items:flex-end; gap:10px; }
+.cubebox { position:relative; width:128px; height:128px; perspective:none; display:flex; align-items:center; justify-content:center; }
 .cube { position:relative; width:0; height:0; transform-style:preserve-3d; }
 .cube .face { position:absolute; left:-34px; top:-34px; width:68px; height:68px; display:flex; align-items:center; justify-content:center; font:600 12px system-ui, sans-serif;
               color:var(--fg); background:color-mix(in srgb, var(--card) 92%, transparent); border:1px solid var(--mut); box-sizing:border-box; cursor:pointer; backface-visibility:hidden; user-select:none; }
@@ -229,6 +229,10 @@ aside .scrollable .tabs { margin-top:0; }
 .guide dl.faq dt { margin-top:14px; }
 .v3labels span.platelabel .platewarn { position:static; display:inline; margin-left:6px; padding:0; border:0; background:none; color:#d98a00; font-size:15px; pointer-events:auto; cursor:help; }
 .v3tip.warn { white-space:pre-line; width:340px; font:13px/1.4 system-ui, sans-serif; padding:9px 11px; border-color:#d98a00; z-index:8; }
-.cube .face { display:grid; grid-template-columns:14px 1fr 14px; grid-template-rows:14px 1fr 14px; padding:0; }
+.cube .face { display:grid; grid-template-columns:18px 1fr 18px; grid-template-rows:18px 1fr 18px; padding:0; left:-42px; top:-42px; width:84px; height:84px;
+              align-items:stretch; justify-items:stretch; align-content:stretch; justify-content:stretch; }
 .cube .face .cell { display:flex; align-items:center; justify-content:center; cursor:pointer; }
 .cube .face .cell:hover { background:color-mix(in srgb, var(--acc) 45%, transparent); }
+.cubeaxes { position:absolute; inset:0; pointer-events:none; overflow:visible; z-index:2; }
+.cubeaxes text { font:700 13px system-ui, sans-serif; }
+.cube { z-index:1; }
