@@ -400,6 +400,12 @@ pub(super) struct Floors {
     pub mask: Vec<u64>,
     /// per element: its building (empty: one building)
     pub owner: Vec<usize>,
+    /// per building: its slabs (model mm), for splitting along them
+    pub slabs: Vec<Vec<Slab>>,
+    /// split along the slabs (`floor_shape` slabs) rather than at a plane per floor
+    pub along_slabs: bool,
+    /// model mm per real metre
+    pub mpm: f64,
 }
 
 const ALL: u64 = u64::MAX;
@@ -495,6 +501,7 @@ pub(super) fn split_buildings(fl: Floors, model: &Model, mn: &[[f64; 3]], mx: &[
     let pt = |v: u32| pv[v as usize];
     let mut all: Vec<(f64, f64, u64)> = vec![];
     let mut info = vec![];
+    let mut slabs_b = vec![];
     for i in 0..bld.len() {
         let els: Vec<usize> = (0..nk).filter(|&b| owner[b] == i).collect();
         let tris: Vec<[u32; 3]> = els.iter().flat_map(|&b| f[est[b]..est[b + 1]].iter().copied()).collect();
@@ -508,6 +515,7 @@ pub(super) fn split_buildings(fl: Floors, model: &Model, mn: &[[f64; 3]], mx: &[
             i + 1, ex.0, ex.1, ey.0, ey.1, els.len(), slabs.len(), cuts.iter().map(|z| format!("{z:.1}")).collect::<Vec<_>>().join(", ")));
         info.push(json!({"x_mm": [r1(ex.0), r1(ex.1)], "y_mm": [r1(ey.0), r1(ey.1)], "elements": els.len(), "floor_cuts_mm": cuts.iter().map(|&z| r1(z)).collect::<Vec<_>>()}));
         all.extend(cuts.iter().zip(&tops).map(|(&z, &t)| (z, t, 1u64 << i)));
+        slabs_b.push(slabs);
     }
     all.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
     // a cut at the same height in two buildings is one plane for both
@@ -519,7 +527,7 @@ pub(super) fn split_buildings(fl: Floors, model: &Model, mn: &[[f64; 3]], mx: &[
         }
     }
     rep.insert("buildings".into(), json!(info));
-    Floors { cuts: m.iter().map(|c| c.0).collect(), tops: m.iter().map(|c| c.1).collect(), mask: m.iter().map(|c| c.2).collect(), owner }
+    Floors { cuts: m.iter().map(|c| c.0).collect(), tops: m.iter().map(|c| c.1).collect(), mask: m.iter().map(|c| c.2).collect(), owner, slabs: slabs_b, along_slabs: fl.along_slabs, mpm }
 }
 
 pub(super) fn floor_levels(slabs_m: &Option<Vec<Slab>>, placed: &Placed, o: &Opts, rep: &mut Map<String, Value>, log: &mut dyn FnMut(&str)) -> Option<Floors> {
@@ -554,7 +562,7 @@ pub(super) fn floor_levels(slabs_m: &Option<Vec<Slab>>, placed: &Placed, o: &Opt
             "slabs_mm": slabs.iter().map(|s| json!({"underside": s.under.map(r1), "beams": s.beams.map(r1), "beams_better": s.beams_better, "top": r1(s.top)})).collect::<Vec<_>>(),
             "floor_cuts_mm": fc.iter().map(|&z| r1(z)).collect::<Vec<_>>()}));
         let n = fc.len();
-        Some(Floors { cuts: fc, tops, mask: vec![ALL; n], owner: vec![] })
+        Some(Floors { cuts: fc, tops, mask: vec![ALL; n], owner: vec![], slabs: vec![slabs], along_slabs: o.floor_shape == "slabs", mpm })
     } else {
         None
     };
@@ -864,6 +872,30 @@ fn z_skips(model: &Model, mn: &[[f64; 3]], mx: &[[f64; 3]], ez: &[f64], zmask: &
     let mut lift: Vec<Option<(usize, f64)>> = vec![None; nk];
     let mut out: Vec<Option<usize>> = vec![None; nk];
     let mut other = 0;
+    let Model { pv, f, est } = model;
+    // split along the slabs: each level's slab elements go up whole (`up`, by Z edge)
+    let along = fl.along_slabs;
+    let is_floor: Vec<bool> = if along {
+        let starts: Vec<u32> = est.iter().map(|&x| x as u32).collect();
+        let pt = |v: u32| pv[v as usize];
+        let mut fl_el = vec![false; nk];
+        for (bi, sl) in fl.slabs.iter().enumerate() {
+            let els: Vec<usize> = (0..nk).filter(|&e| fl.owner.get(e).is_none_or(|&o| o == bi)).collect();
+            if els.is_empty() {
+                continue;
+            }
+            let ext = |k: usize| els.iter().map(|&e| mx[e][k]).fold(f64::NEG_INFINITY, f64::max) - els.iter().map(|&e| mn[e][k]).fold(f64::INFINITY, f64::min);
+            let foot = 0.3 * ext(0) * ext(1);
+            let is = crate::split::slab_elements(&pt, f, &starts, sl, foot, fl.mpm);
+            for &e in &els {
+                fl_el[e] = is[e];
+            }
+        }
+        fl_el
+    } else {
+        vec![]
+    };
+    let mut up: Vec<Option<usize>> = vec![None; nk];
     for b in 0..nk {
         // another building's cuts pass through this element
         if let Some(&ob) = fl.owner.get(b) {
@@ -881,7 +913,16 @@ fn z_skips(model: &Model, mn: &[[f64; 3]], mx: &[[f64; 3]], ez: &[f64], zmask: &
         let (z, top) = (ez[k], fl.tops[i]);
         // the bottom of the storey it stands in: its own Z edge below this one
         let below = (0..k).rev().find(|&j| j == 0 || !skip[b].contains(&j)).map_or(0.0, |j| ez[j]);
-        let ok = mx[b][2] <= top + tol && mx[b][2] - z <= z - mn[b][2] && mx[b][2] - below <= bz;
+        if along && is_floor[b] {
+            // a slab of this floor reaching below the cut (a step, a ramp): up whole; not
+            // an element a storey deep (a remeshed model's whole floor plate and walls)
+            if (mx[b][2] - top).abs() <= 0.05 * fl.mpm + tol && mx[b][2] - mn[b][2] <= 1.0 * fl.mpm && mn[b][2] > ez[k - 1] + tol {
+                up[b] = Some(k);
+            }
+            continue;
+        }
+        // along the slabs, whatever crosses the floor is cut where it meets it
+        let ok = if along { mx[b][2] - below <= bz } else { mx[b][2] <= top + tol && mx[b][2] - z <= z - mn[b][2] && mx[b][2] - below <= bz };
         if debug {
             eprintln!("cut {z:.2} (slab top {top:.2}): element {b} z {:.2}..{:.2}, plan {:.1} x {:.1} -> {}", mn[b][2], mx[b][2],
                 mx[b][0] - mn[b][0], mx[b][1] - mn[b][1], if ok { "kept below" } else { "cut" });
@@ -898,8 +939,14 @@ fn z_skips(model: &Model, mn: &[[f64; 3]], mx: &[[f64; 3]], ez: &[f64], zmask: &
     // Each candidate gets a cut height h, from its top (kept whole) down to the floor cut:
     // what it keeps below h must not overlap anything in the piece above (another element's
     // part above its own cut). Heights only go down, so a few rounds settle it.
-    let Model { pv, f, est } = model;
     let mut h: Vec<f64> = (0..nk).map(|b| out[b].map_or(f64::NAN, |_| mx[b][2])).collect();
+    // per Z edge: the lowest slab going up whole at it (what is kept below must clear it)
+    let mut low: Vec<f64> = ez.to_vec();
+    for b in 0..nk {
+        if let Some(k) = up[b] {
+            low[k] = low[k].min(mn[b][2]);
+        }
+    }
     let cut_of = |b: usize| out[b].map(|k| ez[k]);
     // the box of an element's part between heights a and c (vertices inside, edge crossings)
     let part_box = |b: usize, a: f64, c: f64| -> Option<([f64; 3], [f64; 3])> {
@@ -925,7 +972,8 @@ fn z_skips(model: &Model, mn: &[[f64; 3]], mx: &[[f64; 3]], ez: &[f64], zmask: &
     let cands: Vec<usize> = (0..nk).filter(|&b| out[b].is_some()).collect();
     for _round in 0..6 {
         let new: Vec<f64> = cands.par_iter().map(|&b| {
-            let z = cut_of(b).unwrap();
+            let k = out[b].unwrap();
+            let z = low[k].min(cut_of(b).unwrap());
             let Some((lo, hi)) = part_box(b, z, h[b]) else { return h[b] };
             // shrunk a little: touching is fine
             let lo = [lo[0] + tol, lo[1] + tol, z + tol];
@@ -940,7 +988,7 @@ fn z_skips(model: &Model, mn: &[[f64; 3]], mx: &[[f64; 3]], ez: &[f64], zmask: &
                 }
                 // what of c goes to the piece above this cut: above its own height (a candidate
                 // at this cut), above the cut (crossing it), or all of it (above the cut)
-                let th = if out[c] == out[b] { h[c] } else { z };
+                let th = if up[c].is_some() && up[c] == out[b] { mn[c][2] - 1.0 } else if out[c] == out[b] { h[c] } else { ez[k] };
                 if mx[c][2] <= th + tol {
                     continue;
                 }
@@ -987,9 +1035,54 @@ fn z_skips(model: &Model, mn: &[[f64; 3]], mx: &[[f64; 3]], ez: &[f64], zmask: &
             break;
         }
     }
+    // a slab going up whole must not run into what stays below: walls ending inside its
+    // step, a column kept below (else it is cut at the floor as usual)
+    let ups: Vec<usize> = (0..nk).filter(|&c| up[c].is_some()).collect();
+    let bad: Vec<bool> = ups.par_iter().map(|&c| {
+        let k = up[c].unwrap();
+        let Some((lo, hi)) = part_box(c, mn[c][2], ez[k]) else { return false };
+        let lo = [lo[0] + tol, lo[1] + tol, lo[2] + tol];
+        let hi0 = [hi[0] - tol, hi[1] - tol, hi[2] - tol];
+        if lo.iter().zip(&hi0).any(|(a, b)| a >= b) {
+            return false;
+        }
+        (0..nk).any(|d| {
+            if d == c || up[d] == Some(k) || !(0..3).all(|j| mn[d][j] < hi0[j] && mx[d][j] > lo[j]) {
+                return false;
+            }
+            // what of d stays below: under its own height (a candidate at this cut), or
+            // under the cut
+            let th = if out[d] == Some(k) { h[d] } else { ez[k] };
+            let hi = [hi0[0], hi0[1], hi0[2].min(th)];
+            if hi[2] <= lo[2] {
+                return false;
+            }
+            f[est[d]..est[d + 1]].iter().any(|t| crate::geom::tri_box(t.map(|i| pv[i as usize]), lo, hi))
+        })
+    }).collect();
+    let mut stepped = 0;
+    for (&c, &b) in ups.iter().zip(&bad) {
+        if !b {
+            lift[c] = Some((up[c].unwrap(), mn[c][2] - 1.0));
+            stepped += 1;
+        }
+    }
+    if stepped > 0 {
+        log(&format!("floors: {stepped} slab element(s) reaching below their floor's cut go up whole with it"));
+        rep.insert("slabs_up_whole".into(), json!(stepped));
+    }
+    let top_of = |k: usize| fl.cuts.iter().position(|&c| (c - ez[k]).abs() < 1e-6).map_or(f64::INFINITY, |i| fl.tops[i]);
     let mut moved = 0;
     for &b in &cands {
         let k = out[b].unwrap();
+        // along the slabs, an element through the floor that never meets it (in a void) is
+        // cut at the floor as usual
+        // (or meets something only above this floor's slab: the next floor up)
+        if along && h[b] > top_of(k) + tol {
+            out[b] = None;
+            clash += 1;
+            continue;
+        }
         if h[b] >= mx[b][2] - tol {
             skip[b].push(k);
         } else if h[b] > ez[k] + tol {

@@ -187,6 +187,7 @@ export function Settings() {
             <div class="fields">
               <Sel k="floors" label="Split by floor" opt="floors" options={[["0", "off"], ["1", "every floor"], ["2", "every 2 floors"], ["3", "every 3 floors"]]} />
               <Sel k="fcut" label="Floor cut" opt="floor_cut" disabled={noFloors} options={[["beams", "under the beams"], ["auto", "auto (beams of a frame go up)"], ["under", "under each slab"], ["top", "on slab tops"]]} />
+              <Sel k="fshape" label="Floor shape" opt="floor_shape" disabled={noFloors} options={[["plane", "a level cut per floor"], ["slabs", "along the slabs"]]} />
               <Sel k="sliv" label="Floating slivers" opt="slivers" options={[["drop", "drop"], ["attach", "attach to the piece above"], ["keep", "keep, loose"]]} />
               <Num k="flat" label="Flatten under slabs (m)" opt="flatten" min="0" max="1" step="0.05" disabled={noFloors} />
               <Sel k="ground" label="Ground slab" opt="ground_slab" options={[["auto", "auto (when there is no floor)"], ["on", "always"], ["off", "never"]]} />

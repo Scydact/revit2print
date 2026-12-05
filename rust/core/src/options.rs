@@ -79,6 +79,8 @@ pub struct Opts {
     pub floors: usize,
     /// where floor cuts go: under the beams (default), auto (per slab, under the beams of a frame, else under the slab), at slab undersides, or at slab tops
     pub floor_cut: crate::split::FloorCut,
+    /// floor pieces split along a plane at each floor ("plane") or along the slabs ("slabs")
+    pub floor_shape: String,
     /// real printer (Orca preset or model name): sets the bed from its profile and
     /// enables all_plates_orca_bambu.3mf. None: generic `bed`, no all-plates file.
     pub printer: Option<String>,
@@ -122,6 +124,7 @@ impl Default for Opts {
             threemf: true,
             floors: 0,
             floor_cut: crate::split::FloorCut::Beams,
+            floor_shape: "plane".into(),
             printer: None,
             seed: 0,
             max_pieces: MAX_PIECES,
@@ -168,6 +171,7 @@ pub const OPTIONS: &[OptInfo] = &[
     opt("min_feature", "--min-feature", "MM", "Elements thinner than this at print scale are dropped (glass, railings, mullions). Use your nozzle width; 0 keeps everything. Default 0.4."),
     opt("floors", "--floors", "N", "Cuts between storeys so each floor lifts off: one piece per N storeys (0 off). Floors are found from large horizontal slab faces. A level that fits the bed (turned on the plate if needed) stays whole; one that does not gets cuts in X and Y, and a stack taller than the bed gets an extra cut. A column, wall or brace that ends under the slab above stays whole in its storey, or is cut where it meets the slab or beams above rather than under the beams; buildings side by side each get their own floors."),
     opt("floor_cut", "--floor-cut", "C", "Under the beams (beams, default): the beams under each slab go with the floor above, so each storey ends in columns and walls with nothing across their tops to support; the slab between the beams starts a beam depth above the bed. On masonry, lintels and window heads can read as beams: use auto or under there. Auto: per floor, under the beams where that leaves less overhang (a frame, where beams outweigh the slab between them), else under the slab. Under the slab (under): each piece carries its own floor slab; beams under it stay with the storey below, as a ring across its top. In all three the storey below stays open on top, so lifting a floor shows the rooms below. Top: the slab stays with the storey below as its ceiling."),
+    opt("floor_shape", "--floor-shape", "S", "How a floor separates from the storey below. Plane (default): one level cut at each floor (see Floor cut); a column, wall or brace ending under the slab above stays whole in its storey when it overlaps nothing above, else it is cut where it meets the slab or beams. Slabs: each floor's slab elements go up whole even where they step or slope below that level, and everything crossing the floor is cut where it meets it (a column through the slab at its underside). Pieces never overlap in either."),
     opt("slivers", "--slivers", "M", "Bodies that hang below a slab (beam drops, soffits) and end up in the piece under the cut, touching only the cut plane: printed upright they start in mid-air. Drop (default): removed, so every piece keeps a flat floor. Attach: moved to the piece above (or dropped when that piece would no longer fit the bed); it hangs under that piece's floor, which then needs supports. Keep: left loose. A warning says when there are any."),
     opt("ground_slab", "--ground-slab", "MODE", "A slab under the model, so columns and footings that stand on nothing print as one piece instead of many loose ones: the outline (in plan) of everything on the bed, 0.3 m wider (real), 1.2 mm thick at print size, under the model's lowest point. Auto (default): only when the model has no floor at its bottom (no large upward face within 1 m real of its lowest point). On: always. Off: never."),
     opt("flatten", "--flatten", "M", "Flatten under slabs, for models remeshed or subdivided in a sculpting program, whose slab undersides are wavy and whose edges carry small lips: with split by floor, everything up to this depth (real metres) under each slab's underside is snapped up onto it, so shallow downstands, lintels and edge beams join a flat slab and no thin bar is left across the top of the storey below. Deeper beams stay. 0 (default): off. Try 0.2."),
@@ -328,6 +332,13 @@ impl Opts {
             "plate_labels" => self.plate_labels = boolean(key, v)?,
             "floors" => self.floors = num(key, v)?.max(0.0) as usize,
             "floor_cut" => self.floor_cut = crate::split::FloorCut::parse(&t())?,
+            "floor_shape" => {
+                let m = t();
+                if m != "plane" && m != "slabs" {
+                    return Err("floor_shape: plane or slabs".into());
+                }
+                self.floor_shape = m;
+            }
             "slivers" => self.slivers = crate::sliver::SliverMode::parse(&t())?,
             "max_pieces" => self.max_pieces = num(key, v)?.max(0.0) as usize,
             "seed" => self.seed = num(key, v)?.max(0.0) as u64,

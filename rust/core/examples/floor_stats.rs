@@ -61,6 +61,9 @@ fn main() {
         for remove in [true, false] {
             let mut o = base.clone();
             o["keep_interior"] = json!(!remove);
+            if let Ok(v) = std::env::var("FLOOR_SHAPE") {
+                o["floor_shape"] = json!(v);
+            }
             let mesh = pipeline::load(bytes.len() as u64, &mut |f| { f(&bytes); Ok(()) }).unwrap();
             let mut opts = Opts::from_json(&o).unwrap();
             opts.exploded = false;

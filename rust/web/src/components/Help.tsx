@@ -34,6 +34,7 @@ const SHORT: Record<string, string> = {
   min_feature: "Parts thinner than this at print scale are dropped. Use your nozzle width.",
   floors: "Cuts between storeys so each floor lifts off: one piece per N storeys.",
   floor_cut: "Where floor cuts go: under the beams (default), auto, under each slab, or on slab tops.",
+  floor_shape: "A level cut per floor (default), or along the slabs: stepped slabs go up whole, columns are cut where they meet the floor.",
   slivers: "Bits hanging under a slab that end up loose under a cut: dropped by default.",
   ground_slab: "Adds a slab under the model when its bottom has no floor, so columns print as one piece, not many loose ones.",
   flatten: "For remeshed models with wavy slab undersides: snaps everything this close under a slab onto it.",

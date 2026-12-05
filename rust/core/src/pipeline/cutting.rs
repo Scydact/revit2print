@@ -27,7 +27,11 @@ pub(super) fn cut_pieces(model: Model, mn: &[[f64; 3]], mx: &[[f64; 3]], grid: &
             crate::progress::add(1);
             // pieces in Z: runs of layers between the Z edges that cut it (see `Grid::skip`),
             // each in the cells of its first layer
-            let segs = layout::segments(&edges[2], &grid.skip[b], mn[b][2], mx[b][2]);
+            // a run cut off entirely by a moved cut height (see `Grid::lift`: a slab going up
+            // whole has its cut under it) has nothing in it
+            let zat = |k: usize| match grid.lift[b] { Some((kk, z)) if kk == k => z, _ => edges[2][k] };
+            let segs: Vec<(usize, usize)> = layout::segments(&edges[2], &grid.skip[b], mn[b][2], mx[b][2]).into_iter()
+                .filter(|&(la, lb)| zat(lb + 1) > mn[b][2] + tol && zat(la) < mx[b][2] - tol).collect();
             let rs: Vec<((usize, usize), (usize, usize), (usize, usize))> = segs.iter()
                 .map(|&(la, lb)| ((la, lb), cell_range(&lay[la][0], mn[b][0], mx[b][0]), cell_range(&lay[la][1], mn[b][1], mx[b][1]))).collect();
             let fb = &f[est[b]..est[b + 1]];

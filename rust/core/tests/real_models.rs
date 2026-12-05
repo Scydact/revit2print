@@ -154,6 +154,18 @@ fn estructural_floors() {
 
 }
 
+/// Split along the slabs (floor_shape slabs) on the frame and the reference model: no
+/// overlapping pieces, every piece fits (the general rules and `no_overlap`), nothing taller
+/// than a storey and its beams.
+#[test]
+fn along_the_slabs() {
+    for (file, scale) in [("ESTRUCTURAL.stl", 100), ("reference.stl", 100)] {
+        let Some(r) = run(file, file, json!({"scale": scale, "floors": 1, "floor_shape": "slabs", "printer": P1S})) else { continue };
+        let h = r["parts"].as_array().unwrap().iter().map(|p| p["size"][2].as_f64().unwrap()).fold(0.0, f64::max);
+        assert!(h < 40.0, "{file}: a piece {h} mm high");
+    }
+}
+
 /// The reference model at 1:100 on a P1S, margin 2, floor cut auto: the top level overlapped
 /// the two below it (general rules), and the X cut went through the staircase (now along the
 /// stair walls at 190 mm, pieces printed turned).
