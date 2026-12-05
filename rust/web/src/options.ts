@@ -27,6 +27,7 @@ export const OPTION_HELP: Record<string, string> = {
   "labels": "Writes piece names (P01, P02...) on the exploded view.",
   "scale_only": "Scale only: writes the whole model at print size as scaled.stl, with nothing cleaned and nothing cut (and preview.png and report.json). Units and scale work as for a full run; a warning says when the model is bigger than the bed. Other options are not used.",
   "dry_run": "Report only (report.json): size, cuts and pieces per scale; no print files.",
+  "render": "Also writes render_<pieces>.png: the named pieces only, pulled apart as in the exploded view, close up and large (for checking cuts). SPEC is the piece names, comma separated, optionally with the view after @: degrees from the front towards the right, then degrees above (default -35,30), e.g. P12,P14@-35,30.",
   "seed": "Random seed of the exterior analysis.",
   "preview": "Write preview.png: the cleaned model at print size with the bed and a scale bar.",
   "scale_from_file": "The user has not set a scale for this file: a scale model keeps its own."

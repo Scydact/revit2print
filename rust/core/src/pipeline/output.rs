@@ -287,6 +287,15 @@ pub(super) fn write_images(parts: &[Part], piece_tris: &[Vec<Tri>], size: [f64; 
         sink.put("exploded.png", render::exploded_view(&views, o.labels, o.floors > 0).png())?;
         log("exploded view: exploded.png");
     }
+    if !o.render.is_empty() {
+        let (names, view) = o.render.split_once('@').unwrap_or((&o.render, ""));
+        let names: Vec<String> = names.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+        let v: Vec<f64> = view.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+        let (az, el) = (v.first().copied().unwrap_or(-35.0), v.get(1).copied().unwrap_or(30.0));
+        let path = format!("render_{}.png", names.join("-"));
+        sink.put(&path, render::pieces_view(&views, &names, o.floors > 0, az, el, 1600, 1100).png())?;
+        log(&format!("render: {path}"));
+    }
     Ok(())
 }
 
