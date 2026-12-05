@@ -1,11 +1,14 @@
 # Builds the WebAssembly web app (single-thread and threaded variants) and the Preact page
-# (Vite), and deploys rust/web/dist to GitHub Pages. One-time setup: repository Settings >
-# Pages > Source: "GitHub Actions".
+# (Vite), and deploys rust/web/dist to GitHub Pages, for version tags only (v*): the page is
+# what was released, not whatever is on main. One-time setup: repository Settings > Pages >
+# Source: "GitHub Actions"; Settings > Environments > github-pages > deployment branches and
+# tags: add the tag rule v*.
 name: Pages
 
 on:
   push:
-    branches: [main]
+    tags: ["v*"]
+  # by hand: pick a version tag as the ref (anything else is skipped)
   workflow_dispatch:
 
 permissions:
@@ -19,6 +22,7 @@ concurrency:
 
 jobs:
   build:
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     defaults:
       run:
