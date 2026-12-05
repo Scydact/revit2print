@@ -74,7 +74,7 @@ export function App() {
           </nav>
           <div class="mainwrap">
             <div class="rbody">
-              <div style={{ display: tab === "view3d" ? "block" : "none" }}><View3D /></div>
+              <div class="v3tab" style={{ display: tab === "view3d" ? "flex" : "none" }}><View3D /></div>
               <div style={{ display: tab === "summary" ? "block" : "none" }}><Summary /></div>
               <div style={{ display: tab === "images" ? "block" : "none" }}><Images /></div>
               <div style={{ display: tab === "files" ? "block" : "none" }}><Files /></div>

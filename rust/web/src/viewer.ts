@@ -401,7 +401,9 @@ export class Viewer {
         const w = document.createElement("span");
         w.className = "platewarn";
         w.textContent = "\u26A0";
-        const text = `Plate ${k}: pieces come close to the bed edge, so the 3MF files set a narrower brim.\n\n${ew.message.charAt(0).toUpperCase()}${ew.message.slice(1)}.`;
+        // this plate only, and what to do about it in the page
+        const e = ew.edge_mm?.[ew.plates.indexOf(k)] ?? ew.min_edge_mm;
+        const text = `Plate ${k}: pieces come within ${e.toFixed(1)} mm of the bed edge, so the 3MF files set a brim of at most ${Math.max(0, e - 0.5).toFixed(1)} mm.\n\nIn another slicer keep the brim that narrow, or raise the brim margin to 5 mm (Print tab), which may split more pieces.`;
         w.addEventListener("pointerenter", () => this.popover(text, w));
         w.addEventListener("pointerleave", () => { this.tipEl.hidden = true; this.tipEl.classList.remove("warn"); });
         lab.appendChild(w);
@@ -529,6 +531,8 @@ export class Viewer {
   /// the section plane from the state, over the bounds of what is shown
   private section() {
     const sec = this.state.section;
+    // the cut's outline follows every change, also when the cut goes away (another view, off)
+    this.cutLinesSoon();
     const off = () => { this.clip.normal.set(0, 0, -1); this.clip.constant = 1e9; };
     const m = this.shown();
     if (!(sec.pos > 0) || !m || m === "plates") return off();
@@ -545,6 +549,57 @@ export class Viewer {
     if (!Number.isFinite(v)) return off();
     // keeps n . p <= v
     this.clip.normal.copy(n).negate(); this.clip.constant = v;
+    this.cutLinesSoon();
+  }
+
+  /// the outline of the cut: where the section plane crosses the meshes shown (worked out at
+  /// most once a frame while the slider moves)
+  private cutLines: THREE.LineSegments | null = null;
+  private cutT = 0;
+  private cutLinesSoon() {
+    if (this.cutT) return;
+    this.cutT = requestAnimationFrame(() => { this.cutT = 0; this.cutLinesNow(); this.render(); });
+  }
+  private cutLinesNow() {
+    if (this.cutLines) { this.cutLines.geometry.dispose(); this.scene.remove(this.cutLines); this.cutLines = null; }
+    const m = this.shown();
+    if (!m || m === "plates" || !(this.state.section.pos > 0) || this.clip.constant > 1e8 || this.state.style === "wireframe") return;
+    const n = this.clip.normal, c = this.clip.constant, out: number[] = [];
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), d = new THREE.Vector3();
+    this.groups[m].updateMatrixWorld(true);
+    this.groups[m].traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh || mesh.userData.helper || !mesh.visible) return;
+      const pos = mesh.geometry.getAttribute("position"), idx = mesh.geometry.getIndex(), mw = mesh.matrixWorld;
+      // the plane in the mesh's own coordinates (one transform instead of one per vertex)
+      const local = this.clip.clone().applyMatrix4(mw.clone().invert());
+      const ln = local.normal, lc = local.constant;
+      const cnt = idx ? idx.count : pos.count, arr = pos.array as Float32Array, ix = idx ? (idx.array as Uint32Array | Uint16Array) : null;
+      const dist = (i: number) => ln.x * arr[3 * i] + ln.y * arr[3 * i + 1] + ln.z * arr[3 * i + 2] + lc;
+      const pts: THREE.Vector3[] = [];
+      for (let t = 0; t + 2 < cnt; t += 3) {
+        const i0 = ix ? ix[t] : t, i1 = ix ? ix[t + 1] : t + 1, i2 = ix ? ix[t + 2] : t + 2;
+        const d0 = dist(i0), d1 = dist(i1), d2 = dist(i2);
+        if ((d0 > 0 && d1 > 0 && d2 > 0) || (d0 < 0 && d1 < 0 && d2 < 0)) continue;
+        pts.length = 0;
+        for (const [p, q, dp, dq] of [[i0, i1, d0, d1], [i1, i2, d1, d2], [i2, i0, d2, d0]] as const) {
+          if ((dp < 0) !== (dq < 0)) {
+            const u = dp / (dp - dq);
+            a.fromArray(arr, 3 * p); b.fromArray(arr, 3 * q);
+            pts.push(a.clone().lerp(b, u));
+          }
+        }
+        if (pts.length === 2) for (const q of pts) { d.copy(q).applyMatrix4(mw); out.push(d.x, d.y, d.z); }
+      }
+    });
+    if (!out.length) return;
+    // a hair towards the kept side, so the lines are not hidden in the cut faces
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(out, 3));
+    const off = n.clone().multiplyScalar(0.05);
+    g.translate(off.x, off.y, off.z);
+    this.cutLines = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: isDark() ? 0xe8e8e8 : 0x111111 }));
+    this.scene.add(this.cutLines);
   }
 
   /// a view option (the view menu)
@@ -594,19 +649,9 @@ export class Viewer {
     if (box.isEmpty()) return;
     const size = box.getSize(new THREE.Vector3()), big = Math.max(size.x, size.y, size.z);
     if (this.state.v.axes) {
-      const L = 0.35 * big, a = new THREE.AxesHelper(L);
+      const a = new THREE.AxesHelper(0.35 * big);
       a.position.set(box.min.x, box.min.y, box.min.z);
       this.helpers.add(a);
-      // the letters at the ends
-      ([["X", [1, 0, 0], "#e5484d"], ["Y", [0, 1, 0], "#3fb950"], ["Z", [0, 0, 1], "#3b82f6"]] as const).forEach(([t, d, col]) => {
-        const cv = document.createElement("canvas"); cv.width = cv.height = 64;
-        const x = cv.getContext("2d")!; x.font = "bold 48px system-ui, sans-serif"; x.fillStyle = col; x.textAlign = "center"; x.textBaseline = "middle"; x.fillText(t, 32, 34);
-        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), depthTest: false }));
-        sp.scale.setScalar(0.06 * big);
-        sp.position.set(box.min.x + d[0] * L * 1.08, box.min.y + d[1] * L * 1.08, box.min.z + d[2] * L * 1.08);
-        sp.renderOrder = 11;
-        this.helpers.add(sp);
-      });
     }
     if (this.state.v.grid) {
       // an endless grid (10 mm, 50 mm lines darker) under what is shown; on the beds' level in
@@ -688,7 +733,8 @@ export class Viewer {
         }
         if (oh) oh.visible = this.state.v.overhangs;
         // outlines of the sharp edges (more than 30 degrees), made once per mesh when needed
-        const want = vis && inFocus && (st === "edges" || st === "xray");
+        // outlines on what is shown: every plate in the plates view (made once per mesh)
+        const want = (vis || (m0 === "plates" && g === this.groups.plates)) && (st === "edges" || st === "xray");
         let e = m.userData.edges as THREE.LineSegments | undefined;
         if (want && !e) {
           e = new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry, 30), new THREE.LineBasicMaterial({ color: 0x222222, transparent: true, opacity: 0.55, clippingPlanes: [this.clip] }));

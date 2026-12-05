@@ -49,7 +49,7 @@ export function Busy() {
       <div class="what">
         <div class="title">{TITLES[ph]}... {pct}%</div>
         {bar}
-        <div class="detail">{o.label || "starting"}{stepNote.value ? ` (${stepNote.value})` : ""}. The view above stays usable meanwhile.</div>
+        <div class="detail">{o.label || "starting"}{stepNote.value ? ` (${stepNote.value})` : ""}</div>
       </div>
       <button onClick={() => cancel()}>Cancel</button>
     </div>

@@ -5,6 +5,22 @@ import { zipBlob, save } from "../zip";
 import { Empty } from "./Empty";
 import { opts, sameOutput } from "../settings";
 
+// line icons for the kinds of files (24 x 24, stroke in the text colour)
+const ICONS: Record<string, string[]> = {
+  all: ["M4 7l2-3h12l2 3v12a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z", "M4 7h16", "M12 7v2m0 2v2m0 2v2", "M10.5 16h3v3h-3z"],
+  project: ["M4 3h16v18H4z", "M4 7h16", "M12 7v4", "M10 11h4l-1 2h-2z", "M7 18h10", "M9 15h6v3H9z"],
+  plates_3mf: ["M3 16l9 4 9-4-9-4z", "M9 13.3V8l3-1.5 3 1.5v5.3", "M9 8l3 1.5 3-1.5", "M12 9.5v5"],
+  plates_stl: ["M3 16l9 4 9-4-9-4z", "M8 13.5L12 6l4 7.5", "M8 13.5h8", "M12 6v7.5", "M10 9.7l4 3.8"],
+  parts: ["M4 4h7v3a2 2 0 1 0 0 4v2H4z", "M13 4h7v9h-3a2 2 0 1 0-4 0z", "M4 15h9v-2", "M4 15v5h16v-5h-3a2 2 0 1 1-4 0"],
+  images: ["M3 5h18v14H3z", "M3 16l5-5 4 4 3-3 6 6", "M15.5 9.5a1.5 1.5 0 1 0 0-.01"],
+  model: ["M3 8l5-3 5 3v6l-5 3-5-3z", "M3 8l5 3 5-3", "M8 11v6", "M15 9h6v12h-8v-4", "M16.5 13h3M16.5 16h3"],
+};
+const Icon = ({ k }: { k: string }) => (
+  <svg class="ficon" viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    {(ICONS[k] || []).map((d) => <path d={d} />)}
+  </svg>
+);
+
 type Group = { key: string; title: string; about: string; match: (p: string) => boolean };
 const GROUPS: Group[] = [
   { key: "project", title: "Slicer project", about: "Every plate in one project that opens with the printer's settings in OrcaSlicer or Bambu Studio (split into files of 36 plates when there are more).", match: (p) => /^all_plates_orca_bambu.*\.3mf$/.test(p) },
@@ -58,6 +74,7 @@ export function Files() {
   return (
     <div class="filestab">
       <div class="frow head">
+        <Icon k="all" />
         <div><b>Everything</b><small>{files.length} files, {mb(sizeOf(files))}{r.r.filesTime ? `, written in ${r.r.filesTime.toFixed(1)} s` : ""}: every file below, in a folder named {r.root}</small></div>
         <button class="pri" onClick={saveAll}>Download all (ZIP)</button>
       </div>
@@ -67,6 +84,7 @@ export function Files() {
         return (
           <details class="fgroup">
             <summary class="frow">
+              <Icon k={g.key} />
               <div><b>{g.title}</b><small>{fs.length} file{fs.length > 1 ? "s" : ""}, {mb(sizeOf(fs))}. {g.about}</small></div>
               {fs.length === 1
                 ? <button onClick={(e) => { e.preventDefault(); saveFile(fs[0][0], fs[0][1]); }}>Download</button>

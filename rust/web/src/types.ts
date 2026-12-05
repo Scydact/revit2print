@@ -42,7 +42,7 @@ export type Report = {
   whole_levels?: { turn_deg: number }[];
   pieces_by_scale?: Record<string, number>;
   warnings?: { code: string; message: string }[];
-  edge_warning?: { plates: number[]; min_edge_mm: number; message: string };
+  edge_warning?: { plates: number[]; min_edge_mm: number; message: string; edge_mm?: number[] };
 };
 
 /// A finished (or staged) run as the worker posts it.
