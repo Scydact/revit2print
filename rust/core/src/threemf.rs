@@ -61,14 +61,26 @@ fn local_mesh(o: &Obj) -> (Vec<[f32; 3]>, Vec<[u32; 3]>) {
 }
 
 fn mesh_xml(out: &mut String, v: &[[f32; 3]], t: &[[u32; 3]], indent: &str) {
+    // the lines formatted in parallel chunks (a piece can have millions of triangles)
+    use rayon::prelude::*;
     let _ = writeln!(out, "{indent}<mesh>\n{indent} <vertices>");
-    for p in v {
-        let _ = writeln!(out, "{indent}  <vertex x=\"{}\" y=\"{}\" z=\"{}\"/>", p[0], p[1], p[2]);
-    }
+    let vs: Vec<String> = v.par_chunks(20_000).map(|c| {
+        let mut s = String::with_capacity(c.len() * 48);
+        for p in c {
+            let _ = writeln!(s, "{indent}  <vertex x=\"{}\" y=\"{}\" z=\"{}\"/>", p[0], p[1], p[2]);
+        }
+        s
+    }).collect();
+    vs.iter().for_each(|s| out.push_str(s));
     let _ = writeln!(out, "{indent} </vertices>\n{indent} <triangles>");
-    for f in t {
-        let _ = writeln!(out, "{indent}  <triangle v1=\"{}\" v2=\"{}\" v3=\"{}\"/>", f[0], f[1], f[2]);
-    }
+    let ts: Vec<String> = t.par_chunks(20_000).map(|c| {
+        let mut s = String::with_capacity(c.len() * 44);
+        for f in c {
+            let _ = writeln!(s, "{indent}  <triangle v1=\"{}\" v2=\"{}\" v3=\"{}\"/>", f[0], f[1], f[2]);
+        }
+        s
+    }).collect();
+    ts.iter().for_each(|s| out.push_str(s));
     let _ = writeln!(out, "{indent} </triangles>\n{indent}</mesh>");
 }
 
@@ -95,18 +107,28 @@ const ROOT_RELS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </Relationships>
 "#;
 
-const LEVEL: u8 = 3;
+/// deflate level: 1 writes about a third faster than 3 for about 40% bigger files (Tested:
+/// reference model, 2 plates of 2.5M triangles: 8.0 -> 5.4 s, 44 -> 63 MB)
+const LEVEL: u8 = 1;
 
 /// One plate as a plain 3MF (core spec only).
 pub fn plate_3mf(objs: &[Obj], title: &str) -> Vec<u8> {
     let mut m = String::new();
     m.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<model unit=\"millimeter\" xml:lang=\"en-US\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\">\n");
     let _ = writeln!(m, " <metadata name=\"Title\">{}</metadata>\n <metadata name=\"Application\">revit2print</metadata>\n <resources>", esc(title));
-    for (i, o) in objs.iter().enumerate() {
+    // each object's XML in parallel (the slow part with millions of triangles), then in order
+    use rayon::prelude::*;
+    let parts: Vec<String> = objs.par_iter().enumerate().map(|(i, o)| {
         let (v, t) = local_mesh(o);
-        let _ = writeln!(m, "  <object id=\"{}\" name=\"{}\" type=\"model\">", i + 1, esc(&o.name));
-        mesh_xml(&mut m, &v, &t, "   ");
-        m.push_str("  </object>\n");
+        let mut x = String::new();
+        let _ = writeln!(x, "  <object id=\"{}\" name=\"{}\" type=\"model\">", i + 1, esc(&o.name));
+        mesh_xml(&mut x, &v, &t, "   ");
+        x.push_str("  </object>\n");
+        crate::progress::add(o.tris.len());
+        x
+    }).collect();
+    for x in parts {
+        m.push_str(&x);
     }
     m.push_str(" </resources>\n <build>\n");
     for (i, o) in objs.iter().enumerate() {
@@ -190,16 +212,25 @@ pub fn project_3mf(objs: &[Obj], n_plates: usize, first: usize, printer: &Printe
     let _ = writeln!(main, " <metadata name=\"Application\">BambuStudio-02.00.00.00</metadata>\n <metadata name=\"BambuStudio:3mfVersion\">1</metadata>\n <metadata name=\"Title\">{}</metadata>\n <metadata name=\"Designer\">revit2print</metadata>\n <resources>", esc(title));
     let mut build = format!(" <build p:UUID=\"{}\">\n", uuid(0xb0, 0));
     let mut cfg = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<config>\n");
-    for (i, o) in objs.iter().enumerate() {
-        let k = i + 1;
-        let (mesh_id, obj_id) = (2 * k - 1, 2 * k);
-        let path = format!("3D/Objects/object_{k}.model");
+    // each object's model file built and compressed in parallel, added in order
+    use rayon::prelude::*;
+    let packed: Vec<crate::zip::Packed> = objs.par_iter().enumerate().map(|(i, o)| {
+        let (k, mesh_id) = (i + 1, 2 * i + 1);
         let (v, t) = local_mesh(o);
         let mut om = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<model unit=\"millimeter\" xml:lang=\"en-US\" {ns}>\n <metadata name=\"BambuStudio:3mfVersion\">1</metadata>\n <resources>\n");
         let _ = writeln!(om, "  <object id=\"{mesh_id}\" p:UUID=\"{}\" type=\"model\">", uuid(0x81, k));
         mesh_xml(&mut om, &v, &t, "   ");
         om.push_str("  </object>\n </resources>\n <build/>\n</model>\n");
-        z.add_deflated(&path, om.as_bytes(), LEVEL);
+        let p = crate::zip::pack(&format!("3D/Objects/object_{k}.model"), om.as_bytes(), LEVEL);
+        crate::progress::add(o.tris.len());
+        p
+    }).collect();
+    let mut packed = packed.into_iter();
+    for (i, o) in objs.iter().enumerate() {
+        let k = i + 1;
+        let (mesh_id, obj_id) = (2 * k - 1, 2 * k);
+        let path = format!("3D/Objects/object_{k}.model");
+        z.add_packed(packed.next().unwrap());
         let _ = writeln!(rels, " <Relationship Target=\"/{path}\" Id=\"rel-{k}\" Type=\"http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel\"/>");
         let _ = writeln!(main, "  <object id=\"{obj_id}\" p:UUID=\"{}\" type=\"model\">\n   <components>\n    <component p:path=\"/{path}\" objectid=\"{mesh_id}\" p:UUID=\"{}\" transform=\"1 0 0 0 1 0 0 0 1 0 0 0\"/>\n   </components>\n  </object>", uuid(0x61, k), uuid(0xb2, k));
         let (ox, oy) = plate_offset(o.plate, n_plates, bed);

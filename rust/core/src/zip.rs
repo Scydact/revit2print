@@ -21,6 +21,23 @@ pub fn crc32(data: &[u8]) -> u32 {
     c ^ 0xFFFF_FFFF
 }
 
+/// An entry with its checksum and compressed body worked out (the slow part), ready to add.
+pub struct Packed {
+    name: String,
+    crc: u32,
+    raw_len: usize,
+    body: Vec<u8>,
+    deflated: bool,
+}
+
+/// Packs `data` as `name`, deflated at `level` when that is smaller (thread-safe, so entries
+/// can be packed in parallel and added in order).
+pub fn pack(name: &str, data: &[u8], level: u8) -> Packed {
+    let c = miniz_oxide::deflate::compress_to_vec(data, level);
+    let deflated = c.len() < data.len();
+    Packed { name: name.to_string(), crc: crc32(data), raw_len: data.len(), body: if deflated { c } else { data.to_vec() }, deflated }
+}
+
 #[derive(Default)]
 pub struct ZipWriter {
     pub buf: Vec<u8>,
@@ -46,10 +63,18 @@ impl ZipWriter {
 
     fn entry(&mut self, name: &str, data: &[u8], comp: Option<Vec<u8>>) {
         let crc = crc32(data);
+        let deflated = comp.is_some();
+        let body = comp.unwrap_or_else(|| data.to_vec());
+        self.add_packed(Packed { name: name.to_string(), crc, raw_len: data.len(), body, deflated });
+    }
+
+    /// Adds an entry packed by `pack` (on any thread), in the order of the calls.
+    pub fn add_packed(&mut self, p: Packed) {
+        let Packed { name, crc, raw_len, body, deflated } = p;
         let off = self.buf.len() as u32;
         let nb = name.as_bytes();
-        let method: u16 = if comp.is_some() { 8 } else { 0 };
-        let body: &[u8] = comp.as_deref().unwrap_or(data);
+        let method: u16 = if deflated { 8 } else { 0 };
+        let data_len = raw_len;
         let le16 = |v: u16| v.to_le_bytes();
         let le32 = |v: u32| v.to_le_bytes();
         // local header
@@ -61,11 +86,11 @@ impl ZipWriter {
         self.buf.extend_from_slice(&le16(0x21));
         self.buf.extend_from_slice(&le32(crc));
         self.buf.extend_from_slice(&le32(body.len() as u32));
-        self.buf.extend_from_slice(&le32(data.len() as u32));
+        self.buf.extend_from_slice(&le32(data_len as u32));
         self.buf.extend_from_slice(&le16(nb.len() as u16));
         self.buf.extend_from_slice(&le16(0));
         self.buf.extend_from_slice(nb);
-        self.buf.extend_from_slice(body);
+        self.buf.extend_from_slice(&body);
         // central directory entry
         let c = &mut self.central;
         c.extend_from_slice(&le32(0x02014b50));
@@ -77,7 +102,7 @@ impl ZipWriter {
         c.extend_from_slice(&le16(0x21));
         c.extend_from_slice(&le32(crc));
         c.extend_from_slice(&le32(body.len() as u32));
-        c.extend_from_slice(&le32(data.len() as u32));
+        c.extend_from_slice(&le32(data_len as u32));
         c.extend_from_slice(&le16(nb.len() as u16));
         c.extend_from_slice(&[0; 8]); // extra, comment, disk, internal attr
         c.extend_from_slice(&le32(0)); // external attr

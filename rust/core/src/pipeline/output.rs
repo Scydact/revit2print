@@ -173,7 +173,8 @@ pub(super) fn write_plates(layout: Layout, parts: &mut [Part], piece_tris: &[Vec
             to {} mm (CLI --margin {}), which may split more pieces",
             edge.len(), plates.len(), list.join(", "), min, (min - 0.5).max(0.0), g(EDGE_SAFE), g(EDGE_SAFE));
         warn(rep, log, "brim", &m);
-        rep.insert("edge_warning".into(), json!({"plates": edge.iter().map(|e| e.0).collect::<Vec<_>>(), "min_edge_mm": r1(min), "message": m}));
+        rep.insert("edge_warning".into(), json!({"plates": edge.iter().map(|e| e.0).collect::<Vec<_>>(), "min_edge_mm": r1(min), "message": m,
+            "edge_mm": edge.iter().map(|e| r1(e.1.max(0.0))).collect::<Vec<_>>()}));
     }
     rep.insert("plates".into(), json!(plates.len()));
     log(&format!("{} pieces on {} plate(s)", parts.len(), plates.len()));
@@ -228,12 +229,22 @@ pub(super) fn write_3mf(ps: &PlateSet, parts: &[Part], o: &Opts, b: &Bed, prn: O
     }
     let l = &ps.layout;
     let plates = &l.plates;
-    crate::progress::start(crate::progress::FILES, plates.len() + if prn.is_some() { plates.len().div_ceil(crate::threemf::MAX_PLATES) } else { 0 });
-    for (pi, pl) in plates.iter().enumerate() {
+    // progress in triangles written: every piece goes into its plate's file, and again into
+    // the project with a real printer
+    let tris: usize = l.print_tris.iter().map(|t| t.len()).sum();
+    crate::progress::start(crate::progress::FILES, tris * if prn.is_some() { 2 } else { 1 });
+    // plate files in parallel, a few at a time (a cancel is seen between batches)
+    use rayon::prelude::*;
+    let idx: Vec<usize> = (0..plates.len()).collect();
+    for batch in idx.chunks(8) {
         check(sink)?;
-        crate::progress::add(1);
-        let objs = plate_objs(l, parts, o, b, pl, pi + 1, ps.shift[pi]);
-        sink.put(&format!("plates/plate_{:02}.3mf", pi + 1), crate::threemf::plate_3mf(&objs, &format!("{input_name} plate {}", pi + 1)))?;
+        let files: Vec<Vec<u8>> = batch.par_iter().map(|&pi| {
+            let objs = plate_objs(l, parts, o, b, &plates[pi], pi + 1, ps.shift[pi]);
+            crate::threemf::plate_3mf(&objs, &format!("{input_name} plate {}", pi + 1))
+        }).collect();
+        for (&pi, f) in batch.iter().zip(files) {
+            sink.put(&format!("plates/plate_{:02}.3mf", pi + 1), f)?;
+        }
     }
     if let (true, Some(p)) = (o.threemf, prn) {
         // slicers crash on projects with more than MAX_PLATES plates: split
@@ -248,7 +259,6 @@ pub(super) fn write_3mf(ps: &PlateSet, parts: &[Part], o: &Opts, b: &Bed, prn: O
                 format!("all_plates_orca_bambu_{:02}-{:02}.3mf", first, first + chunk.len() - 1)
             };
             check(sink)?;
-            crate::progress::add(1);
             sink.put(&name, crate::threemf::project_3mf(&objs, chunk.len(), first, p, input_name))?;
             names.push(name);
         }
