@@ -47,11 +47,15 @@
     blocked at most 0.02 s. Meshes and files now come in chunks: the split went 37 s to 17 s.
   - Scale only sent all 12.4M triangles to the 3D view and froze the page (web too): it now
     sends the display mesh (`mesh::VIEW_MAX_TRIS`, as on load).
-  - Open: three.js `EdgesGeometry` (the sharp-edge outlines) takes 11.8 s on the cleaned model
-    (5M triangles) in WebKitGTK, blocking the page after each Clean, and about 12 s for the
-    pieces after a split. Same page code in any browser with WebGL (the Chromium pane used for
-    the WASM column has no WebGL, so it never built the view). To fix in viewer.ts: outlines
-    from the indexed mesh (integer edge keys) or from the core.
+  - three.js `EdgesGeometry` (the sharp-edge outlines) took 11.8 s on the cleaned model (5M
+    triangles) in WebKitGTK, blocking the page after each Clean, and about 12 s for the pieces
+    after a split; same page code in any browser with WebGL (the Chromium pane used for the WASM
+    column has no WebGL, so it never built the view). Replaced by `web/src/edges.ts` (numeric
+    corner hash, per-vertex edge buckets): same edges (Tested against EdgesGeometry on the test
+    house, two bunnies and a 1.3M-triangle model: same counts), 13 to 18 times faster.
+- Tested, the app end to end on the reference model after these fixes (from the click, 3D view
+  built): load 2.2 s, Clean 2.9 s (was 13.5 s), Clean and split 9.9 s with every file (was 37 s;
+  pieces in 3D at 5.1 s), Scale only 1.3 s, Cancel stops in 0.9 s.
 
 ## Problem
 Recurring: Revit STL exports must be printed at varying architectural scales.

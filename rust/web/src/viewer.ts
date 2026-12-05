@@ -7,6 +7,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { RawMesh, ModelInfo, Report, RunResult } from "./types";
 import { isDark } from "./theme";
+import { sharpEdges } from "./edges";
 
 export type Mode = "original" | "model" | "exploded" | "plates";
 /// the section: `pos` 0 (off) to 1 cuts away that share of the model along `n` (from the
@@ -807,7 +808,7 @@ export class Viewer {
         const want = (vis || (m0 === "plates" && g === this.groups.plates)) && (st === "edges" || st === "xray");
         let e = m.userData.edges as THREE.LineSegments | undefined;
         if (want && !e) {
-          e = new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry, 30), new THREE.LineBasicMaterial({ color: 0x222222, transparent: true, opacity: 0.55, clippingPlanes: [this.clip] }));
+          e = new THREE.LineSegments(sharpEdges(m.geometry, 30), new THREE.LineBasicMaterial({ color: 0x222222, transparent: true, opacity: 0.55, clippingPlanes: [this.clip] }));
           e.userData.helper = true;
           m.add(e);
           m.userData.edges = e;
