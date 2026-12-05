@@ -99,6 +99,37 @@ fn test_house_split_by_floor() {
     assert_eq!(rep["cuts_mm"]["z"], serde_json::json!([123.95]));
 }
 
+#[test]
+fn two_buildings_own_floors() {
+    // two houses side by side, storeys of 3 m and 3.75 m, a plaza under both
+    // (tests/make_two_buildings.py): each building is cut at its own floors only
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/models/test_two_buildings_mm.stl");
+    let bytes = std::fs::read(path).expect("test model");
+    let m = pipeline::load(bytes.len() as u64, &mut |f| {
+        f(&bytes);
+        Ok(())
+    })
+    .unwrap();
+    let o = Opts { scale: 100.0, floors: 1, ..Default::default() };
+    let rep = pipeline::run(m, "two.stl", &o, &mut Mem::default(), &mut |_| {}).unwrap();
+    let b = rep["buildings"].as_array().expect("two buildings");
+    assert_eq!(b.len(), 2, "{}", rep["buildings"]);
+    let cuts = |i: usize| b[i]["floor_cuts_mm"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect::<Vec<f64>>();
+    let near = |a: Vec<f64>, w: &[f64]| a.len() == w.len() && a.iter().zip(w).all(|(x, y)| (x - y).abs() < 0.2);
+    assert!(near(cuts(0), &[33.0, 63.0, 93.0]), "{:?}", cuts(0));
+    assert!(near(cuts(1), &[40.5, 78.0, 115.5]), "{:?}", cuts(1));
+    // one piece per storey and building (the plaza split between the two ground floors);
+    // nothing but the plaza cut
+    assert_eq!(rep["pieces"], 8);
+    assert!(rep["elements_cut"].as_u64().unwrap() <= 1, "{}", rep["elements_cut"]);
+    // every piece is one storey of one building: 30 or 37.5 mm high (roofs, ground floors
+    // with the plaza aside)
+    for p in rep["parts"].as_array().unwrap() {
+        let h = p["size"][2].as_f64().unwrap();
+        assert!(h <= 41.0, "{} is {h} mm high", p["name"]);
+    }
+}
+
 /// 1:1 is a valid scale: Check reports the piece count, Run refuses past the
 /// piece limit with a message instead of cutting for minutes; bad scales error.
 #[test]

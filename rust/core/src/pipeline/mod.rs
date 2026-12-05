@@ -14,7 +14,7 @@ pub use prepare::Prepared;
 use layout::Grid;
 
 use crate::render::{self, g, PieceView};
-use crate::split::{count, find_slabs, floor_cuts, plan_cuts, slab_elements, Slab};
+use crate::split::{count, find_slabs, floor_cuts, floor_cuts_tops, plan_cuts, slab_elements, Slab};
 use crate::*;
 use rayon::prelude::*;
 use serde_json::{json, Map, Value};
@@ -211,6 +211,7 @@ pub fn run_staged(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sink:
     check(sink)?;
     let (mn, mx) = layout::fix_inside_out(&mut model, &mut rep, log);
     let fl = layout::floor_levels(&slabs_m, &placed, o, &mut rep, log);
+    let fl = fl.map(|f| layout::split_buildings(f, &model, &mn, &mx, &placed, o, &mut rep, log));
     if layout::estimate_pieces(&placed, &fl, o, &b, &mut rep, sink, log)? {
         return Ok((finish(rep), None));
     }

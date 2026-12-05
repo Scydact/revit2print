@@ -43,9 +43,36 @@ fn run(file: &str, name: &str, opts: Value) -> Option<Value> {
     let mut o = Opts::from_json(&opts).unwrap();
     o.exploded = false;
     o.threemf = false;
-    let rep = pipeline::run(mesh, name, &o, &mut Mem::default(), &mut |_| {}).unwrap();
+    let mut mem = Mem::default();
+    let rep = pipeline::run(mesh, name, &o, &mut mem, &mut |_| {}).unwrap();
     general(&rep, &o);
+    no_overlap(&rep, &mem);
     Some(rep)
+}
+
+/// No two pieces of adjacent levels share volume: in floor mode an element may stay whole
+/// above a floor cut, and Revit elements overlap at their joints, so a part kept below must
+/// not run into what goes above (Tested: ESTRUCTURAL by floor, P43's braces into P51's truss).
+fn no_overlap(rep: &Value, mem: &Mem) {
+    let parts = rep["parts"].as_array().unwrap();
+    let tris = |name: &str| -> Vec<[[f32; 3]; 3]> {
+        let d = &mem.0[&format!("parts/{name}.stl")];
+        let k = u32::from_le_bytes(d[80..84].try_into().unwrap()) as usize;
+        (0..k).map(|i| {
+            let o = 84 + 50 * i + 12;
+            std::array::from_fn(|v| std::array::from_fn(|c| f32::from_le_bytes(d[o + 12 * v + 4 * c..o + 12 * v + 4 * c + 4].try_into().unwrap())))
+        }).collect()
+    };
+    let all: Vec<Vec<[[f32; 3]; 3]>> = parts.iter().map(|p| tris(p["name"].as_str().unwrap())).collect();
+    for (i, p) in parts.iter().enumerate() {
+        for (j, q) in parts.iter().enumerate().skip(i + 1) {
+            if (p["cell"][2].as_i64().unwrap() - q["cell"][2].as_i64().unwrap()).abs() != 1 {
+                continue;
+            }
+            let v = r2p_core::geom::overlap_volume(&all[i], &all[j], 0.8);
+            assert!(v < 1.0, "{} and {} overlap by {v:.1} mm3", p["name"], q["name"]);
+        }
+    }
 }
 
 /// Rules every run keeps.
@@ -55,13 +82,17 @@ fn general(rep: &Value, o: &Opts) {
     // into the next level, "volume kept within 100%")
     let dv = rep["cut_check"]["max_volume_error_pct"].as_f64().unwrap();
     assert!(dv < 0.01, "volume error {dv}%");
-    // no two pieces overlap (the same regression: the top level overlapped the one below)
+    // no two pieces overlap (the same regression: the top level overlapped the one below).
+    // In floor mode a storey may reach up past the floor cut into the slab band above (the
+    // elements kept whole under the slab), so adjacent levels may overlap in Z by that band.
+    let band = floor_band(rep);
     let b = |p: &Value, k: usize| (p["min"][k].as_f64().unwrap(), p["min"][k].as_f64().unwrap() + p["size"][k].as_f64().unwrap());
     for (i, p) in parts.iter().enumerate() {
         for q in &parts[i + 1..] {
+            let adjacent = (p["cell"][2].as_i64().unwrap() - q["cell"][2].as_i64().unwrap()).abs() == 1;
             let over = (0..3).all(|k| {
                 let ((a0, a1), (b0, b1)) = (b(p, k), b(q, k));
-                a1.min(b1) - a0.max(b0) > 0.5
+                a1.min(b1) - a0.max(b0) > 0.5 + if k == 2 && adjacent { band } else { 0.0 }
             });
             assert!(!over, "{} overlaps {}", p["name"], q["name"]);
         }
@@ -74,6 +105,14 @@ fn general(rep: &Value, o: &Opts) {
         let fits = (s(0) <= bx + 0.5 && s(1) <= by + 0.5) || (s(1) <= bx + 0.5 && s(0) <= by + 0.5);
         assert!(fits && s(2) <= bed[2] + 0.5, "{} ({} x {}) does not fit {bx} x {by}", p["name"], s(0), s(1));
     }
+}
+
+/// Floor mode: the deepest band between a floor cut and the top of the slab above it, mm.
+fn floor_band(rep: &Value) -> f64 {
+    let f = &rep["floors"];
+    let tops: Vec<f64> = f["slabs_mm"].as_array().map(|a| a.iter().filter_map(|s| s["top"].as_f64()).collect()).unwrap_or_default();
+    let cuts: Vec<f64> = f["floor_cuts_mm"].as_array().map(|a| a.iter().filter_map(|c| c.as_f64()).collect()).unwrap_or_default();
+    cuts.iter().filter_map(|&c| tops.iter().copied().filter(|&t| t >= c).fold(None, |m: Option<f64>, t| Some(m.map_or(t, |m| m.min(t)))).map(|t| t - c)).fold(0.0, f64::max)
 }
 
 const P1S: &str = "Bambu Lab P1S";
@@ -99,7 +138,8 @@ fn d8_floors() {
 
 /// ESTRUCTURAL (Vectorworks frame): tower floors were not slabs (P74..P79 four storeys high),
 /// thin strips from the building's cuts, basement columns cleaned away, loose columns at the
-/// bottom (ground slab), hollow braces (interleaved element runs).
+/// bottom (ground slab), hollow braces (interleaved element runs), braces kept whole into the
+/// truss above them (pieces overlapping: checked for every model by `no_overlap`).
 #[test]
 fn estructural_floors() {
     let Some(r) = run("ESTRUCTURAL.stl", "ESTRUCTURAL.stl", json!({"scale": 100, "floors": 1, "printer": P1S})) else { return };
@@ -111,6 +151,19 @@ fn estructural_floors() {
     assert_eq!(r["ground_slab"]["added"], true);
     assert!(r["clean"]["columns_kept"].as_u64().unwrap() >= 35, "{}", r["clean"]);
     assert!(r["cut_check"]["uncapped"].as_u64().unwrap() <= 6, "{}", r["cut_check"]);
+
+}
+
+/// Split along the slabs (floor_shape slabs) on the frame and the reference model: no
+/// overlapping pieces, every piece fits (the general rules and `no_overlap`), nothing taller
+/// than a storey and its beams.
+#[test]
+fn along_the_slabs() {
+    for (file, scale) in [("ESTRUCTURAL.stl", 100), ("reference.stl", 100)] {
+        let Some(r) = run(file, file, json!({"scale": scale, "floors": 1, "floor_shape": "slabs", "printer": P1S})) else { continue };
+        let h = r["parts"].as_array().unwrap().iter().map(|p| p["size"][2].as_f64().unwrap()).fold(0.0, f64::max);
+        assert!(h < 40.0, "{file}: a piece {h} mm high");
+    }
 }
 
 /// The reference model at 1:100 on a P1S, margin 2, floor cut auto: the top level overlapped
@@ -120,4 +173,7 @@ fn estructural_floors() {
 fn reference_floors_1_to_100() {
     let Some(r) = run("reference.stl", "reference.stl", json!({"scale": 100, "floors": 1, "floor_cut": "auto", "margin": 2, "printer": P1S})) else { return };
     assert_eq!(r["cuts_mm"]["x"], json!([190.0]));
+    // columns ending under the slab above are cut where they meet it, not under the beams
+    // (485 elements cut before, 459 after; 235 cut at the slab instead)
+    assert!(r["cut_where_they_meet_above"].as_u64().unwrap() >= 200, "{}", r["cut_where_they_meet_above"]);
 }

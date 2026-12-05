@@ -69,6 +69,8 @@ pub struct Opts {
     /// scale only: the whole model at print size as scaled.stl, nothing cleaned or cut
     pub scale_only: bool,
     pub dry_run: bool,
+    /// extra image of some pieces (`render::pieces_view`): "P12,P14@az,el", "" none
+    pub render: String,
     pub exploded: bool,
     pub labels: bool,
     /// write plates/plate_NN.3mf and all_plates_orca_bambu.3mf
@@ -77,6 +79,8 @@ pub struct Opts {
     pub floors: usize,
     /// where floor cuts go: under the beams (default), auto (per slab, under the beams of a frame, else under the slab), at slab undersides, or at slab tops
     pub floor_cut: crate::split::FloorCut,
+    /// floor pieces split along a plane at each floor ("plane") or along the slabs ("slabs")
+    pub floor_shape: String,
     /// real printer (Orca preset or model name): sets the bed from its profile and
     /// enables all_plates_orca_bambu.3mf. None: generic `bed`, no all-plates file.
     pub printer: Option<String>,
@@ -114,11 +118,13 @@ impl Default for Opts {
             no_rotate: false,
             scale_only: false,
             dry_run: false,
+            render: String::new(),
             exploded: true,
             labels: true,
             threemf: true,
             floors: 0,
             floor_cut: crate::split::FloorCut::Beams,
+            floor_shape: "plane".into(),
             printer: None,
             seed: 0,
             max_pieces: MAX_PIECES,
@@ -163,8 +169,9 @@ pub const OPTIONS: &[OptInfo] = &[
     switch("keep_interior", "--remove-interior", false, "Remove interior geometry: keeps only what is seen from outside (and stairs and columns), dropping interior walls, rooms and furniture. Off (default): every element is kept, so split by floor gives floor-plan cross-sections. Parts too thin to print (min feature) are dropped either way.", ""),
     opt("threshold", "--threshold", "T", "How much of the open sky an element must see to stay (0 to 1). Raise if interior walls survive; lower if exterior walls in light wells or courtyards disappear. Default 0.04."),
     opt("min_feature", "--min-feature", "MM", "Elements thinner than this at print scale are dropped (glass, railings, mullions). Use your nozzle width; 0 keeps everything. Default 0.4."),
-    opt("floors", "--floors", "N", "Cuts between storeys so each floor lifts off: one piece per N storeys (0 off). Floors are found from large horizontal slab faces. A level that fits the bed (turned on the plate if needed) stays whole; one that does not gets cuts in X and Y, and a stack taller than the bed gets an extra cut."),
+    opt("floors", "--floors", "N", "Cuts between storeys so each floor lifts off: one piece per N storeys (0 off). Floors are found from large horizontal slab faces. A level that fits the bed (turned on the plate if needed) stays whole; one that does not gets cuts in X and Y, and a stack taller than the bed gets an extra cut. A column, wall or brace that ends under the slab above stays whole in its storey, or is cut where it meets the slab or beams above rather than under the beams; buildings side by side each get their own floors."),
     opt("floor_cut", "--floor-cut", "C", "Under the beams (beams, default): the beams under each slab go with the floor above, so each storey ends in columns and walls with nothing across their tops to support; the slab between the beams starts a beam depth above the bed. On masonry, lintels and window heads can read as beams: use auto or under there. Auto: per floor, under the beams where that leaves less overhang (a frame, where beams outweigh the slab between them), else under the slab. Under the slab (under): each piece carries its own floor slab; beams under it stay with the storey below, as a ring across its top. In all three the storey below stays open on top, so lifting a floor shows the rooms below. Top: the slab stays with the storey below as its ceiling."),
+    opt("floor_shape", "--floor-shape", "S", "How a floor separates from the storey below. Plane (default): one level cut at each floor (see Floor cut); a column, wall or brace ending under the slab above stays whole in its storey when it overlaps nothing above, else it is cut where it meets the slab or beams. Slabs: each floor's slab elements go up whole even where they step or slope below that level, and everything crossing the floor is cut where it meets it (a column through the slab at its underside). Pieces never overlap in either."),
     opt("slivers", "--slivers", "M", "Bodies that hang below a slab (beam drops, soffits) and end up in the piece under the cut, touching only the cut plane: printed upright they start in mid-air. Drop (default): removed, so every piece keeps a flat floor. Attach: moved to the piece above (or dropped when that piece would no longer fit the bed); it hangs under that piece's floor, which then needs supports. Keep: left loose. A warning says when there are any."),
     opt("ground_slab", "--ground-slab", "MODE", "A slab under the model, so columns and footings that stand on nothing print as one piece instead of many loose ones: the outline (in plan) of everything on the bed, 0.3 m wider (real), 1.2 mm thick at print size, under the model's lowest point. Auto (default): only when the model has no floor at its bottom (no large upward face within 1 m real of its lowest point). On: always. Off: never."),
     opt("flatten", "--flatten", "M", "Flatten under slabs, for models remeshed or subdivided in a sculpting program, whose slab undersides are wavy and whose edges carry small lips: with split by floor, everything up to this depth (real metres) under each slab's underside is snapped up onto it, so shallow downstands, lintels and edge beams join a flat slab and no thin bar is left across the top of the storey below. Deeper beams stay. 0 (default): off. Try 0.2."),
@@ -182,6 +189,7 @@ pub const OPTIONS: &[OptInfo] = &[
     switch("labels", "--no-labels", false, "Writes piece names (P01, P02...) on the exploded view.", "Exploded view without piece names."),
     switch("scale_only", "--scale-only", true, "Scale only: writes the whole model at print size as scaled.stl, with nothing cleaned and nothing cut (and preview.png and report.json). Units and scale work as for a full run; a warning says when the model is bigger than the bed. Other options are not used.", ""),
     switch("dry_run", "--dry-run", true, "Report only (report.json): size, cuts and pieces per scale; no print files.", ""),
+    opt("render", "--render", "SPEC", "Also writes render_<pieces>.png: the named pieces only, pulled apart as in the exploded view, close up and large (for checking cuts). SPEC is the piece names, comma separated, optionally with the view after @: degrees from the front towards the right, then degrees above (default -35,30), e.g. P12,P14@-35,30."),
     opt("seed", "", "", "Random seed of the exterior analysis."),
     opt("preview", "", "", "Write preview.png: the cleaned model at print size with the bed and a scale bar."),
     opt("scale_from_file", "", "", "The user has not set a scale for this file: a scale model keeps its own."),
@@ -314,6 +322,7 @@ impl Opts {
             "no_rotate" => self.no_rotate = boolean(key, v)?,
             "scale_only" => self.scale_only = boolean(key, v)?,
             "dry_run" => self.dry_run = boolean(key, v)?,
+            "render" => self.render = t(),
             "exploded" => self.exploded = boolean(key, v)?,
             "labels" => self.labels = boolean(key, v)?,
             "threemf" => self.threemf = boolean(key, v)?,
@@ -323,6 +332,13 @@ impl Opts {
             "plate_labels" => self.plate_labels = boolean(key, v)?,
             "floors" => self.floors = num(key, v)?.max(0.0) as usize,
             "floor_cut" => self.floor_cut = crate::split::FloorCut::parse(&t())?,
+            "floor_shape" => {
+                let m = t();
+                if m != "plane" && m != "slabs" {
+                    return Err("floor_shape: plane or slabs".into());
+                }
+                self.floor_shape = m;
+            }
             "slivers" => self.slivers = crate::sliver::SliverMode::parse(&t())?,
             "max_pieces" => self.max_pieces = num(key, v)?.max(0.0) as usize,
             "seed" => self.seed = num(key, v)?.max(0.0) as u64,

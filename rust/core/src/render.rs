@@ -261,6 +261,66 @@ pub fn exploded_view(pieces: &[PieceView], labels: bool, floors: bool) -> Img {
     out
 }
 
+/// The named pieces (labels, e.g. "P12") alone, offset as in `exploded_view`, seen from
+/// `az` degrees right of the front and `el` degrees above, framed close: for checking cuts.
+pub fn pieces_view(pieces: &[PieceView], names: &[String], floors: bool, az: f64, el: f64, w: usize, h: usize) -> Img {
+    let mut sizes: Vec<f64> = pieces.iter().map(|p| p.size.iter().cloned().fold(0.0, f64::max)).collect();
+    sizes.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let med = if sizes.is_empty() { 0.0 } else { sizes[sizes.len() / 2] };
+    let gap = (0.12 * med).max(10.0);
+    let zgap = if floors { 3.0 * gap } else { gap };
+    let sel: Vec<usize> = (0..pieces.len()).filter(|&i| names.iter().any(|n| n == &pieces[i].label)).collect();
+    let off = |p: &PieceView| [p.cell[0] as f64 * gap, p.cell[1] as f64 * gap, p.cell[2] as f64 * zgap];
+    let (a, e) = (az.to_radians(), el.to_radians());
+    let cam = [a.sin() * e.cos(), -a.cos() * e.cos(), e.sin()];
+    let d = [-cam[0], -cam[1], -cam[2]];
+    let r = unit(cross(d, [0.0, 0.0, 1.0]));
+    let u = cross(r, d);
+    let (mut pr, mut pu) = ((f64::INFINITY, f64::NEG_INFINITY), (f64::INFINITY, f64::NEG_INFINITY));
+    for &i in &sel {
+        let o = off(&pieces[i]);
+        for v in pieces[i].tris.iter().flatten() {
+            let q = [v[0] as f64 + o[0], v[1] as f64 + o[1], v[2] as f64 + o[2]];
+            pr = (pr.0.min(dot(q, r)), pr.1.max(dot(q, r)));
+            pu = (pu.0.min(dot(q, u)), pu.1.max(dot(q, u)));
+        }
+    }
+    let mut img = Img::new(w, h + 22, [255; 3]);
+    img.text(8.0, 7.0, &format!("{}  (view {} deg right of front, {} deg above)", if sel.is_empty() { format!("no piece named {}", names.join(", ")) } else { names.join(", ") }, g(az), g(el)), [0; 3]);
+    if sel.is_empty() {
+        return img;
+    }
+    let (mr, mu) = ((pr.0 + pr.1) / 2.0, (pu.0 + pu.1) / 2.0);
+    let span = ((pr.1 - pr.0) / w as f64).max((pu.1 - pu.0) / h as f64).max(1e-9) * 1.08;
+    let light = unit([0.4, -0.5, 0.75]);
+    let mut zb = vec![f32::INFINITY; w * (h + 22)];
+    let proj = |q: [f64; 3]| [(dot(q, r) - mr) / span + w as f64 / 2.0, -(dot(q, u) - mu) / span + h as f64 / 2.0 + 22.0, dot(q, d)];
+    for &i in &sel {
+        let (p, o) = (&pieces[i], off(&pieces[i]));
+        let col = PIECE_COLOURS[i % PIECE_COLOURS.len()];
+        for t in p.tris {
+            let v: [[f64; 3]; 3] = std::array::from_fn(|j| [t[j][0] as f64 + o[0], t[j][1] as f64 + o[1], t[j][2] as f64 + o[2]]);
+            let nrm = unit(cross(sub(v[1], v[0]), sub(v[2], v[0])));
+            let sh = 0.35 + 0.65 * dot(nrm, light).abs();
+            raster(&mut img, &mut zb, [proj(v[0]), proj(v[1]), proj(v[2])], [(col[0] as f64 * sh) as u8, (col[1] as f64 * sh) as u8, (col[2] as f64 * sh) as u8]);
+        }
+    }
+    for &i in &sel {
+        let o = off(&pieces[i]);
+        let (mut cc, mut m) = ([0.0; 3], 0.0);
+        for v in pieces[i].tris.iter().flatten() {
+            for k in 0..3 {
+                cc[k] += v[k] as f64 + o[k];
+            }
+            m += 1.0;
+        }
+        let q = proj([cc[0] / m, cc[1] / m, cc[2] / m]);
+        img.rect([q[0] - 14.0, q[1] - 7.0, q[0] + 14.0, q[1] + 7.0], [0; 3], Some([255; 3]));
+        img.text(q[0] - 11.0, q[1] - 4.0, &pieces[i].label, [0; 3]);
+    }
+    img
+}
+
 /// Input preview: the cleaned model at print size in one iso view, the printer
 /// bed footprint beside it, and a map-style scale bar in real metres with its
 /// printed length. `pts` in model mm (min corner at the origin).

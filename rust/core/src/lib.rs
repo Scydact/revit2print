@@ -4,6 +4,7 @@
 
 pub mod bvh;
 pub mod cut;
+pub mod geom;
 pub mod mesh;
 pub mod options;
 pub mod orient;

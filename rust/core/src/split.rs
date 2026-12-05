@@ -292,8 +292,14 @@ pub const CUT_CLEAR: f64 = 0.05;
 /// top: at slab tops. Cuts less than 0.5 m real above the base, or with no storey above
 /// them, are skipped. Returns (cuts, notes for the log).
 pub fn floor_cuts(slabs: &[Slab], height: f64, mpm: f64, every: usize, mode: FloorCut) -> (Vec<f64>, Vec<String>) {
+    let (c, _, notes) = floor_cuts_tops(slabs, height, mpm, every, mode);
+    (c, notes)
+}
+
+/// `floor_cuts`, with the top of the slab each cut is under (the cut itself in top mode).
+pub fn floor_cuts_tops(slabs: &[Slab], height: f64, mpm: f64, every: usize, mode: FloorCut) -> (Vec<f64>, Vec<f64>, Vec<String>) {
     let mut notes = vec![];
-    let mut all: Vec<f64> = vec![];
+    let mut all: Vec<(f64, f64)> = vec![];
     let under = mode != FloorCut::Top;
     for s in slabs {
         let beams = mode == FloorCut::Beams || (mode == FloorCut::Auto && s.beams_better);
@@ -315,14 +321,14 @@ pub fn floor_cuts(slabs: &[Slab], height: f64, mpm: f64, every: usize, mode: Flo
         if z < 0.5 * mpm || height - z < above {
             continue;
         }
-        if all.last().is_some_and(|&l| z - l < 1.0 * mpm) {
+        if all.last().is_some_and(|&(l, _)| z - l < 1.0 * mpm) {
             continue; // split levels or double slabs: one cut per storey
         }
-        all.push(z);
+        all.push((z, s.top.max(z)));
     }
     let every = every.max(1);
-    let cuts = all.iter().enumerate().filter(|(i, _)| (i + 1) % every == 0).map(|(_, &z)| z).collect();
-    (cuts, notes)
+    let kept: Vec<(f64, f64)> = all.iter().enumerate().filter(|(i, _)| (i + 1) % every == 0).map(|(_, &z)| z).collect();
+    (kept.iter().map(|c| c.0).collect(), kept.iter().map(|c| c.1).collect(), notes)
 }
 
 #[cfg(test)]
