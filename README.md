@@ -69,7 +69,7 @@ floating slivers get supports.
 | `--margin` | 2.5 mm | XY space kept free per side for brim or skirt; a warning names plates with pieces within 5 mm of the bed edge |
 | `--threshold` | 0.04 | Raise if interior walls survive; lower if exterior walls in light wells disappear |
 | `--min-feature` | 0.4 mm | Your nozzle width; `0` keeps everything |
-| `--keep-interior` | off | Keep interior walls and furniture: cutaways, and with `--floors` floor-plan cross-sections. Too-thin parts are still removed |
+| `--remove-interior` | off | Keep only what is seen from outside (plus stairs and columns); off keeps interior walls and furniture (with `--floors`, floor-plan cross-sections). Too-thin parts are removed either way |
 | `--no-rotate` | off | Do not turn the model 90 degrees in plan |
 | `--floors N` | off | Split by floor: one piece per N storeys, for a lift-off model. X/Y cuts for the bed still apply |
 | `--slivers` | `attach` | Bodies left touching only a cut above them (beam drops under a slab) would print in mid-air: `attach` moves them to the piece above (dropped if that piece would no longer fit), `drop` removes them, `keep` leaves them. A warning says when there are any |
@@ -95,7 +95,7 @@ test results are in [NOTES.md](NOTES.md).
   Split-level or sloped floors are not detected. Floor mode is only in the Rust version.
 
 - An STL welded into one shell cannot be split into elements. Clean it in Revit
-  instead (view filters) and use `--keep-interior`.
+  instead (view filters); leave `--remove-interior` off.
 - Stairs are found by evenly spaced treads; ramps are not treated as stairs.
 - Thin-feature removal uses each element's bounding box.
 

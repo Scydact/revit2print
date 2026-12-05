@@ -90,7 +90,7 @@ pub(super) fn clean(p: &mut Prepared, o: &Opts, rep: &mut Map<String, Value>, lo
     }
     let kept: Vec<usize> = (0..nc).filter(|&e| keep[e]).collect();
     if kept.is_empty() {
-        return Err("nothing left after cleaning: try a lower threshold, --keep-interior or --min-feature 0".into());
+        return Err("nothing left after cleaning: try a lower threshold, without --remove-interior, or --min-feature 0".into());
     }
 
     // ---- compact to kept elements, metres -> model mm (f64)

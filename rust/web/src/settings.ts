@@ -13,7 +13,7 @@ export type Form = {
 export const DEFAULTS: Form = {
   scale: "100", bed: "p:Bambu Lab P1S 0.4 nozzle", bw: "256", bd: "256", bh: "256", units: "auto", from: "",
   margin: "2.5", sliv: "drop", thr: "0.04", minf: "0.4", pang: "",
-  opt: false, lay: true, plab: false, keepint: false, norot: false,
+  opt: false, lay: true, plab: false, keepint: true, norot: false,
   expl: true, lbl: true, tmf: true, floors: "0", fcut: "beams", flat: "0", ground: "auto",
 };
 
@@ -26,6 +26,9 @@ function loadSaved(): Form {
   // 2026-12-04 the slivers default went from attach to drop: settings saved before then
   // carry the old default, not a choice
   if (!saved.v2) delete saved.sliv;
+  // 2026-12-04 interior geometry is kept by default (Remove interior geometry, off): a saved
+  // keepint from before then is the old default, not a choice
+  if (!(saved as { v3?: boolean }).v3) delete saved.keepint;
   const f = { ...DEFAULTS };
   for (const k of Object.keys(DEFAULTS) as (keyof Form)[]) if (k in saved) (f as Record<string, unknown>)[k] = saved[k];
   return f;
@@ -33,7 +36,7 @@ function loadSaved(): Form {
 
 export const form = signal<Form>(loadSaved());
 effect(() => {
-  try { localStorage.setItem(SKEY, JSON.stringify({ ...form.value, v2: true })); } catch (_) { /* private mode */ }
+  try { localStorage.setItem(SKEY, JSON.stringify({ ...form.value, v2: true, v3: true })); } catch (_) { /* private mode */ }
 });
 
 export function setField<K extends keyof Form>(k: K, v: Form[K]) {
@@ -94,11 +97,13 @@ export const LABELS: Record<keyof Form, string> = {
   scale: "Scale 1:", bed: "Printer", bw: "Custom bed width", bd: "Custom bed depth", bh: "Custom bed height", units: "Export units",
   from: "File already at 1:", margin: "Brim margin, mm", sliv: "Floating slivers", thr: "Exterior threshold", minf: "Min feature, mm",
   pang: "Plan rotation, deg", opt: "Optimise plates", lay: "Lay pieces down", plab: "Label pieces on the plate",
-  keepint: "Keep interior geometry", norot: "Do not rotate 90 degrees", expl: "Exploded view", lbl: "Names in it", tmf: "3MF files",
+  keepint: "Remove interior geometry", norot: "Do not rotate 90 degrees", expl: "Exploded view", lbl: "Names in it", tmf: "3MF files",
   floors: "Split by floor", fcut: "Floor cut", flat: "Flatten under slabs (m)", ground: "Ground slab",
 };
 
 function shown(k: keyof Form, v: unknown): string {
+  // the panel's box removes interior geometry: on when it is not kept
+  if (k === "keepint") return v ? "off" : "on";
   if (typeof v === "boolean") return v ? "on" : "off";
   if (k === "bed") {
     const s = String(v);

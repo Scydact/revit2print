@@ -115,7 +115,7 @@ impl Default for App {
             margin: "2.5".into(),
             threshold: "0.04".into(),
             min_feature: "0.4".into(),
-            keep_interior: false,
+            keep_interior: true,
             no_rotate: false,
             exploded: true,
             labels: true,
@@ -616,7 +616,11 @@ impl eframe::App for App {
                     }
                 }).response.on_hover_text(help("slivers"));
                 ui.add_space(12.0);
-                ui.checkbox(&mut self.keep_interior, "Keep interior geometry (cross-sections)").on_hover_text(help("keep_interior"));
+                // the option keeps interior geometry; the box removes it (off by default)
+                let mut remove = !self.keep_interior;
+                if ui.checkbox(&mut remove, "Remove interior geometry").on_hover_text(help("keep_interior")).changed() {
+                    self.keep_interior = !remove;
+                }
             });
             egui::CollapsingHeader::new("Advanced").default_open(false).show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {

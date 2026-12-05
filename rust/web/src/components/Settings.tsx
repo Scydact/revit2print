@@ -127,7 +127,9 @@ export function Settings() {
             <div class="fields">
               <Sel k="units" label="Export units" opt="units" options={["auto", "m", "mm", "cm", "ft", "in"].map((u) => [u, u])} />
               <Num k="from" label="File already at 1:" opt="from_scale" min="0" placeholder="auto" />
-              <Chk k="keepint" label="Keep interior geometry" opt="keep_interior" wide />
+              <div class="wide">
+                <label class="chk"><input type="checkbox" checked={!f.keepint} onChange={(e) => setField("keepint", !e.currentTarget.checked)} /> Remove interior geometry<Help opt="keep_interior" /></label>
+              </div>
             </div>
             <div class="group">Cleaning</div>
             <div class="fields">

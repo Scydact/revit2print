@@ -29,7 +29,7 @@ const SHORT: Record<string, string> = {
   margin: "Space kept around each piece for the brim. 2.5 mm by default; 5 fits a normal brim but may split more.",
   units: "Units of the Revit export. Auto reads them from the storey height (or a 1:N in the file name).",
   from_scale: "For a model already at print size: its scale (auto reads it from the file name or storey height).",
-  keep_interior: "Keeps interior walls and rooms, not only the outside (floor plans when split by floor).",
+  keep_interior: "Keeps only what is seen from outside (and stairs, columns). Off: everything is kept.",
   threshold: "How much open sky an element must see to stay. Raise it if interior walls survive.",
   min_feature: "Parts thinner than this at print scale are dropped. Use your nozzle width.",
   floors: "Cuts between storeys so each floor lifts off: one piece per N storeys.",

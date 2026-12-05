@@ -10,7 +10,7 @@ export function openGuide(section?: string) {
 
 const OPTIONS: [string, [string, string][]][] = [
   ["Print", [["scale", "Scale"], ["printer", "Printer"], ["bed", "Generic bed"], ["margin", "Brim margin"]]],
-  ["Clean", [["units", "Export units"], ["from_scale", "File already at 1:"], ["keep_interior", "Keep interior geometry"], ["threshold", "Exterior threshold"], ["min_feature", "Min feature"]]],
+  ["Clean", [["units", "Export units"], ["from_scale", "File already at 1:"], ["keep_interior", "Remove interior geometry"], ["threshold", "Exterior threshold"], ["min_feature", "Min feature"]]],
   ["Split", [["floors", "Split by floor"], ["floor_cut", "Floor cut"], ["slivers", "Floating slivers"], ["flatten", "Flatten under slabs"], ["ground_slab", "Ground slab"], ["plan_angle", "Plan rotation"], ["no_rotate", "Do not rotate 90 degrees"]]],
   ["Plates", [["optimise_plates", "Optimise plates"], ["lay_down", "Lay pieces down"], ["plate_labels", "Label pieces on the plate"], ["threemf", "3MF files"], ["exploded", "Exploded view"], ["labels", "Names in it"]]],
 ];
@@ -31,7 +31,7 @@ export function Guide() {
       <h3 id="guide-steps">Steps</h3>
       <ol>
         <li><b>Load.</b> Pick or drop a Revit STL. It is read and shown in 3D as exported (Original), at the scale you choose. Nothing is cleaned yet, and the model never leaves this computer.</li>
-        <li><b>Clean.</b> Keeps what is seen from outside (and the stairs), drops parts too thin to print at your scale, and plans the cuts. You get the cleaned model in 3D, the summary and the pieces needed at each scale. No print files.</li>
+        <li><b>Clean.</b> Drops parts too thin to print at your scale (and, with Remove interior geometry, what is not seen from outside), and plans the cuts. You get the cleaned model in 3D, the summary and the pieces needed at each scale. No print files.</li>
         <li><b>Clean and split.</b> Also cuts the pieces, packs them on plates and writes the print files (the Files tab). The pieces and plates show first; the files follow in the background.</li>
       </ol>
       <p>Changing an option runs nothing: the results say when they are out of date, and you clean or split again. The slow part, the exterior analysis, runs once per file; changing the export units or the file's scale redoes it. While the model is read, cleaned or split, the settings are locked; Cancel stops at the next step and keeps the model loaded.</p>
@@ -68,7 +68,7 @@ export function Guide() {
         <dt>It splits into more pieces than needed, but I know the piece fits the plate.</dt>
         <dd>Lower the <b>brim margin</b> (Print): it is the space kept free on every side of a piece for the slicer's brim, 2.5 mm by default, taken off the bed. At 0 to 1 mm more pieces print whole, but keep the brim that narrow in the slicer (or print without one), and pieces may sit right at the bed's edge. Also check the printer: a real printer uses its usable area (the Bambu cutter corner is left out), and keep "Do not rotate 90 degrees" off.</dd>
         <dt>Columns, walls or other parts are missing after Clean.</dt>
-        <dd>Clean keeps what is seen from outside. Lower the <b>exterior threshold</b> (Clean) or turn on <b>Keep interior geometry</b>. Parts thinner than the <b>min feature</b> at your scale are dropped too: at 1:200 a 6 cm mullion is 0.3 mm. Compare the Original and Cleaned views to see what went.</dd>
+        <dd>With <b>Remove interior geometry</b> on (Clean), only what is seen from outside stays: turn it off, or lower the <b>exterior threshold</b>. Parts thinner than the <b>min feature</b> at your scale are dropped too: at 1:200 a 6 cm mullion is 0.3 mm. Compare the Original and Cleaned views to see what went.</dd>
         <dt>Several storeys come out as one piece.</dt>
         <dd>Turn on <b>Split by floor</b> (Split). Floors are found from large flat slab faces; the Summary lists the slabs found. A storey without a slab (a roof terrace, a void) stays with the one below.</dd>
         <dt>There are thin bars or bits of the next floor on top of a piece.</dt>

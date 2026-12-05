@@ -22,7 +22,7 @@ fn test_house_1_to_50_bambu() {
         Ok(())
     })
     .unwrap();
-    let o = Opts { scale: 50.0, ..Default::default() };
+    let o = Opts { scale: 50.0, keep_interior: false, ..Default::default() };
     let mut out = Mem::default();
     let rep = pipeline::run(mesh, "house.stl", &o, &mut out, &mut |_| {}).unwrap();
     assert_eq!(rep["units"]["unit"], "mm");
@@ -81,7 +81,7 @@ fn test_house_split_by_floor() {
     })
     .unwrap();
     // under each slab: 3 storeys + roof, the 2 hidden floor slabs kept
-    let o = Opts { scale: 50.0, floors: 1, ..Default::default() };
+    let o = Opts { scale: 50.0, floors: 1, keep_interior: false, ..Default::default() };
     let rep = pipeline::run(load(), "house.stl", &o, &mut Mem::default(), &mut |_| {}).unwrap();
     assert_eq!(rep["clean"]["elements_out"], 19);
     // a hair (0.05 mm) under the slab undersides at 64, 124, 184 mm

@@ -95,7 +95,7 @@ target/release/revit2print-gui
 cargo test --release -p r2p-core
 ```
 
-CLI options: `--scale --bed --units --margin --threshold --min-feature --keep-interior
+CLI options: `--scale --bed --units --margin --threshold --min-feature --remove-interior
 --no-rotate --floors --floor-cut --out --dry-run --no-exploded --no-labels --no-3mf`, plus `--threads N`.
 Split by floor (`--floors`) and real printers (`--printer`, `--list-printers`) are Rust only.
 Any scale > 0 works (`--scale 1` is full size). A Run that needs more than 5000 pieces stops with a

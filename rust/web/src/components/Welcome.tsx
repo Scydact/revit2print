@@ -51,7 +51,7 @@ export function Welcome(p: { onPick: () => void }) {
       <h2>Revit model to 3D printed parts</h2>
       <ol class="how">
         <li><b>Load</b> a Revit STL export and choose the scale: it shows here in 3D, as exported.</li>
-        <li><b>Clean</b>: at your scale, the outside is kept and parts too thin to print go.</li>
+        <li><b>Clean</b>: at your scale, parts too thin to print go (and the interior too, if you choose).</li>
         <li><b>Clean and split</b>: the fewest pieces that fit your printer, packed on plates, ready for the slicer.</li>
       </ol>
       <button class="pri big" onClick={p.onPick}>Choose an STL file</button>

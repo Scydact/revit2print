@@ -869,6 +869,13 @@ Design (core/src/plates.rs), option --optimise-plates (off by default):
   R2P_REAL_MODELS (absolute path); missing ones skipped. Local links: _archive/real_models.
 - FAQ in the Guide tab.
 
+## Interior geometry kept by default (2026-12-04)
+- User: removing interior geometry is extra processing, so it is opt-in. Option key stays
+  keep_interior (now true by default); the CLI switch is --remove-interior; web and desktop
+  show "Remove interior geometry", off. Saved web settings from before drop keepint once (v3).
+  Tests that check cleaning set keep_interior false (pipeline.rs house tests, real_models.rs).
+- Repo rule from now on: main only gets complete features; multi-commit work on a branch.
+
 ## Queue (user requests, 2026-12-03)
 1. Plate optimisation: done (see "Plate optimisation" above). Possible next steps: score poses
    by support volume (area x height) instead of area; check against a slicer; part strength

@@ -35,6 +35,11 @@ fn run(file: &str, name: &str, opts: Value) -> Option<Value> {
         Ok(())
     })
     .unwrap();
+    // the cases were set with interior geometry removed (the default until 2026-12-04)
+    let mut opts = opts;
+    if opts.get("keep_interior").is_none() {
+        opts["keep_interior"] = json!(false);
+    }
     let mut o = Opts::from_json(&opts).unwrap();
     o.exploded = false;
     o.threemf = false;
