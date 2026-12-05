@@ -82,6 +82,16 @@ function overhangMaterial(minZ: number, clip: THREE.Plane) {
   });
 }
 
+/// lines every `step` mm over a rectangle at height z (snapped to the step from the corner)
+function gridLines(x0: number, y0: number, x1: number, y1: number, z: number, step: number, color: number) {
+  const v: number[] = [];
+  for (let x = x0; x <= x1 + 1e-6; x += step) v.push(x, y0, z, x, y1, z);
+  for (let y = y0; y <= y1 + 1e-6; y += step) v.push(x0, y, z, x1, y, z);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(v, 3));
+  return new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color }));
+}
+
 /// one camera for the original, cleaned and exploded views (they line up), one for the plates
 const camKey = (m: Mode) => (m === "plates" ? "plates" : "scene");
 
@@ -413,6 +423,7 @@ export class Viewer {
     this.styleAll();
     this.fadePlates();
     this.lights();
+    this.helpersUpdate();
     if (this.shown() === "plates") this.slideTo(this.plateGroups[k - 1]);
     this.save();
     this.render();
@@ -560,13 +571,13 @@ export class Viewer {
       this.helpers.add(a);
     }
     if (this.state.v.grid) {
-      // 10 mm squares, 50 mm lines a little darker (print mm)
-      const n = Math.ceil(Math.max(size.x, size.y) / 50) * 50 + 100;
-      for (const [step, col] of [[10, 0xcfcfcb], [50, 0xa9a9a4]] as const) {
-        const gr = new THREE.GridHelper(n, n / step, col, col);
-        gr.rotation.x = Math.PI / 2;
-        gr.position.set(box.min.x + size.x / 2, box.min.y + size.y / 2, box.min.z - 0.05);
-        this.helpers.add(gr);
+      // 10 mm squares, 50 mm lines a little darker (print mm): on every plate's bed in the
+      // plates view, else under what is shown (50 mm wider all round)
+      const areas: THREE.Box3[] = m === "plates"
+        ? this.plateGroups.filter((p) => p.visible).map((p) => new THREE.Box3().setFromObject(p.children.find((c) => (c as THREE.Mesh).isMesh && ((c as THREE.Mesh).material as THREE.MeshBasicMaterial).isMeshBasicMaterial) ?? p))
+        : [box.clone().expandByVector(new THREE.Vector3(50, 50, 0))];
+      for (const a of areas) {
+        for (const [step, col] of [[10, 0xcfcfcb], [50, 0xa9a9a4]] as const) this.helpers.add(gridLines(a.min.x, a.min.y, a.max.x, a.max.y, m === "plates" ? 0.02 : box.min.z - 0.05, step, col));
       }
     }
     if (this.state.v.com) {
