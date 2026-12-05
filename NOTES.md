@@ -944,6 +944,26 @@ Design (core/src/plates.rs), option --optimise-plates (off by default):
 - Not done yet: other plates of a project (a plate choice), 3MF colours/materials, the desktop
   GUI. The 3D view's tab still says "Cleaned" for a scale-only model.
 
+## Split by floor: fewer cuts, buildings, joints, along the slabs (2026-12-05, merged for v0.2.0)
+- User report (ESTRUCTURAL): columns and braces cut a hair under the slab above (P12/P14), one
+  set of floor levels for two buildings side by side, then P43 and P51 overlapping.
+- Elements that end under the floor cut stay whole in the level below (per element `skip` and
+  `lift` in the cut grid, layout::z_skips). Buildings: connected 1 m plan cells of the
+  footprint (thin ground elements ignored), each with its own floor levels (Floors.mask/owner).
+- No overlap: a kept-whole element must not reach into what goes up with the floor (tri_box
+  and a winding containment test on its section, geom.rs; heights settle iteratively, they only
+  go down). Regression test: core/tests/floor_joints.rs, a synthetic frame (columns into the
+  slab, a brace into the beam); it fails on 875b949 (720 mm3) and passes now (Tested).
+- Option floor_shape: plane (default) or slabs (each floor's slab elements go up whole when at
+  most 1 m thick and inside their storey; crossing elements are cut where they meet the floor).
+  On ESTRUCTURAL, the reference model, d8 and the test house both give the same pieces and
+  plates with 0 overlap (Tested); slabs moves 451 vs 235 reference-model cuts to the slab
+  underside. Plane stays the default until a stepped-floor model shows a difference.
+- CLI --render "P12,P14@az,el": a close-up image of named pieces; examples/floor_stats.rs prints
+  per-model cut counts and clash checks (R2P_REAL_MODELS, FLOOR_SHAPE, CLASH=1).
+- Desktop app: sends the whole options object to Opts::from_json, so floor_shape works there
+  with no desktop change.
+
 ## Queue (user requests, 2026-12-03)
 1. Plate optimisation: done (see "Plate optimisation" above). Possible next steps: score poses
    by support volume (area x height) instead of area; check against a slicer; part strength

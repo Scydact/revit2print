@@ -58,6 +58,14 @@
     const lr = E.runResult.value;
     const labels = Object.keys(lr?.r.meshes || {}).filter((k) => /_labels\.stl$/.test(k));
     await ok(!E.error.value && labels.length > 0 && !E.outputs.value.some(([p]) => /_labels\.stl$/.test(p)), `plate labels in the view only (${labels})`);
+
+    // ---- split by floor along the slabs: the option reaches the native core
+    S.form.value = { ...f0, floors: "1", fshape: "slabs" };
+    E.run();
+    await idle();
+    const fr = E.runResult.value?.r.report;
+    await ok(!E.error.value && E.runResult.value?.opts.floor_shape === "slabs" && fr?.floors?.floor_cuts_mm?.length > 0,
+      `split by floor along the slabs (${fr?.floors?.floor_cuts_mm?.length} cuts, ${fr?.parts?.length} pieces) ${E.error.value || ""}`);
     S.form.value = f0;
     E.run();
     await idle();
