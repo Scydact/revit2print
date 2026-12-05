@@ -391,9 +391,135 @@ pub(super) fn fix_inside_out(model: &mut Model, rep: &mut Map<String, Value>, lo
 
 /// Floor mode: the floor cuts in Z (model mm).
 /// Floor mode: the storey cuts in Z and, for each, the top of the slab it is under (model mm).
+/// With several buildings (`split_buildings`), each cut belongs to some of them (`mask`, one
+/// bit per building) and cuts only their elements (`owner`, per element).
 pub(super) struct Floors {
     pub cuts: Vec<f64>,
     pub tops: Vec<f64>,
+    /// per cut: the buildings it cuts (all bits when there is one building)
+    pub mask: Vec<u64>,
+    /// per element: its building (empty: one building)
+    pub owner: Vec<usize>,
+}
+
+const ALL: u64 = u64::MAX;
+
+/// Floor mode with buildings side by side (plan footprints apart, a plaza or ground slab
+/// under them allowed): each gets its own slabs and floor cuts, so one building's floors do
+/// not cut the other's storeys in the middle (Tested: tests/models/test_two_buildings_mm.stl,
+/// storeys of 3 and 3.75 m, cut at both buildings' levels). One building: `fl` unchanged.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn split_buildings(fl: Floors, model: &Model, mn: &[[f64; 3]], mx: &[[f64; 3]], placed: &Placed, o: &Opts, rep: &mut Map<String, Value>, log: &mut dyn FnMut(&str)) -> Floors {
+    let mpm = 1000.0 / o.scale;
+    let size = placed.size;
+    let nk = mn.len();
+    // a plan grid of 1 m (real), coarser on a huge site
+    let mut cell = mpm;
+    while (size[0] / cell + 2.0) * (size[1] / cell + 2.0) > 4e6 {
+        cell *= 2.0;
+    }
+    let (nx, ny) = ((size[0] / cell) as usize + 2, (size[1] / cell) as usize + 2);
+    let ci = |x: f64, n: usize| ((x / cell).floor().max(0.0) as usize).min(n - 1);
+    // thin elements at ground level (a plaza, terrain, the ground slab) join buildings, so
+    // they do not count for the footprints
+    let ground = |b: usize| mx[b][2] - mn[b][2] < 0.5 * mpm && mn[b][2] < 0.5 * mpm;
+    let mut occ = vec![false; nx * ny];
+    for b in (0..nk).filter(|&b| !ground(b)) {
+        for iy in ci(mn[b][1], ny)..=ci(mx[b][1], ny) {
+            for ix in ci(mn[b][0], nx)..=ci(mx[b][0], nx) {
+                occ[iy * nx + ix] = true;
+            }
+        }
+    }
+    // footprints: connected occupied cells
+    let mut comp = vec![usize::MAX; nx * ny];
+    let mut area: Vec<usize> = vec![];
+    for s in 0..nx * ny {
+        if !occ[s] || comp[s] != usize::MAX {
+            continue;
+        }
+        let id = area.len();
+        let (mut stack, mut n) = (vec![s], 0);
+        comp[s] = id;
+        while let Some(c) = stack.pop() {
+            n += 1;
+            let (x, y) = (c % nx, c / nx);
+            for (dx, dy) in [(-1i64, 0i64), (1, 0), (0, -1), (0, 1)] {
+                let (xx, yy) = (x as i64 + dx, y as i64 + dy);
+                if xx < 0 || yy < 0 || xx >= nx as i64 || yy >= ny as i64 {
+                    continue;
+                }
+                let d = yy as usize * nx + xx as usize;
+                if occ[d] && comp[d] == usize::MAX {
+                    comp[d] = id;
+                    stack.push(d);
+                }
+            }
+        }
+        area.push(n);
+    }
+    let big = area.iter().copied().max().unwrap_or(0);
+    // buildings: footprints of at least 15% of the largest; smaller ones (a kiosk, a tree)
+    // join the nearest building
+    let bld: Vec<usize> = (0..area.len()).filter(|&c| area[c] as f64 >= 0.15 * big as f64).collect();
+    if bld.len() < 2 || bld.len() > 64 {
+        return fl;
+    }
+    let mut cen = vec![[0.0f64; 3]; area.len()];
+    for s in 0..nx * ny {
+        if comp[s] != usize::MAX {
+            let c = &mut cen[comp[s]];
+            c[0] += (s % nx) as f64;
+            c[1] += (s / nx) as f64;
+            c[2] += 1.0;
+        }
+    }
+    let near = |x: f64, y: f64| -> usize {
+        (0..bld.len()).min_by(|&a, &b| {
+            let d = |i: usize| { let c = cen[bld[i]]; (c[0] / c[2] - x).powi(2) + (c[1] / c[2] - y).powi(2) };
+            d(a).partial_cmp(&d(b)).unwrap()
+        }).unwrap()
+    };
+    let owner: Vec<usize> = (0..nk).map(|b| {
+        let (x, y) = ((mn[b][0] + mx[b][0]) / 2.0 / cell, (mn[b][1] + mx[b][1]) / 2.0 / cell);
+        if !ground(b) {
+            let c = comp[ci(mn[b][1], ny) * nx + ci(mn[b][0], nx)];
+            if let Some(i) = bld.iter().position(|&k| k == c) {
+                return i;
+            }
+        }
+        near(x, y)
+    }).collect();
+    // each building's own slabs and floor cuts
+    let Model { pv, f, est } = model;
+    let pt = |v: u32| pv[v as usize];
+    let mut all: Vec<(f64, f64, u64)> = vec![];
+    let mut info = vec![];
+    for i in 0..bld.len() {
+        let els: Vec<usize> = (0..nk).filter(|&b| owner[b] == i).collect();
+        let tris: Vec<[u32; 3]> = els.iter().flat_map(|&b| f[est[b]..est[b + 1]].iter().copied()).collect();
+        let foot = area[bld[i]] as f64 * cell * cell;
+        let top = els.iter().map(|&b| mx[b][2]).fold(0.0, f64::max);
+        let slabs = find_slabs(&pt, &tris, foot, mpm);
+        let (cuts, tops, _) = floor_cuts_tops(&slabs, top, mpm, o.floors, o.floor_cut);
+        let ext = |k: usize| (els.iter().map(|&b| mn[b][k]).fold(f64::INFINITY, f64::min), els.iter().map(|&b| mx[b][k]).fold(f64::NEG_INFINITY, f64::max));
+        let (ex, ey) = (ext(0), ext(1));
+        log(&format!("floors: building {} (x {:.0}..{:.0}, y {:.0}..{:.0} mm, {} elements): {} slab(s), floor cuts at [{}] mm",
+            i + 1, ex.0, ex.1, ey.0, ey.1, els.len(), slabs.len(), cuts.iter().map(|z| format!("{z:.1}")).collect::<Vec<_>>().join(", ")));
+        info.push(json!({"x_mm": [r1(ex.0), r1(ex.1)], "y_mm": [r1(ey.0), r1(ey.1)], "elements": els.len(), "floor_cuts_mm": cuts.iter().map(|&z| r1(z)).collect::<Vec<_>>()}));
+        all.extend(cuts.iter().zip(&tops).map(|(&z, &t)| (z, t, 1u64 << i)));
+    }
+    all.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    // a cut at the same height in two buildings is one plane for both
+    let mut m: Vec<(f64, f64, u64)> = vec![];
+    for c in all {
+        match m.last_mut() {
+            Some(l) if (c.0 - l.0).abs() < 1e-6 => l.2 |= c.2,
+            _ => m.push(c),
+        }
+    }
+    rep.insert("buildings".into(), json!(info));
+    Floors { cuts: m.iter().map(|c| c.0).collect(), tops: m.iter().map(|c| c.1).collect(), mask: m.iter().map(|c| c.2).collect(), owner }
 }
 
 pub(super) fn floor_levels(slabs_m: &Option<Vec<Slab>>, placed: &Placed, o: &Opts, rep: &mut Map<String, Value>, log: &mut dyn FnMut(&str)) -> Option<Floors> {
@@ -427,7 +553,8 @@ pub(super) fn floor_levels(slabs_m: &Option<Vec<Slab>>, placed: &Placed, o: &Opt
         rep.insert("floors".into(), json!({"every": o.floors, "cut_at": match o.floor_cut { FloorCut::Top => "slab top", FloorCut::Under => "slab underside", FloorCut::Beams => "under the beams", FloorCut::Auto => "auto" },
             "slabs_mm": slabs.iter().map(|s| json!({"underside": s.under.map(r1), "beams": s.beams.map(r1), "beams_better": s.beams_better, "top": r1(s.top)})).collect::<Vec<_>>(),
             "floor_cuts_mm": fc.iter().map(|&z| r1(z)).collect::<Vec<_>>()}));
-        Some(Floors { cuts: fc, tops })
+        let n = fc.len();
+        Some(Floors { cuts: fc, tops, mask: vec![ALL; n], owner: vec![] })
     } else {
         None
     };
@@ -502,9 +629,9 @@ pub(super) struct Grid {
     pub base: Vec<usize>,
     /// every cell, layer by layer, row by row
     pub cells: Vec<[usize; 3]>,
-    /// per element: Some(k) when it stays whole in the layer below Z edge k instead of being
-    /// cut there (floor mode: it stands on that storey and ends under the slab above)
-    pub keep_down: Vec<Option<usize>>,
+    /// per element: the Z edges it crosses that do not cut it (floor mode: another
+    /// building's floor cuts, and the cut it ends under when it stands on that storey)
+    pub skip: Vec<Vec<usize>>,
 }
 
 impl Grid {
@@ -520,6 +647,8 @@ impl Grid {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn plan_grid(model: &Model, mn: &[[f64; 3]], mx: &[[f64; 3]], placed: &Placed, floors: &Option<Floors>, b: &Bed, rep: &mut Map<String, Value>, log: &mut dyn FnMut(&str)) -> Grid {
     let fl = floors.as_ref().map(|f| &f.cuts);
+    // per Z cut: the buildings it cuts (floor mode with several buildings)
+    let mut zmask: Vec<u64> = vec![];
     let Bed { bx, by, by_cut, bz, .. } = *b;
     let Model { pv, f, est } = model;
     let size = placed.size;
@@ -534,28 +663,48 @@ pub(super) fn plan_grid(model: &Model, mn: &[[f64; 3]], mx: &[[f64; 3]], placed:
     for (ax, bm, name) in [(0, lim[0], "x"), (1, lim[1], "y"), (2, bz, "z")] {
         let (lo, hi, w) = cut_intervals(&pv, &f, &est, &mn, &mx, &w, ax, bm);
         let (c, cost) = match (&fl, ax) {
-            (Some(fc), 2) => {
-                // floor cuts, plus the fewest-crossing cuts inside any stack taller than the bed
-                let mut e = vec![0.0];
-                e.extend(fc.iter().copied());
-                e.push(size[2]);
-                let (mut c, mut cost) = (vec![], 0.0);
-                for (i, wz) in e.windows(2).enumerate() {
-                    if i > 0 {
-                        c.push(wz[0]);
-                    }
-                    let (a, l) = (wz[0], wz[1] - wz[0]);
-                    if l > bm {
-                        let lo2: Vec<f64> = lo.iter().map(|&v| (v - a).clamp(0.0, l)).collect();
-                        let hi2: Vec<f64> = hi.iter().map(|&v| (v - a).clamp(0.0, l)).collect();
-                        let (c2, k2) = plan_cuts(&lo2, &hi2, l, bm, &w);
-                        log(&format!("floors: storey stack {:.1}..{:.1} mm is taller than the bed, extra z cuts at [{}] mm",
-                            wz[0], wz[1], c2.iter().map(|x| format!("{:.1}", x + a)).collect::<Vec<_>>().join(", ")));
-                        c.extend(c2.iter().map(|x| x + a));
-                        cost += k2;
+            (Some(_), 2) => {
+                // floor cuts, plus the fewest-crossing cuts inside any stack taller than the bed;
+                // with several buildings, each building's stacks on its own cuts and elements
+                let fs = floors.as_ref().unwrap();
+                let nb = fs.owner.iter().max().map_or(1, |m| m + 1);
+                let mut zc: Vec<(f64, u64)> = fs.cuts.iter().copied().zip(fs.mask.iter().copied()).collect();
+                let mut cost = 0.0;
+                for bi in 0..nb {
+                    let bit = if fs.owner.is_empty() { ALL } else { 1u64 << bi };
+                    let mine = |e: usize| fs.owner.is_empty() || fs.owner[e] == bi;
+                    // per element (`lo`, `hi` also hold per-triangle intervals of long elements)
+                    let (lo_b, hi_b, w_b): (Vec<f64>, Vec<f64>, Vec<f64>) = if fs.owner.is_empty() { (lo.clone(), hi.clone(), w.clone()) } else {
+                        let els: Vec<usize> = (0..nk).filter(|&e| mine(e)).collect();
+                        (els.iter().map(|&e| mn[e][2]).collect(), els.iter().map(|&e| mx[e][2]).collect(), els.iter().map(|&e| w[e]).collect())
+                    };
+                    let top = if fs.owner.is_empty() { size[2] } else { (0..nk).filter(|&e| mine(e)).map(|e| mx[e][2]).fold(0.0, f64::max) };
+                    let mut e = vec![0.0];
+                    e.extend(zc.iter().filter(|c| c.1 & bit != 0).map(|c| c.0));
+                    e.push(top.max(*e.last().unwrap()));
+                    for wz in e.windows(2) {
+                        let (a, l) = (wz[0], wz[1] - wz[0]);
+                        if l > bm {
+                            let lo2: Vec<f64> = lo_b.iter().map(|&v| (v - a).clamp(0.0, l)).collect();
+                            let hi2: Vec<f64> = hi_b.iter().map(|&v| (v - a).clamp(0.0, l)).collect();
+                            let (c2, k2) = plan_cuts(&lo2, &hi2, l, bm, &w_b);
+                            log(&format!("floors: storey stack {:.1}..{:.1} mm is taller than the bed, extra z cuts at [{}] mm",
+                                wz[0], wz[1], c2.iter().map(|x| format!("{:.1}", x + a)).collect::<Vec<_>>().join(", ")));
+                            zc.extend(c2.iter().map(|x| (x + a, bit)));
+                            cost += k2;
+                        }
                     }
                 }
-                (c, cost)
+                zc.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+                let mut m: Vec<(f64, u64)> = vec![];
+                for c in zc {
+                    match m.last_mut() {
+                        Some(l) if (c.0 - l.0).abs() < 1e-6 => l.1 |= c.1,
+                        _ => m.push(c),
+                    }
+                }
+                zmask = m.iter().map(|c| c.1).collect();
+                (m.iter().map(|c| c.0).collect(), cost)
             }
             _ => plan_cuts(&lo, &hi, size[ax], bm, &w),
         };
@@ -571,15 +720,29 @@ pub(super) fn plan_grid(model: &Model, mn: &[[f64; 3]], mx: &[[f64; 3]], placed:
         e
     }).collect();
     let ncz = edges[2].len() - 1;
+    if zmask.len() != edges[2].len() - 2 {
+        zmask = vec![ALL; edges[2].len() - 2];
+    }
+    // per element: the Z cuts that do not cut it (another building's, or the floor cut it
+    // ends under), and the layers its pieces start in
+    let skip = z_skips(mn, mx, &edges[2], &zmask, floors, bz, rep, log);
+    let mut members: Vec<Vec<usize>> = vec![vec![]; ncz];
+    for e in 0..nk {
+        for (la, _) in segments(&edges[2], &skip[e], mn[e][2], mx[e][2]) {
+            members[la].push(e);
+        }
+    }
     // floor mode: a storey layer whose footprint fits the bed whole, turned in plan if need
     // be, gets no X/Y cuts: one piece per level, split only where a level does not fit
     let mut whole: Vec<Option<f64>> = vec![None; ncz];
     if fl.is_some() && (edges[0].len() > 2 || edges[1].len() > 2) {
         for (iz, wl) in whole.iter_mut().enumerate() {
-            let (z0, z1) = (edges[2][iz], edges[2][iz + 1]);
-            let pts: Vec<[f64; 2]> = f.iter().filter(|t| {
+            let z0 = edges[2][iz];
+            // the layer's own elements (a piece kept whole across a cut belongs to the layer it
+            // starts in), their triangles in the layer's height
+            let pts: Vec<[f64; 2]> = members[iz].iter().flat_map(|&e| f[est[e]..est[e + 1]].iter()).filter(|t| {
                 let z = t.map(|v| pv[v as usize][2]);
-                z[0].min(z[1]).min(z[2]) < z1 - 0.05 && z[0].max(z[1]).max(z[2]) > z0 + 0.05
+                z[0].max(z[1]).max(z[2]) > z0 + 0.05
             }).flat_map(|t| t.map(|v| [pv[v as usize][0], pv[v as usize][1]])).collect();
             // the full bed: a whole level's label goes in a free spot of its box when it has one
             *wl = crate::plates::fit_angle(&pts, bx, by);
@@ -607,7 +770,7 @@ pub(super) fn plan_grid(model: &Model, mn: &[[f64; 3]], mx: &[[f64; 3]], placed:
         }
         let (z0, z1) = (edges[2][iz], edges[2][iz + 1]);
         let tol = 0.05;
-        let els: Vec<usize> = (0..nk).filter(|&e| mn[e][2] < z1 - tol && mx[e][2] > z0 + tol).collect();
+        let els: Vec<usize> = members[iz].clone();
         if els.is_empty() {
             return [edges[0].clone(), edges[1].clone()];
         }
@@ -654,8 +817,31 @@ pub(super) fn plan_grid(model: &Model, mn: &[[f64; 3]], mx: &[[f64; 3]], placed:
         let (nx, ny) = nxy[iz];
         (0..ny).flat_map(move |iy| (0..nx).map(move |ix| [ix, iy, iz]))
     }).collect();
-    let keep_down = keep_down(mn, mx, &edges[2], floors, bz, rep, log);
-    Grid { edges, whole, lay, nxy, base, cells, keep_down }
+    Grid { edges, whole, lay, nxy, base, cells, skip }
+}
+
+/// The layers an element spans (by more than `tol`, as the clip): `(first, last)`.
+pub(super) fn cell_range(e: &[f64], lo: f64, hi: f64) -> (usize, usize) {
+    let tol = 0.05;
+    let i0 = e.partition_point(|&v| !(lo + tol < v)).saturating_sub(1).min(e.len() - 2);
+    let i1 = (e.partition_point(|&v| v < hi - tol) as i64 - 1).clamp(0, e.len() as i64 - 2) as usize;
+    (i0, i1.max(i0))
+}
+
+/// An element's pieces in Z: runs of layers `(first, last)` between the Z edges that cut it
+/// (all it crosses but those in `skip`); each piece belongs to its first layer.
+pub(super) fn segments(ez: &[f64], skip: &[usize], lo: f64, hi: f64) -> Vec<(usize, usize)> {
+    let (i0, i1) = cell_range(ez, lo, hi);
+    let mut out = vec![];
+    let mut la = i0;
+    for k in i0 + 1..=i1 {
+        if !skip.contains(&k) {
+            out.push((la, k - 1));
+            la = k;
+        }
+    }
+    out.push((la, i1));
+    out
 }
 
 /// Floor mode: the elements that stay whole in the storey below a floor cut instead of being
@@ -664,24 +850,40 @@ pub(super) fn plan_grid(model: &Model, mn: &[[f64; 3]], mx: &[[f64; 3]], placed:
 /// brace up to the beams), most of it is below the cut, and that storey still fits the bed
 /// with it. Cut, its top would hang under the slab above (Tested: ESTRUCTURAL by floor, the
 /// braces and lift shaft between P12 and P14 were cut at the beams).
-fn keep_down(mn: &[[f64; 3]], mx: &[[f64; 3]], ez: &[f64], floors: &Option<Floors>, bz: f64, rep: &mut Map<String, Value>, log: &mut dyn FnMut(&str)) -> Vec<Option<usize>> {
+#[allow(clippy::too_many_arguments)]
+fn z_skips(mn: &[[f64; 3]], mx: &[[f64; 3]], ez: &[f64], zmask: &[u64], floors: &Option<Floors>, bz: f64, rep: &mut Map<String, Value>, log: &mut dyn FnMut(&str)) -> Vec<Vec<usize>> {
     let nk = mn.len();
-    let Some(fl) = floors else { return vec![None; nk] };
+    let Some(fl) = floors else { return vec![vec![]; nk] };
     let tol = 0.05;
     let debug = std::env::var("R2P_DEBUG_FLOORS").is_ok();
-    let mut out = vec![None; nk];
+    let mut skip: Vec<Vec<usize>> = vec![vec![]; nk];
+    let mut out: Vec<Option<usize>> = vec![None; nk];
+    let mut other = 0;
     for b in 0..nk {
-        // the highest Z edge the element crosses (by more than `tol`, as the clip does)
-        let Some(k) = (1..ez.len() - 1).rev().find(|&k| mn[b][2] + tol < ez[k] && ez[k] < mx[b][2] - tol) else { continue };
+        // another building's cuts pass through this element
+        if let Some(&ob) = fl.owner.get(b) {
+            let (i0, i1) = cell_range(ez, mn[b][2], mx[b][2]);
+            for k in i0 + 1..=i1 {
+                if zmask[k - 1] & (1u64 << ob) == 0 {
+                    skip[b].push(k);
+                    other += 1;
+                }
+            }
+        }
+        // the highest of its own Z edges it crosses (by more than `tol`, as the clip does)
+        let Some(k) = (1..ez.len() - 1).rev().find(|&k| mn[b][2] + tol < ez[k] && ez[k] < mx[b][2] - tol && !skip[b].contains(&k)) else { continue };
         let Some(i) = fl.cuts.iter().position(|&c| (c - ez[k]).abs() < 1e-6) else { continue };
         let (z, top) = (ez[k], fl.tops[i]);
-        let ok = mx[b][2] <= top + tol && mx[b][2] - z <= z - mn[b][2] && mx[b][2] - ez[k - 1] <= bz;
+        // the bottom of the storey it stands in: its own Z edge below this one
+        let below = (0..k).rev().find(|&j| j == 0 || !skip[b].contains(&j)).map_or(0.0, |j| ez[j]);
+        let ok = mx[b][2] <= top + tol && mx[b][2] - z <= z - mn[b][2] && mx[b][2] - below <= bz;
         if debug {
             eprintln!("cut {z:.2} (slab top {top:.2}): element {b} z {:.2}..{:.2}, plan {:.1} x {:.1} -> {}", mn[b][2], mx[b][2],
                 mx[b][0] - mn[b][0], mx[b][1] - mn[b][1], if ok { "kept below" } else { "cut" });
         }
         if ok {
             out[b] = Some(k);
+            skip[b].push(k);
         }
     }
     let n = out.iter().flatten().count();
@@ -689,5 +891,8 @@ fn keep_down(mn: &[[f64; 3]], mx: &[[f64; 3]], ez: &[f64], floors: &Option<Floor
         log(&format!("floors: {n} element(s) end under the slab above their storey: kept whole on it, not cut at the floor"));
         rep.insert("kept_below_floor_cuts".into(), json!(n));
     }
-    out
+    if other > 0 {
+        log(&format!("floors: {other} crossing(s) of another building's floor cut left uncut"));
+    }
+    skip
 }

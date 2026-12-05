@@ -16,11 +16,7 @@ pub(super) fn cut_pieces(model: Model, mn: &[[f64; 3]], mx: &[[f64; 3]], grid: &
     // below (`mn + tol < edge`, `edge < mx - tol`): an element ending `tol` past a cut is
     // neither clipped there nor counted in the next cell (it was both counted and unclipped,
     // so copied whole into the next cell: Tested, reference 1:100 top level, 2026-12-04)
-    let cell_range = |e: &Vec<f64>, lo: f64, hi: f64| -> (usize, usize) {
-        let i0 = e.partition_point(|&v| !(lo + tol < v)).saturating_sub(1).min(e.len() - 2);
-        let i1 = (e.partition_point(|&v| v < hi - tol) as i64 - 1).clamp(0, e.len() as i64 - 2) as usize;
-        (i0, i1.max(i0))
-    };
+    let cell_range = |e: &Vec<f64>, lo: f64, hi: f64| layout::cell_range(e, lo, hi);
     let tri_of = |t: &[u32; 3]| -> Tri { t.map(|v| pv[v as usize].map(|x| x as f32)) };
     // per element: list of (cell id, triangles); computed in parallel, merged in order
     // per element: (cut?, open cap loops, audit (closed volume before, after, open pieces), pieces)
@@ -29,17 +25,14 @@ pub(super) fn cut_pieces(model: Model, mn: &[[f64; 3]], mx: &[[f64; 3]], grid: &
         .into_par_iter()
         .map(|b| {
             crate::progress::add(1);
-            let mut rz = cell_range(&edges[2], mn[b][2], mx[b][2]);
-            // kept whole in the storey below a floor cut (see `keep_down`): not cut there
-            let down = grid.keep_down[b];
-            if let Some(k) = down {
-                rz.1 = rz.1.min(k - 1);
-            }
-            let rs: Vec<(usize, (usize, usize), (usize, usize))> = (rz.0..=rz.1)
-                .map(|iz| (iz, cell_range(&lay[iz][0], mn[b][0], mx[b][0]), cell_range(&lay[iz][1], mn[b][1], mx[b][1]))).collect();
+            // pieces in Z: runs of layers between the Z edges that cut it (see `Grid::skip`),
+            // each in the cells of its first layer
+            let segs = layout::segments(&edges[2], &grid.skip[b], mn[b][2], mx[b][2]);
+            let rs: Vec<((usize, usize), (usize, usize), (usize, usize))> = segs.iter()
+                .map(|&(la, lb)| ((la, lb), cell_range(&lay[la][0], mn[b][0], mx[b][0]), cell_range(&lay[la][1], mn[b][1], mx[b][1]))).collect();
             let fb = &f[est[b]..est[b + 1]];
             if rs.len() == 1 && rs[0].1 .0 == rs[0].1 .1 && rs[0].2 .0 == rs[0].2 .1 {
-                return (false, 0, None, vec![(cell_id([rs[0].1 .0, rs[0].2 .0, rs[0].0]), fb.iter().map(tri_of).collect())]);
+                return (false, 0, None, vec![(cell_id([rs[0].1 .0, rs[0].2 .0, rs[0].0 .0]), fb.iter().map(tri_of).collect())]);
             }
             // local indexed mesh of this element
             let mut lm: std::collections::HashMap<u32, u32> = Default::default();
@@ -55,17 +48,14 @@ pub(super) fn cut_pieces(model: Model, mn: &[[f64; 3]], mx: &[[f64; 3]], grid: &
             let mut st = ClipStats::default();
             let mut res = vec![];
             let (v0, mut v1, mut nopen) = (if cap { sub.volume() } else { 0.0 }, 0.0, 0);
-            for &(iz, rx, ry) in &rs {
+            for &((iz, lz), rx, ry) in &rs {
                 for iy in ry.0..=ry.1 {
                     for ix in rx.0..=rx.1 {
                         let idx = [ix, iy, iz];
                         let mut mm = sub.clone();
                         for ax in 0..3 {
-                            let e = if ax == 2 { &edges[2] } else { &lay[iz][ax] };
-                            for (val, sign) in [(e[idx[ax]], 1.0), (e[idx[ax] + 1], -1.0)] {
-                                if ax == 2 && sign < 0.0 && down == Some(idx[2] + 1) {
-                                    continue;
-                                }
+                            let (lo_e, hi_e) = if ax == 2 { (edges[2][iz], edges[2][lz + 1]) } else { (lay[iz][ax][idx[ax]], lay[iz][ax][idx[ax] + 1]) };
+                            for (val, sign) in [(lo_e, 1.0), (hi_e, -1.0)] {
                                 if mn[b][ax] + tol < val && val < mx[b][ax] - tol && !mm.t.is_empty() {
                                     mm = mm.clip(ax, val, sign, cap, &mut st);
                                 }
