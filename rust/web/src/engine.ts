@@ -185,7 +185,13 @@ function begin(kind: "load" | "check" | "run", keys: StepKey[], msg: Record<stri
 // ---- actions
 
 /// A new STL or 3MF: read, weld and prepare it, then show it in 3D. Nothing is cleaned yet.
+/// only STL and 3MF can be read; anything else (an image dragged from the page) is turned away
+export const SUPPORTED = /\.(stl|3mf)$/i;
+
 export function pickFile(s: Src) {
+  const n = nameOf(s);
+  if (!SUPPORTED.test(n)) { error.value = `${n} is not an STL or 3MF file.`; return; }
+  error.value = null;
   batch(() => {
     src.value = s;
     scaleTouched.value = false;

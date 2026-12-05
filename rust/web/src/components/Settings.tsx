@@ -1,7 +1,7 @@
 // The settings panel: file, options in tabs (Print, Model, Split, Plates), and the run bar.
 // Changing an option does not clean the model: the results are marked out of date until the
 // next Clean or Clean and split. The original model in the 3D view follows the scale.
-import { useRef } from "preact/hooks";
+import { useRef, useEffect } from "preact/hooks";
 import { useSignal, signal } from "@preact/signals";
 import { form, setField, scaleTouched, printers, GENERIC, exportSettings, readSettingsFile, resetSettings, formDiff, DEFAULTS, type Form } from "../settings";
 import { busy, writing, check, run, scaleOnly, cancel, sourceName, log } from "../engine";
@@ -86,6 +86,52 @@ function Confirm() {
           {c.ok && <button type="button" class="pri" onClick={() => { close(); c.run(); }}>{c.ok} ({c.lines.length} change{c.lines.length > 1 ? "s" : ""})</button>}
         </div>
       </div>
+    </div>
+  );
+}
+
+// The run button: one action at a time, chosen from a menu (remembered); the button runs it.
+type Action = "clean" | "scale" | "split";
+const ACTIONS: { k: Action; label: string; about: string; go: () => void }[] = [
+  { k: "clean", label: "Clean", about: "The cleaned model in 3D, the summary and the pieces needed per scale. No print files.", go: check },
+  { k: "scale", label: "Scale only", about: "The whole model at print size as one STL (scaled.stl). Nothing cleaned or cut.", go: scaleOnly },
+  { k: "split", label: "Clean and split", about: "Pieces, plates and every print file.", go: run },
+];
+const AKEY = "revit2print-action";
+const action = signal<Action>(((): Action => {
+  try { const a = localStorage.getItem(AKEY); if (ACTIONS.some((x) => x.k === a)) return a as Action; } catch (_) { /* private mode */ }
+  return "split";
+})());
+
+function RunButton(p: { disabled: boolean }) {
+  const open = useSignal(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open.value) return;
+    const away = (e: Event) => { if (box.current && !box.current.contains(e.target as Node)) open.value = false; };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") open.value = false; };
+    addEventListener("pointerdown", away); addEventListener("keydown", esc);
+    return () => { removeEventListener("pointerdown", away); removeEventListener("keydown", esc); };
+  }, [open.value]);
+  const cur = ACTIONS.find((x) => x.k === action.value)!;
+  const pick = (k: Action) => {
+    action.value = k; open.value = false;
+    try { localStorage.setItem(AKEY, k); } catch (_) { /* private mode */ }
+  };
+  return (
+    <div class="splitbtn" ref={box}>
+      <button id="go" class="pri" disabled={p.disabled} onClick={cur.go} title={cur.about}>{cur.label}</button>
+      <button class="pri caret" aria-label="Choose what to run" aria-haspopup="menu" aria-expanded={open.value} title="Choose what to run"
+        onClick={() => { open.value = !open.value; }}>▾</button>
+      {open.value && (
+        <div class="runmenu" role="menu">
+          {ACTIONS.map((x) => (
+            <button role="menuitemradio" aria-checked={x.k === cur.k} class={x.k === cur.k ? "on" : ""} onClick={() => pick(x.k)}>
+              <b>{x.label}</b><small>{x.about}</small>
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -198,10 +244,8 @@ export function Settings() {
       </div>
       <div class="runbar">
         <div class="runbtns">
-          <button id="check" class="sec" disabled={b || !name} onClick={check} title="Cleans the model (at the chosen scale) and plans the cuts: the cleaned model in 3D, the summary and the pieces needed per scale. No print files.">Clean</button>
-          <button id="scaleonly" class="sec" disabled={b || !name} onClick={scaleOnly} title="Only scales: the whole model at print size as one STL (scaled.stl). Nothing is cleaned or cut.">Scale only</button>
-          <button id="go" class="pri" disabled={b || !name} onClick={run}>Clean and split</button>
-          <Help><span class="line"><b>Clean</b>: the cleaned model and piece counts.</span><span class="line"><b>Scale only</b>: the whole model at print size as one STL, nothing cleaned or cut.</span><span class="line"><b>Clean and split</b>: pieces, plates and print files.</span><a class="more" href="#" onClick={(e) => { e.preventDefault(); openGuide("steps"); }}>More in the Guide</a></Help>
+          <RunButton disabled={b || !name} />
+          <Help><span class="line">The arrow picks what the button runs:</span><span class="line"><b>Clean</b>: the cleaned model and piece counts.</span><span class="line"><b>Scale only</b>: the whole model at print size as one STL, nothing cleaned or cut.</span><span class="line"><b>Clean and split</b>: pieces, plates and print files.</span><a class="more" href="#" onClick={(e) => { e.preventDefault(); openGuide("steps"); }}>More in the Guide</a></Help>
           {writing.value && <button onClick={() => cancel()} title="Stops writing the print files">Stop files</button>}
         </div>
         <input type="file" ref={setIn} accept=".json,application/json" style="display:none" onChange={async (e) => {

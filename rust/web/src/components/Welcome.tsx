@@ -50,12 +50,12 @@ export function Welcome(p: { onPick: () => void }) {
       </svg>
       <h2>Revit model to 3D printed parts</h2>
       <ol class="how">
-        <li><b>Load</b> a Revit STL export (or a 3MF: plate 1 of a slicer project) and choose the scale: it shows here in 3D, as exported.</li>
-        <li><b>Clean</b>: at your scale, parts too thin to print go (and the interior too, if you choose).</li>
-        <li><b>Clean and split</b>: the fewest pieces that fit your printer, packed on plates, ready for the slicer.</li>
+        <li><b>Load</b> your Revit export (STL or 3MF).</li>
+        <li><b>Scale</b> it to your printer.</li>
+        <li><b>Split</b> it into printable pieces.</li>
       </ol>
-      <button class="pri big" onClick={p.onPick}>Choose an STL or 3MF</button>
-      <p class="hint">or drop it anywhere on this page. It stays on this computer: everything runs in the browser.</p>
+      <button class="pri big" onClick={p.onPick}>Load file</button>
+      <p class="hint">or drop it here. Files stay on this computer.</p>
     </div>
   );
 }

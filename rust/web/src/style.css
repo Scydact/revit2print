@@ -254,3 +254,14 @@ aside .scrollable .tabs { margin-top:0; }
 #app { display:flex; flex-direction:column; height:100%; }
 #app > .app { flex:1; min-height:0; height:auto; }
 @media (max-width: 900px) { #app { height:auto; } #app > .app { flex:none; } .v3wrap { height:70vh; } }
+
+/* run bar: one split button; the arrow opens the action menu (upwards: the bar is at the bottom) */
+.splitbtn { position:relative; display:flex; flex:1; min-width:0; }
+.splitbtn > button.pri { padding:9px 14px; }
+.splitbtn > button.pri:first-child { flex:1; border-radius:6px 0 0 6px; }
+.runbtns .splitbtn > button.caret { flex:none; border-radius:0 6px 6px 0; border-left:1px solid color-mix(in srgb, #000 25%, transparent); padding:9px 12px; }
+.runmenu { position:absolute; left:0; right:0; bottom:calc(100% + 6px); z-index:40; padding:6px; background:var(--card); border:1px solid var(--line); border-radius:8px; box-shadow:0 6px 20px #0000004d; display:flex; flex-direction:column; gap:2px; }
+.runmenu button { display:flex; flex-direction:column; align-items:flex-start; gap:1px; width:100%; border:0; background:none; text-align:left; padding:7px 10px 7px 26px; position:relative; border-radius:6px; }
+.runmenu button:hover { background:var(--bg); }
+.runmenu button small { color:var(--mut); font-size:12px; line-height:1.3; }
+.runmenu button.on:before { content:"✓"; position:absolute; left:9px; top:7px; color:var(--acc); font-weight:700; }
