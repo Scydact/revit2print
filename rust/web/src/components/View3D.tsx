@@ -130,7 +130,19 @@ function Navigator({ v }: { v: Viewer }) {
             {FACES.map(([t, n, up]) => {
               const r = cross(up, n);
               const mt = [r[0], r[1], r[2], 0, -up[0], -up[1], -up[2], 0, n[0], n[1], n[2], 0, n[0] * H, n[1] * H, n[2] * H, 1];
-              return <div class="face" style={{ transform: `matrix3d(${mt.join(",")})` }} onClick={() => v.look(n)}>{t}</div>;
+              // 3 x 3 cells: the middle looks at the face, an edge cell along the diagonal with
+              // the next face, a corner cell from that corner
+              const cells = [1, 0, -1].flatMap((j) => [-1, 0, 1].map((i) => [i, j]));
+              return (
+                <div class="face" style={{ transform: `matrix3d(${mt.join(",")})` }}>
+                  {cells.map(([i, j]) => (
+                    <div class={`cell${i || j ? "" : " mid"}`} title={i || j ? "" : `${t} view`}
+                      onClick={() => v.look([n[0] + i * r[0] + j * up[0], n[1] + i * r[1] + j * up[1], n[2] + i * r[2] + j * up[2]])}>
+                      {i || j ? "" : t}
+                    </div>
+                  ))}
+                </div>
+              );
             })}
           </div>
         </div>

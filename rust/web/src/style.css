@@ -216,7 +216,7 @@ aside .scrollable .tabs { margin-top:0; }
 .cube { position:relative; width:0; height:0; transform-style:preserve-3d; }
 .cube .face { position:absolute; left:-34px; top:-34px; width:68px; height:68px; display:flex; align-items:center; justify-content:center; font:600 12px system-ui, sans-serif;
               color:var(--fg); background:color-mix(in srgb, var(--card) 92%, transparent); border:1px solid var(--mut); box-sizing:border-box; cursor:pointer; backface-visibility:hidden; user-select:none; }
-.cube .face:hover { background:color-mix(in srgb, var(--acc) 35%, var(--card)); }
+
 .navbtns { display:flex; flex-direction:column; gap:6px; }
 .navbtns .iconbtn { width:34px; height:34px; border-radius:50%; background:var(--card); }
 .menuwrap { position:relative; }
@@ -229,3 +229,6 @@ aside .scrollable .tabs { margin-top:0; }
 .guide dl.faq dt { margin-top:14px; }
 .v3labels span.platelabel .platewarn { position:static; display:inline; margin-left:6px; padding:0; border:0; background:none; color:#d98a00; font-size:15px; pointer-events:auto; cursor:help; }
 .v3tip.warn { white-space:pre-line; width:340px; font:13px/1.4 system-ui, sans-serif; padding:9px 11px; border-color:#d98a00; z-index:8; }
+.cube .face { display:grid; grid-template-columns:14px 1fr 14px; grid-template-rows:14px 1fr 14px; padding:0; }
+.cube .face .cell { display:flex; align-items:center; justify-content:center; cursor:pointer; }
+.cube .face .cell:hover { background:color-mix(in srgb, var(--acc) 45%, transparent); }
