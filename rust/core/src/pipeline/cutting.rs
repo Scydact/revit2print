@@ -54,7 +54,11 @@ pub(super) fn cut_pieces(model: Model, mn: &[[f64; 3]], mx: &[[f64; 3]], grid: &
                         let idx = [ix, iy, iz];
                         let mut mm = sub.clone();
                         for ax in 0..3 {
-                            let (lo_e, hi_e) = if ax == 2 { (edges[2][iz], edges[2][lz + 1]) } else { (lay[iz][ax][idx[ax]], lay[iz][ax][idx[ax] + 1]) };
+                            let (lo_e, hi_e) = if ax == 2 {
+                                // a Z edge this element is cut at a little higher (see `Grid::lift`)
+                                let at = |k: usize| match grid.lift[b] { Some((kk, z)) if kk == k => z, _ => edges[2][k] };
+                                (at(iz), at(lz + 1))
+                            } else { (lay[iz][ax][idx[ax]], lay[iz][ax][idx[ax] + 1]) };
                             for (val, sign) in [(lo_e, 1.0), (hi_e, -1.0)] {
                                 if mn[b][ax] + tol < val && val < mx[b][ax] - tol && !mm.t.is_empty() {
                                     mm = mm.clip(ax, val, sign, cap, &mut st);

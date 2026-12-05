@@ -632,6 +632,9 @@ pub(super) struct Grid {
     /// per element: the Z edges it crosses that do not cut it (floor mode: another
     /// building's floor cuts, and the cut it ends under when it stands on that storey)
     pub skip: Vec<Vec<usize>>,
+    /// per element: Some((k, z)) when it is cut at height z instead of at Z edge k (where it
+    /// meets the piece above, a little above the floor cut)
+    pub lift: Vec<Option<(usize, f64)>>,
 }
 
 impl Grid {
@@ -725,7 +728,7 @@ pub(super) fn plan_grid(model: &Model, mn: &[[f64; 3]], mx: &[[f64; 3]], placed:
     }
     // per element: the Z cuts that do not cut it (another building's, or the floor cut it
     // ends under), and the layers its pieces start in
-    let skip = z_skips(mn, mx, &edges[2], &zmask, floors, bz, rep, log);
+    let (skip, lift) = z_skips(model, mn, mx, &edges[2], &zmask, floors, bz, rep, log);
     let mut members: Vec<Vec<usize>> = vec![vec![]; ncz];
     for e in 0..nk {
         for (la, _) in segments(&edges[2], &skip[e], mn[e][2], mx[e][2]) {
@@ -817,7 +820,7 @@ pub(super) fn plan_grid(model: &Model, mn: &[[f64; 3]], mx: &[[f64; 3]], placed:
         let (nx, ny) = nxy[iz];
         (0..ny).flat_map(move |iy| (0..nx).map(move |ix| [ix, iy, iz]))
     }).collect();
-    Grid { edges, whole, lay, nxy, base, cells, skip }
+    Grid { edges, whole, lay, nxy, base, cells, skip, lift }
 }
 
 /// The layers an element spans (by more than `tol`, as the clip): `(first, last)`.
@@ -844,19 +847,21 @@ pub(super) fn segments(ez: &[f64], skip: &[usize], lo: f64, hi: f64) -> Vec<(usi
     out
 }
 
-/// Floor mode: the elements that stay whole in the storey below a floor cut instead of being
-/// cut by it. An element crossing the cut stays below when it ends at or under the top of the
-/// slab above (it does not go through the slab: a column or wall ending under the slab, a
-/// brace up to the beams), most of it is below the cut, and that storey still fits the bed
-/// with it. Cut, its top would hang under the slab above (Tested: ESTRUCTURAL by floor, the
-/// braces and lift shaft between P12 and P14 were cut at the beams).
+/// Floor mode: per element, the Z edges that do not cut it, and the elements cut a little
+/// above a floor cut. Another building's cuts pass through an element. An element crossing a
+/// floor cut that ends at or under the top of the slab above (a column or wall ending under
+/// the slab, a brace up to the beams), mostly below the cut, with its storey still fitting
+/// the bed, stays whole below when its top overlaps nothing that goes above; else it is cut
+/// where it first meets the piece above (a column at the slab underside instead of under the
+/// beams), or at the floor cut when that is where it meets it.
 #[allow(clippy::too_many_arguments)]
-fn z_skips(mn: &[[f64; 3]], mx: &[[f64; 3]], ez: &[f64], zmask: &[u64], floors: &Option<Floors>, bz: f64, rep: &mut Map<String, Value>, log: &mut dyn FnMut(&str)) -> Vec<Vec<usize>> {
+fn z_skips(model: &Model, mn: &[[f64; 3]], mx: &[[f64; 3]], ez: &[f64], zmask: &[u64], floors: &Option<Floors>, bz: f64, rep: &mut Map<String, Value>, log: &mut dyn FnMut(&str)) -> (Vec<Vec<usize>>, Vec<Option<(usize, f64)>>) {
     let nk = mn.len();
-    let Some(fl) = floors else { return vec![vec![]; nk] };
+    let Some(fl) = floors else { return (vec![vec![]; nk], vec![None; nk]) };
     let tol = 0.05;
     let debug = std::env::var("R2P_DEBUG_FLOORS").is_ok();
     let mut skip: Vec<Vec<usize>> = vec![vec![]; nk];
+    let mut lift: Vec<Option<(usize, f64)>> = vec![None; nk];
     let mut out: Vec<Option<usize>> = vec![None; nk];
     let mut other = 0;
     for b in 0..nk {
@@ -883,16 +888,131 @@ fn z_skips(mn: &[[f64; 3]], mx: &[[f64; 3]], ez: &[f64], zmask: &[u64], floors: 
         }
         if ok {
             out[b] = Some(k);
-            skip[b].push(k);
         }
     }
-    let n = out.iter().flatten().count();
+    // kept whole only when its part above the cut overlaps nothing that goes to the piece
+    // above: Revit elements overlap at their joints (a brace into a truss diagonal), and
+    // split between two pieces the overlap would be in both (Tested: ESTRUCTURAL by floor,
+    // P43's V braces into P51's truss)
+    let mut clash = 0;
+    // Each candidate gets a cut height h, from its top (kept whole) down to the floor cut:
+    // what it keeps below h must not overlap anything in the piece above (another element's
+    // part above its own cut). Heights only go down, so a few rounds settle it.
+    let Model { pv, f, est } = model;
+    let mut h: Vec<f64> = (0..nk).map(|b| out[b].map_or(f64::NAN, |_| mx[b][2])).collect();
+    let cut_of = |b: usize| out[b].map(|k| ez[k]);
+    // the box of an element's part between heights a and c (vertices inside, edge crossings)
+    let part_box = |b: usize, a: f64, c: f64| -> Option<([f64; 3], [f64; 3])> {
+        let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+        let mut add = |q: [f64; 3]| for k in 0..3 { lo[k] = lo[k].min(q[k]); hi[k] = hi[k].max(q[k]); };
+        for t in &f[est[b]..est[b + 1]] {
+            let v = t.map(|i| pv[i as usize]);
+            for j in 0..3 {
+                let (p, q) = (v[j], v[(j + 1) % 3]);
+                if p[2] >= a && p[2] <= c {
+                    add(p);
+                }
+                for zz in [a, c] {
+                    if (p[2] - zz) * (q[2] - zz) < 0.0 {
+                        let u = (zz - p[2]) / (q[2] - p[2]);
+                        add([p[0] + u * (q[0] - p[0]), p[1] + u * (q[1] - p[1]), zz]);
+                    }
+                }
+            }
+        }
+        (lo[0] <= hi[0]).then_some((lo, hi))
+    };
+    let cands: Vec<usize> = (0..nk).filter(|&b| out[b].is_some()).collect();
+    for _round in 0..6 {
+        let new: Vec<f64> = cands.par_iter().map(|&b| {
+            let z = cut_of(b).unwrap();
+            let Some((lo, hi)) = part_box(b, z, h[b]) else { return h[b] };
+            // shrunk a little: touching is fine
+            let lo = [lo[0] + tol, lo[1] + tol, z + tol];
+            let hi = [hi[0] - tol, hi[1] - tol, hi[2] - tol];
+            if lo.iter().zip(&hi).any(|(a, c)| a >= c) {
+                return h[b];
+            }
+            let mut at = h[b];
+            for c in 0..nk {
+                if c == b || !(mx[c][2] > lo[2] && (0..3).all(|k| mn[c][k] < hi[k] && mx[c][k] > lo[k])) {
+                    continue;
+                }
+                // what of c goes to the piece above this cut: above its own height (a candidate
+                // at this cut), above the cut (crossing it), or all of it (above the cut)
+                let th = if out[c] == out[b] { h[c] } else { z };
+                if mx[c][2] <= th + tol {
+                    continue;
+                }
+                let lo2 = [lo[0], lo[1], lo[2].max(th)];
+                if lo2[2] >= hi[2] {
+                    continue;
+                }
+                // b's section just above the bottom of that part inside c (a column through
+                // the slab, whose faces the part's box does not meet): overlap from there
+                let zs = lo2[2] + tol;
+                let sec: Vec<[f64; 3]> = f[est[b]..est[b + 1]].iter().flat_map(|t| {
+                    let v = t.map(|i| pv[i as usize]);
+                    (0..3).filter_map(move |j| {
+                        let (p, q) = (v[j], v[(j + 1) % 3]);
+                        ((p[2] - zs) * (q[2] - zs) < 0.0).then(|| { let u = (zs - p[2]) / (q[2] - p[2]); [p[0] + u * (q[0] - p[0]), p[1] + u * (q[1] - p[1]), zs] })
+                    })
+                }).collect();
+                if !sec.is_empty() {
+                    // the section's middle, nudged off its outline
+                    let m = sec.iter().fold([0.0; 3], |a, q| [a[0] + q[0], a[1] + q[1], zs]).map(|x| x / 1.0);
+                    let m = [m[0] / sec.len() as f64, m[1] / sec.len() as f64, zs];
+                    if crate::geom::winding(f[est[c]..est[c + 1]].iter().map(|t| t.map(|i| pv[i as usize])), m) > 0 {
+                        at = at.min(lo2[2] - tol);
+                        continue;
+                    }
+                }
+                for t in &f[est[c]..est[c + 1]] {
+                    let t = t.map(|i| pv[i as usize]);
+                    if crate::geom::tri_box(t, lo2, hi) {
+                        at = at.min(t[0][2].min(t[1][2]).min(t[2][2]).max(lo2[2] - tol));
+                    }
+                }
+            }
+            at
+        }).collect();
+        let mut changed = false;
+        for (&b, &v) in cands.iter().zip(&new) {
+            if v < h[b] - 1e-9 {
+                h[b] = v;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let mut moved = 0;
+    for &b in &cands {
+        let k = out[b].unwrap();
+        if h[b] >= mx[b][2] - tol {
+            skip[b].push(k);
+        } else if h[b] > ez[k] + tol {
+            // cut where it meets the piece above, above the floor cut
+            lift[b] = Some((k, h[b]));
+            moved += 1;
+        } else {
+            out[b] = None;
+            clash += 1;
+        }
+    }
+    if debug {
+        eprintln!("keep whole: {} candidates, {moved} cut where they meet the piece above, {clash} cut at the floor", cands.len());
+    }
+    let n = out.iter().flatten().count() - moved;
     if n > 0 {
-        log(&format!("floors: {n} element(s) end under the slab above their storey: kept whole on it, not cut at the floor"));
+        log(&format!("floors: {n} element(s) end under the slab above their storey: kept whole on it, not cut at the floor{}",
+            if moved > 0 { format!("; {moved} more cut higher, where they meet the piece above (the slab or beam they run into)") } else { String::new() }));
+        rep.insert("cut_where_they_meet_above".into(), json!(moved));
         rep.insert("kept_below_floor_cuts".into(), json!(n));
     }
     if other > 0 {
         log(&format!("floors: {other} crossing(s) of another building's floor cut left uncut"));
     }
-    skip
+    (skip, lift)
 }

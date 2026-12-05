@@ -43,9 +43,36 @@ fn run(file: &str, name: &str, opts: Value) -> Option<Value> {
     let mut o = Opts::from_json(&opts).unwrap();
     o.exploded = false;
     o.threemf = false;
-    let rep = pipeline::run(mesh, name, &o, &mut Mem::default(), &mut |_| {}).unwrap();
+    let mut mem = Mem::default();
+    let rep = pipeline::run(mesh, name, &o, &mut mem, &mut |_| {}).unwrap();
     general(&rep, &o);
+    no_overlap(&rep, &mem);
     Some(rep)
+}
+
+/// No two pieces of adjacent levels share volume: in floor mode an element may stay whole
+/// above a floor cut, and Revit elements overlap at their joints, so a part kept below must
+/// not run into what goes above (Tested: ESTRUCTURAL by floor, P43's braces into P51's truss).
+fn no_overlap(rep: &Value, mem: &Mem) {
+    let parts = rep["parts"].as_array().unwrap();
+    let tris = |name: &str| -> Vec<[[f32; 3]; 3]> {
+        let d = &mem.0[&format!("parts/{name}.stl")];
+        let k = u32::from_le_bytes(d[80..84].try_into().unwrap()) as usize;
+        (0..k).map(|i| {
+            let o = 84 + 50 * i + 12;
+            std::array::from_fn(|v| std::array::from_fn(|c| f32::from_le_bytes(d[o + 12 * v + 4 * c..o + 12 * v + 4 * c + 4].try_into().unwrap())))
+        }).collect()
+    };
+    let all: Vec<Vec<[[f32; 3]; 3]>> = parts.iter().map(|p| tris(p["name"].as_str().unwrap())).collect();
+    for (i, p) in parts.iter().enumerate() {
+        for (j, q) in parts.iter().enumerate().skip(i + 1) {
+            if (p["cell"][2].as_i64().unwrap() - q["cell"][2].as_i64().unwrap()).abs() != 1 {
+                continue;
+            }
+            let v = r2p_core::geom::overlap_volume(&all[i], &all[j], 0.8);
+            assert!(v < 1.0, "{} and {} overlap by {v:.1} mm3", p["name"], q["name"]);
+        }
+    }
 }
 
 /// Rules every run keeps.
@@ -111,8 +138,8 @@ fn d8_floors() {
 
 /// ESTRUCTURAL (Vectorworks frame): tower floors were not slabs (P74..P79 four storeys high),
 /// thin strips from the building's cuts, basement columns cleaned away, loose columns at the
-/// bottom (ground slab), hollow braces (interleaved element runs), columns and braces cut at
-/// every floor with their tops left hanging under the slab above.
+/// bottom (ground slab), hollow braces (interleaved element runs), braces kept whole into the
+/// truss above them (pieces overlapping: checked for every model by `no_overlap`).
 #[test]
 fn estructural_floors() {
     let Some(r) = run("ESTRUCTURAL.stl", "ESTRUCTURAL.stl", json!({"scale": 100, "floors": 1, "printer": P1S})) else { return };
@@ -124,9 +151,7 @@ fn estructural_floors() {
     assert_eq!(r["ground_slab"]["added"], true);
     assert!(r["clean"]["columns_kept"].as_u64().unwrap() >= 35, "{}", r["clean"]);
     assert!(r["cut_check"]["uncapped"].as_u64().unwrap() <= 6, "{}", r["cut_check"]);
-    // floor cuts keep whole the columns and braces that end under the slab above (Tested
-    // 2026-12-05: 540 elements cut before, 32 after; their tops hung under the next slab)
-    assert!(r["elements_cut"].as_u64().unwrap() <= 60, "elements cut: {}", r["elements_cut"]);
+
 }
 
 /// The reference model at 1:100 on a P1S, margin 2, floor cut auto: the top level overlapped
@@ -136,6 +161,7 @@ fn estructural_floors() {
 fn reference_floors_1_to_100() {
     let Some(r) = run("reference.stl", "reference.stl", json!({"scale": 100, "floors": 1, "floor_cut": "auto", "margin": 2, "printer": P1S})) else { return };
     assert_eq!(r["cuts_mm"]["x"], json!([190.0]));
-    // columns ending under the slab above stay whole (485 elements cut before, 94 after)
-    assert!(r["elements_cut"].as_u64().unwrap() <= 150, "elements cut: {}", r["elements_cut"]);
+    // columns ending under the slab above are cut where they meet it, not under the beams
+    // (485 elements cut before, 459 after; 235 cut at the slab instead)
+    assert!(r["cut_where_they_meet_above"].as_u64().unwrap() >= 200, "{}", r["cut_where_they_meet_above"]);
 }
