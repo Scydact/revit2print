@@ -82,14 +82,29 @@ function overhangMaterial(minZ: number, clip: THREE.Plane) {
   });
 }
 
-/// lines every `step` mm over a rectangle at height z (snapped to the step from the corner)
-function gridLines(x0: number, y0: number, x1: number, y1: number, z: number, step: number, color: number) {
-  const v: number[] = [];
-  for (let x = x0; x <= x1 + 1e-6; x += step) v.push(x, y0, z, x, y1, z);
-  for (let y = y0; y <= y1 + 1e-6; y += step) v.push(x0, y, z, x1, y, z);
-  const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.Float32BufferAttribute(v, 3));
-  return new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color }));
+/// an endless grid at height z: lines every 10 mm, darker every 50 mm, drawn in the shader
+/// from world positions (crisp at any zoom) and fading out far from the camera
+function infiniteGrid(z: number, far: number) {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    uniforms: { uColor: { value: new THREE.Color(0x8a8a86) }, uFar: { value: far } },
+    vertexShader: `varying vec3 vW;
+      void main() { vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: `uniform vec3 uColor; uniform float uFar; varying vec3 vW;
+      float line(float step) { vec2 g = abs(fract(vW.xy / step - 0.5) - 0.5) / fwidth(vW.xy / step); return 1.0 - min(min(g.x, g.y), 1.0); }
+      void main() {
+        float a = max(line(10.0) * 0.45, line(50.0));
+        float fade = 1.0 - smoothstep(0.35, 1.0, distance(vW, cameraPosition) / uFar);
+        a *= 0.4 * fade;
+        if (a < 0.01) discard;
+        gl_FragColor = vec4(uColor, a);
+      }`,
+  }));
+  m.scale.set(1e5, 1e5, 1);
+  m.position.z = z;
+  m.renderOrder = -1;
+  m.frustumCulled = false;
+  return m;
 }
 
 /// one camera for the original, cleaned and exploded views (they line up), one for the plates
@@ -571,14 +586,12 @@ export class Viewer {
       this.helpers.add(a);
     }
     if (this.state.v.grid) {
-      // 10 mm squares, 50 mm lines a little darker (print mm): on every plate's bed in the
-      // plates view, else under what is shown (50 mm wider all round)
-      const areas: THREE.Box3[] = m === "plates"
-        ? this.plateGroups.filter((p) => p.visible).map((p) => new THREE.Box3().setFromObject(p.children.find((c) => (c as THREE.Mesh).isMesh && ((c as THREE.Mesh).material as THREE.MeshBasicMaterial).isMeshBasicMaterial) ?? p))
-        : [box.clone().expandByVector(new THREE.Vector3(50, 50, 0))];
-      for (const a of areas) {
-        for (const [step, col] of [[10, 0xcfcfcb], [50, 0xa9a9a4]] as const) this.helpers.add(gridLines(a.min.x, a.min.y, a.max.x, a.max.y, m === "plates" ? 0.02 : box.min.z - 0.05, step, col));
-      }
+      // an endless grid (10 mm, 50 mm lines darker) under what is shown; on the beds' level in
+      // the plates view
+      // it fades out a few times the size of what is shown away (all the plates, in that view)
+      const all = new THREE.Box3().setFromObject(m === "plates" ? this.groups.plates : g);
+      const gr = infiniteGrid(m === "plates" ? 0.02 : box.min.z - 0.05, Math.max(600, 3 * all.getSize(new THREE.Vector3()).length()));
+      this.helpers.add(gr);
     }
     if (this.state.v.com) {
       // centre of mass: the volume centroid of the closed meshes (signed tetrahedra)
