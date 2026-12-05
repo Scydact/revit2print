@@ -210,7 +210,19 @@ export class Viewer {
     this.ro.observe(host);
   }
 
+  /// a warning shown at once next to its marker (in place of a slow, small native title)
+  private popover(text: string, at: HTMLElement) {
+    const r = this.host.getBoundingClientRect(), a = at.getBoundingClientRect();
+    this.tipEl.textContent = text;
+    this.tipEl.classList.add("warn");
+    this.tipEl.hidden = false;
+    // under the marker, kept inside the view
+    const x = Math.max(8, Math.min(a.left - r.left, r.width - 348)), y = a.bottom - r.top + 8;
+    this.tipEl.style.transform = `translate(${x}px, ${Math.min(y, r.height - this.tipEl.offsetHeight - 8)}px)`;
+  }
+
   private showTip(hit: { plate?: number; name?: string } | null, e: PointerEvent) {
+    if (this.tipEl.classList.contains("warn")) return;
     const t = hit ? [hit.name, hit.plate ? `plate ${hit.plate}` : ""].filter(Boolean).join(", ") : "";
     this.tipEl.hidden = !t;
     if (!t) return;
@@ -362,7 +374,9 @@ export class Viewer {
         const w = document.createElement("span");
         w.className = "platewarn";
         w.textContent = "\u26A0";
-        w.title = `Plate ${k}: pieces come close to the bed edge, so the 3MF files set a narrower brim. ${ew.message}`;
+        const text = `Plate ${k}: pieces come close to the bed edge, so the 3MF files set a narrower brim.\n\n${ew.message.charAt(0).toUpperCase()}${ew.message.slice(1)}.`;
+        w.addEventListener("pointerenter", () => this.popover(text, w));
+        w.addEventListener("pointerleave", () => { this.tipEl.hidden = true; this.tipEl.classList.remove("warn"); });
         lab.appendChild(w);
       }
       this.labelsEl.appendChild(lab);

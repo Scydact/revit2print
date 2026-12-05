@@ -228,3 +228,4 @@ aside .scrollable .tabs { margin-top:0; }
 .viewmenu hr { border:0; border-top:1px solid var(--line); margin:4px 0; }
 .guide dl.faq dt { margin-top:14px; }
 .v3labels span.platelabel .platewarn { position:static; display:inline; margin-left:6px; padding:0; border:0; background:none; color:#d98a00; font-size:15px; pointer-events:auto; cursor:help; }
+.v3tip.warn { white-space:pre-line; width:340px; font:13px/1.4 system-ui, sans-serif; padding:9px 11px; border-color:#d98a00; z-index:8; }
