@@ -55,13 +55,17 @@ fn general(rep: &Value, o: &Opts) {
     // into the next level, "volume kept within 100%")
     let dv = rep["cut_check"]["max_volume_error_pct"].as_f64().unwrap();
     assert!(dv < 0.01, "volume error {dv}%");
-    // no two pieces overlap (the same regression: the top level overlapped the one below)
+    // no two pieces overlap (the same regression: the top level overlapped the one below).
+    // In floor mode a storey may reach up past the floor cut into the slab band above (the
+    // elements kept whole under the slab), so adjacent levels may overlap in Z by that band.
+    let band = floor_band(rep);
     let b = |p: &Value, k: usize| (p["min"][k].as_f64().unwrap(), p["min"][k].as_f64().unwrap() + p["size"][k].as_f64().unwrap());
     for (i, p) in parts.iter().enumerate() {
         for q in &parts[i + 1..] {
+            let adjacent = (p["cell"][2].as_i64().unwrap() - q["cell"][2].as_i64().unwrap()).abs() == 1;
             let over = (0..3).all(|k| {
                 let ((a0, a1), (b0, b1)) = (b(p, k), b(q, k));
-                a1.min(b1) - a0.max(b0) > 0.5
+                a1.min(b1) - a0.max(b0) > 0.5 + if k == 2 && adjacent { band } else { 0.0 }
             });
             assert!(!over, "{} overlaps {}", p["name"], q["name"]);
         }
@@ -74,6 +78,14 @@ fn general(rep: &Value, o: &Opts) {
         let fits = (s(0) <= bx + 0.5 && s(1) <= by + 0.5) || (s(1) <= bx + 0.5 && s(0) <= by + 0.5);
         assert!(fits && s(2) <= bed[2] + 0.5, "{} ({} x {}) does not fit {bx} x {by}", p["name"], s(0), s(1));
     }
+}
+
+/// Floor mode: the deepest band between a floor cut and the top of the slab above it, mm.
+fn floor_band(rep: &Value) -> f64 {
+    let f = &rep["floors"];
+    let tops: Vec<f64> = f["slabs_mm"].as_array().map(|a| a.iter().filter_map(|s| s["top"].as_f64()).collect()).unwrap_or_default();
+    let cuts: Vec<f64> = f["floor_cuts_mm"].as_array().map(|a| a.iter().filter_map(|c| c.as_f64()).collect()).unwrap_or_default();
+    cuts.iter().filter_map(|&c| tops.iter().copied().filter(|&t| t >= c).fold(None, |m: Option<f64>, t| Some(m.map_or(t, |m| m.min(t)))).map(|t| t - c)).fold(0.0, f64::max)
 }
 
 const P1S: &str = "Bambu Lab P1S";
@@ -99,7 +111,8 @@ fn d8_floors() {
 
 /// ESTRUCTURAL (Vectorworks frame): tower floors were not slabs (P74..P79 four storeys high),
 /// thin strips from the building's cuts, basement columns cleaned away, loose columns at the
-/// bottom (ground slab), hollow braces (interleaved element runs).
+/// bottom (ground slab), hollow braces (interleaved element runs), columns and braces cut at
+/// every floor with their tops left hanging under the slab above.
 #[test]
 fn estructural_floors() {
     let Some(r) = run("ESTRUCTURAL.stl", "ESTRUCTURAL.stl", json!({"scale": 100, "floors": 1, "printer": P1S})) else { return };
@@ -111,6 +124,9 @@ fn estructural_floors() {
     assert_eq!(r["ground_slab"]["added"], true);
     assert!(r["clean"]["columns_kept"].as_u64().unwrap() >= 35, "{}", r["clean"]);
     assert!(r["cut_check"]["uncapped"].as_u64().unwrap() <= 6, "{}", r["cut_check"]);
+    // floor cuts keep whole the columns and braces that end under the slab above (Tested
+    // 2026-12-05: 540 elements cut before, 32 after; their tops hung under the next slab)
+    assert!(r["elements_cut"].as_u64().unwrap() <= 60, "elements cut: {}", r["elements_cut"]);
 }
 
 /// The reference model at 1:100 on a P1S, margin 2, floor cut auto: the top level overlapped
@@ -120,4 +136,6 @@ fn estructural_floors() {
 fn reference_floors_1_to_100() {
     let Some(r) = run("reference.stl", "reference.stl", json!({"scale": 100, "floors": 1, "floor_cut": "auto", "margin": 2, "printer": P1S})) else { return };
     assert_eq!(r["cuts_mm"]["x"], json!([190.0]));
+    // columns ending under the slab above stay whole (485 elements cut before, 94 after)
+    assert!(r["elements_cut"].as_u64().unwrap() <= 150, "elements cut: {}", r["elements_cut"]);
 }

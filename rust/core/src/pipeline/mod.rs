@@ -14,7 +14,7 @@ pub use prepare::Prepared;
 use layout::Grid;
 
 use crate::render::{self, g, PieceView};
-use crate::split::{count, find_slabs, floor_cuts, plan_cuts, slab_elements, Slab};
+use crate::split::{count, find_slabs, floor_cuts, floor_cuts_tops, plan_cuts, slab_elements, Slab};
 use crate::*;
 use rayon::prelude::*;
 use serde_json::{json, Map, Value};

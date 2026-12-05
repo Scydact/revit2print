@@ -29,7 +29,12 @@ pub(super) fn cut_pieces(model: Model, mn: &[[f64; 3]], mx: &[[f64; 3]], grid: &
         .into_par_iter()
         .map(|b| {
             crate::progress::add(1);
-            let rz = cell_range(&edges[2], mn[b][2], mx[b][2]);
+            let mut rz = cell_range(&edges[2], mn[b][2], mx[b][2]);
+            // kept whole in the storey below a floor cut (see `keep_down`): not cut there
+            let down = grid.keep_down[b];
+            if let Some(k) = down {
+                rz.1 = rz.1.min(k - 1);
+            }
             let rs: Vec<(usize, (usize, usize), (usize, usize))> = (rz.0..=rz.1)
                 .map(|iz| (iz, cell_range(&lay[iz][0], mn[b][0], mx[b][0]), cell_range(&lay[iz][1], mn[b][1], mx[b][1]))).collect();
             let fb = &f[est[b]..est[b + 1]];
@@ -58,6 +63,9 @@ pub(super) fn cut_pieces(model: Model, mn: &[[f64; 3]], mx: &[[f64; 3]], grid: &
                         for ax in 0..3 {
                             let e = if ax == 2 { &edges[2] } else { &lay[iz][ax] };
                             for (val, sign) in [(e[idx[ax]], 1.0), (e[idx[ax] + 1], -1.0)] {
+                                if ax == 2 && sign < 0.0 && down == Some(idx[2] + 1) {
+                                    continue;
+                                }
                                 if mn[b][ax] + tol < val && val < mx[b][ax] - tol && !mm.t.is_empty() {
                                     mm = mm.clip(ax, val, sign, cap, &mut st);
                                 }

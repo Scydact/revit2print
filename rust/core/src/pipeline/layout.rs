@@ -390,7 +390,13 @@ pub(super) fn fix_inside_out(model: &mut Model, rep: &mut Map<String, Value>, lo
 }
 
 /// Floor mode: the floor cuts in Z (model mm).
-pub(super) fn floor_levels(slabs_m: &Option<Vec<Slab>>, placed: &Placed, o: &Opts, rep: &mut Map<String, Value>, log: &mut dyn FnMut(&str)) -> Option<Vec<f64>> {
+/// Floor mode: the storey cuts in Z and, for each, the top of the slab it is under (model mm).
+pub(super) struct Floors {
+    pub cuts: Vec<f64>,
+    pub tops: Vec<f64>,
+}
+
+pub(super) fn floor_levels(slabs_m: &Option<Vec<Slab>>, placed: &Placed, o: &Opts, rep: &mut Map<String, Value>, log: &mut dyn FnMut(&str)) -> Option<Floors> {
     let (base, size) = (placed.base, placed.size);
     let s = 1000.0 / o.scale;
     let mpm = 1000.0 / o.scale;
@@ -398,7 +404,7 @@ pub(super) fn floor_levels(slabs_m: &Option<Vec<Slab>>, placed: &Placed, o: &Opt
     let fl = if let Some(sl) = &slabs_m {
         // metres -> model mm, relative to the base of the kept model
         let slabs: Vec<Slab> = sl.iter().map(|x| x.map(|z| (z - base[2]) * s)).collect();
-        let (fc, notes) = floor_cuts(&slabs, size[2], mpm, o.floors, o.floor_cut);
+        let (fc, tops, notes) = floor_cuts_tops(&slabs, size[2], mpm, o.floors, o.floor_cut);
         for n in &notes {
             log(n);
         }
@@ -421,7 +427,7 @@ pub(super) fn floor_levels(slabs_m: &Option<Vec<Slab>>, placed: &Placed, o: &Opt
         rep.insert("floors".into(), json!({"every": o.floors, "cut_at": match o.floor_cut { FloorCut::Top => "slab top", FloorCut::Under => "slab underside", FloorCut::Beams => "under the beams", FloorCut::Auto => "auto" },
             "slabs_mm": slabs.iter().map(|s| json!({"underside": s.under.map(r1), "beams": s.beams.map(r1), "beams_better": s.beams_better, "top": r1(s.top)})).collect::<Vec<_>>(),
             "floor_cuts_mm": fc.iter().map(|&z| r1(z)).collect::<Vec<_>>()}));
-        Some(fc)
+        Some(Floors { cuts: fc, tops })
     } else {
         None
     };
@@ -431,7 +437,7 @@ pub(super) fn floor_levels(slabs_m: &Option<Vec<Slab>>, placed: &Placed, o: &Opt
 /// Pieces needed per scale, and the piece limit: Ok(true) when the run stops here (a dry run
 /// over the limit; its report is written).
 #[allow(clippy::too_many_arguments)]
-pub(super) fn estimate_pieces(placed: &Placed, fl: &Option<Vec<f64>>, o: &Opts, b: &Bed, rep: &mut Map<String, Value>, sink: &mut dyn Sink, log: &mut dyn FnMut(&str)) -> Result<bool, String> {
+pub(super) fn estimate_pieces(placed: &Placed, fl: &Option<Floors>, o: &Opts, b: &Bed, rep: &mut Map<String, Value>, sink: &mut dyn Sink, log: &mut dyn FnMut(&str)) -> Result<bool, String> {
     let Bed { bx, by_cut, bz, .. } = *b;
     let size = placed.size;
     let bed3 = [bx, by_cut, bz];
@@ -444,7 +450,7 @@ pub(super) fn estimate_pieces(placed: &Placed, fl: &Option<Vec<f64>>, o: &Opts, 
     for sc in &scales {
         let r = o.scale / sc;
         let sz = size.map(|x| x * r);
-        let n = match &fl {
+        let n = match fl.as_ref().map(|f| &f.cuts) {
             // storey stacks scale with the model; each needs ceil(height / bed) layers
             Some(fc) => {
                 let mut e = vec![0.0];
@@ -496,6 +502,9 @@ pub(super) struct Grid {
     pub base: Vec<usize>,
     /// every cell, layer by layer, row by row
     pub cells: Vec<[usize; 3]>,
+    /// per element: Some(k) when it stays whole in the layer below Z edge k instead of being
+    /// cut there (floor mode: it stands on that storey and ends under the slab above)
+    pub keep_down: Vec<Option<usize>>,
 }
 
 impl Grid {
@@ -509,7 +518,8 @@ impl Grid {
 
 /// Cut planning on each axis (fewest elements crossed), floor cuts in Z, whole levels.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn plan_grid(model: &Model, mn: &[[f64; 3]], mx: &[[f64; 3]], placed: &Placed, fl: &Option<Vec<f64>>, b: &Bed, rep: &mut Map<String, Value>, log: &mut dyn FnMut(&str)) -> Grid {
+pub(super) fn plan_grid(model: &Model, mn: &[[f64; 3]], mx: &[[f64; 3]], placed: &Placed, floors: &Option<Floors>, b: &Bed, rep: &mut Map<String, Value>, log: &mut dyn FnMut(&str)) -> Grid {
+    let fl = floors.as_ref().map(|f| &f.cuts);
     let Bed { bx, by, by_cut, bz, .. } = *b;
     let Model { pv, f, est } = model;
     let size = placed.size;
@@ -527,7 +537,7 @@ pub(super) fn plan_grid(model: &Model, mn: &[[f64; 3]], mx: &[[f64; 3]], placed:
             (Some(fc), 2) => {
                 // floor cuts, plus the fewest-crossing cuts inside any stack taller than the bed
                 let mut e = vec![0.0];
-                e.extend(fc);
+                e.extend(fc.iter().copied());
                 e.push(size[2]);
                 let (mut c, mut cost) = (vec![], 0.0);
                 for (i, wz) in e.windows(2).enumerate() {
@@ -644,5 +654,40 @@ pub(super) fn plan_grid(model: &Model, mn: &[[f64; 3]], mx: &[[f64; 3]], placed:
         let (nx, ny) = nxy[iz];
         (0..ny).flat_map(move |iy| (0..nx).map(move |ix| [ix, iy, iz]))
     }).collect();
-    Grid { edges, whole, lay, nxy, base, cells }
+    let keep_down = keep_down(mn, mx, &edges[2], floors, bz, rep, log);
+    Grid { edges, whole, lay, nxy, base, cells, keep_down }
+}
+
+/// Floor mode: the elements that stay whole in the storey below a floor cut instead of being
+/// cut by it. An element crossing the cut stays below when it ends at or under the top of the
+/// slab above (it does not go through the slab: a column or wall ending under the slab, a
+/// brace up to the beams), most of it is below the cut, and that storey still fits the bed
+/// with it. Cut, its top would hang under the slab above (Tested: ESTRUCTURAL by floor, the
+/// braces and lift shaft between P12 and P14 were cut at the beams).
+fn keep_down(mn: &[[f64; 3]], mx: &[[f64; 3]], ez: &[f64], floors: &Option<Floors>, bz: f64, rep: &mut Map<String, Value>, log: &mut dyn FnMut(&str)) -> Vec<Option<usize>> {
+    let nk = mn.len();
+    let Some(fl) = floors else { return vec![None; nk] };
+    let tol = 0.05;
+    let debug = std::env::var("R2P_DEBUG_FLOORS").is_ok();
+    let mut out = vec![None; nk];
+    for b in 0..nk {
+        // the highest Z edge the element crosses (by more than `tol`, as the clip does)
+        let Some(k) = (1..ez.len() - 1).rev().find(|&k| mn[b][2] + tol < ez[k] && ez[k] < mx[b][2] - tol) else { continue };
+        let Some(i) = fl.cuts.iter().position(|&c| (c - ez[k]).abs() < 1e-6) else { continue };
+        let (z, top) = (ez[k], fl.tops[i]);
+        let ok = mx[b][2] <= top + tol && mx[b][2] - z <= z - mn[b][2] && mx[b][2] - ez[k - 1] <= bz;
+        if debug {
+            eprintln!("cut {z:.2} (slab top {top:.2}): element {b} z {:.2}..{:.2}, plan {:.1} x {:.1} -> {}", mn[b][2], mx[b][2],
+                mx[b][0] - mn[b][0], mx[b][1] - mn[b][1], if ok { "kept below" } else { "cut" });
+        }
+        if ok {
+            out[b] = Some(k);
+        }
+    }
+    let n = out.iter().flatten().count();
+    if n > 0 {
+        log(&format!("floors: {n} element(s) end under the slab above their storey: kept whole on it, not cut at the floor"));
+        rep.insert("kept_below_floor_cuts".into(), json!(n));
+    }
+    out
 }
