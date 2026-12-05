@@ -11,6 +11,10 @@ Turn a Revit STL export into cleaned, scaled, bed-sized parts ready to slice.
 Output: STL and 3MF plates, a single 3MF project with every plate for OrcaSlicer and
 Bambu Studio, separate parts, an assembly map, an exploded view and a JSON report.
 
+Also: open a **3MF** (its objects as placed; plate 1 of a Bambu Studio or OrcaSlicer project
+for now), and **Scale only**: the whole model at print size as one STL, nothing cleaned or cut
+(web page and command line, `--scale-only`).
+
 ![Exploded view of the synthetic test house at 1:25, split into 16 pieces](docs/images/exploded_test_house.png)
 
 ## Use it

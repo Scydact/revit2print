@@ -107,6 +107,17 @@ and over 100 m tall read as metres); N comes from the file name (`_1-200`, `1:20
 storey height (3.5 m storeys, rounded to a standard scale). The output keeps that scale unless one
 is set (`--scale` is optional for a scale model).
 
+Input can also be a 3MF (CLI and web app; not yet the desktop GUI): the build items placed by their
+transforms, components followed (also into other model files of the package), modifier, negative and
+support parts left out. A Bambu Studio / OrcaSlicer project with plates gives plate 1 only for now
+(`core/src/read3mf.rs`; ZIP reading in `core/src/zip.rs`). A 3MF is read in mm, as its file says;
+with units auto it is a scale model only when its storeys or its file name say so.
+
+Scale only (`--scale-only`, web "Scale only"): nothing cleaned or cut; the whole model as loaded at
+print size as `scaled.stl` (min corner at the origin, on z = 0), with preview.png and report.json
+(`scale_only`, `model_size_mm`, `fits_bed`, a `too_big_for_bed` warning). Code:
+`core/src/pipeline/scale_only.rs`. To rescale a printed model: `--from-scale 100 --scale 200`.
+
 The printer list `core/src/printers.json` comes from OrcaSlicer's printer profiles
 (v2.5.3); `tools/gen_printers.py` has the steps to regenerate it. `build_wasm.sh` copies it
 to `web/public/printers.json` for the page's picker.

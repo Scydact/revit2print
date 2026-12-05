@@ -39,6 +39,10 @@ impl Prepared {
             ("mm".to_string(), format!("given: a model already at print size, 1:{}", g(from_opt)), from_opt)
         } else if units_opt == "auto" {
             match guess_units(&m, name) {
+                // a 3MF says its unit (read as mm): only a scale model shown by its storeys or
+                // its file name changes that, not the size fallbacks ("m", "assumed" 1:100)
+                Guess::Unit(u, _) if u != "mm" && super::is_3mf(name) => ("mm".to_string(), "a 3MF, in millimetres as its file says".to_string(), 0.0),
+                Guess::Prescaled(_, w) if w.contains("assumed") && super::is_3mf(name) => ("mm".to_string(), "a 3MF, in millimetres as its file says".to_string(), 0.0),
                 Guess::Unit(u, w) => (u.to_string(), w, 0.0),
                 Guess::Prescaled(k, w) => ("mm".to_string(), w, k),
             }

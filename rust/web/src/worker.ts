@@ -1,8 +1,9 @@
 // revit2print worker: loads the WASM build (threaded when the page is cross-origin isolated)
 // and runs the pipeline. Messages from the page:
-//   {cmd: "load", src, name, units, from}  read the STL (two streaming passes), weld and
+//   {cmd: "load", src, name, units, from}  read the STL (two streaming passes) or the 3MF (whole), weld and
 //     prepare it; posts `read` progress, then `loaded` {info, raw: {pos, idx}}
-//   {cmd: "run", name, root, opts}  clean and split (only clean when opts.dry_run): posts
+//   {cmd: "run", name, root, opts}  clean and split (only clean when opts.dry_run; only scale, with
+//     the files at once in `done`, when opts.scale_only): posts
 //     `stage` (report, meshes) once the plates are packed, then `file` per file and `done`
 //     (the report and every output file)
 // Both take `cancel` (an Int32Array on a SharedArrayBuffer): when the page sets it, the work
@@ -20,6 +21,7 @@ type Wasm = {
   Session: new (size: number) => Session;
 };
 type Session = {
+  load_3mf(b: Uint8Array): string;
   feed_bounds(b: Uint8Array): void;
   end_bounds(): number;
   feed_weld(b: Uint8Array): void;
@@ -108,7 +110,23 @@ scope.onmessage = async (ev: MessageEvent) => {
       const total = await size(p.src);
       const s = new mod!.Session(total);
       try {
-        for (const pass of [1, 2]) {
+        if (/\.3mf$/i.test(p.name)) {
+          // a 3MF is a ZIP: read whole, then unpacked and placed in one call
+          const parts: Uint8Array[] = [];
+          let done = 0;
+          for await (const b of chunks(p.src)) {
+            if (cancel && cancel()) throw new Cancelled();
+            parts.push(b);
+            done += b.length;
+            post({ read: { pass: 1, bytes: done, total } });
+          }
+          const all = new Uint8Array(done);
+          let at = 0;
+          for (const b of parts) { all.set(b, at); at += b.length; }
+          parts.length = 0;
+          say(s.load_3mf(all));
+          post({ read: { pass: 2, bytes: done, total: done } });
+        } else for (const pass of [1, 2]) {
           let done = 0;
           for await (const b of chunks(p.src)) {
             if (cancel && cancel()) throw new Cancelled();
@@ -151,7 +169,17 @@ scope.onmessage = async (ev: MessageEvent) => {
     }
     const pv = s.file("preview.png");
     if (pv.length) { out["preview.png"] = pv; transfer.push(pv.buffer); }
-    if (p.opts.dry_run) { post({ done: out }, transfer); return; }
+    if (p.opts.dry_run && !p.opts.scale_only) { post({ done: out }, transfer); return; }
+    if (p.opts.scale_only) {
+      // scale only: scaled.stl, preview.png and report.json, all at once
+      const list = JSON.parse(s.files()) as [string, number][];
+      const data: Record<string, Uint8Array> = {};
+      for (const [k] of list) { const b = s.file(k); data[k] = b; transfer.push(b.buffer); }
+      Object.assign(out, { files: list, fileData: data });
+      s.clear_outputs();
+      post({ done: out }, transfer);
+      return;
+    }
     // meshes for the 3D view: parts in assembled position, plates as printed
     const meshes: Record<string, Uint8Array> = {};
     for (const [k] of JSON.parse(s.files()) as [string, number][]) {

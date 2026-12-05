@@ -2,7 +2,6 @@
 //! Options come from r2p_core::options (one table for every front end).
 
 use r2p_core::pipeline::{self, Opts, Sink};
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -16,6 +15,8 @@ const HELP_TOP: &str = "revit2print: Revit STL export -> cleaned, scaled, bed-si
 
 Usage
   revit2print MODEL.stl --scale 75 [--printer 'Bambu Lab P1S'] [options]
+  revit2print MODEL.3mf ...   (a 3MF: its build items; plate 1 of a slicer project)
+  revit2print MODEL.stl --scale 200 --scale-only   (only scale: scaled.stl, nothing cut)
 
 Options
 ";
@@ -24,7 +25,7 @@ const HELP_CLI: &str = "  --list-printers [T]  list printers (optionally only th
   --out DIR          output folder (default <stl>_print)
   --threads N        worker threads (default all cores)
 
-Output folder: clean_full.stl, parts/*.stl, plates/plate_NN.stl + .3mf,
+Output folder: scaled.stl (scale only), or clean_full.stl, parts/*.stl, plates/plate_NN.stl + .3mf,
 all_plates_orca_bambu.3mf (printer only; over 36 plates split into
 all_plates_orca_bambu_01-36.3mf, _37-72, ..., the most Bambu Studio / Orca open), assembly.png, exploded.png, report.json";
 
@@ -86,7 +87,7 @@ fn main() {
         }
         i += 1;
     }
-    let stl = stl.unwrap_or_else(|| fail("missing STL file"));
+    let stl = stl.unwrap_or_else(|| fail("missing STL or 3MF file"));
     if threads > 0 {
         rayon::ThreadPoolBuilder::new().num_threads(threads).build_global().ok();
     }
@@ -97,19 +98,7 @@ fn main() {
 
     let t0 = Instant::now();
     let mut log = |s: &str| println!("[{:6.1}s] {s}", t0.elapsed().as_secs_f64());
-    let size = std::fs::metadata(&stl).map(|m| m.len()).unwrap_or_else(|e| fail(&format!("{stl}: {e}")));
-    let mesh = pipeline::load(size, &mut |f| {
-        let mut fh = std::fs::File::open(&stl).map_err(|e| e.to_string())?;
-        let mut buf = vec![0u8; 16 << 20];
-        loop {
-            let n = fh.read(&mut buf).map_err(|e| e.to_string())?;
-            if n == 0 {
-                return Ok(());
-            }
-            f(&buf[..n]);
-        }
-    })
-    .unwrap_or_else(|e| fail(&e));
+    let mesh = pipeline::load_path(Path::new(&stl), &mut log).unwrap_or_else(|e| fail(&e));
     let name = Path::new(&stl).file_name().unwrap_or_default().to_string_lossy().to_string();
     match pipeline::run(mesh, &name, &o, &mut DirSink(out.clone()), &mut log) {
         Ok(_) => log(&format!("done -> {}", out.display())),

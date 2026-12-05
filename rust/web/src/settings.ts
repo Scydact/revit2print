@@ -47,23 +47,26 @@ export function setField<K extends keyof Form>(k: K, v: Form[K]) {
 export const scaleTouched = signal(false);
 
 /// The options of a run (keys as r2p_core::options::OPTIONS).
-export function toOpts(f: Form, dry: boolean) {
+export function toOpts(f: Form, dry: boolean, scaleOnly = false) {
   const printer = f.bed.startsWith("p:") ? f.bed.slice(2) : "";
   const bed = f.bed === "custom" ? `${f.bw}x${f.bd}x${f.bh}` : printer ? "bambu" : f.bed;
   return {
     scale: +f.scale, from_scale: +f.from || 0, scale_from_file: !scaleTouched.value, bed, printer, units: f.units,
     margin: +f.margin, slivers: f.sliv, threshold: +f.thr, min_feature: +f.minf, plan_angle: f.pang === "" ? "auto" : +f.pang,
-    keep_interior: f.keepint, no_rotate: f.norot, dry_run: dry, exploded: f.expl, labels: f.lbl, threemf: f.tmf,
+    keep_interior: f.keepint, no_rotate: f.norot, dry_run: dry, scale_only: scaleOnly, exploded: f.expl, labels: f.lbl, threemf: f.tmf,
     optimise_plates: f.opt, lay_down: f.lay, plate_labels: f.plab, floors: +f.floors, floor_cut: f.fcut, flatten: +f.flat || 0, ground_slab: f.ground,
   };
 }
 export type Opts = ReturnType<typeof toOpts>;
 
+/// Same scaled model on the same bed: all a scale-only run depends on.
+const sameScale = (a: Opts, b: Opts) => (["scale", "from_scale", "scale_from_file", "units", "bed", "printer", "margin"] as const).every((k) => a[k] === b[k]);
 /// Same output files (a check and a run of the same options compare equal).
-export const sameOutput = (a: Opts | null, b: Opts | null) => !!a && !!b && JSON.stringify({ ...a, dry_run: 0 }) === JSON.stringify({ ...b, dry_run: 0 });
+export const sameOutput = (a: Opts | null, b: Opts | null) => !!a && !!b && (a.scale_only ? sameScale(a, b) : JSON.stringify({ ...a, dry_run: 0 }) === JSON.stringify({ ...b, dry_run: 0 }));
 /// Same cleaned model and cuts (the file options do not matter).
 export const samePlan = (a: Opts | null, b: Opts | null) => {
   if (!a || !b) return false;
+  if (a.scale_only) return sameScale(a, b);
   const strip = ({ dry_run, exploded, labels, threemf, optimise_plates, lay_down, plate_labels, ...o }: Opts) => o;
   return JSON.stringify(strip(a)) === JSON.stringify(strip(b));
 };

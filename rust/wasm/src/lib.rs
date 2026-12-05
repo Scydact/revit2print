@@ -1,5 +1,6 @@
 //! WASM wrapper for revit2print, driven from a Web Worker:
 //!   s = new Session(file_size); s.feed_bounds(chunk)...; s.end_bounds();
+//!   (or, for a 3MF, s.load_3mf(bytes) instead of the two passes)
 //!   s.feed_weld(chunk)...; s.end_weld(); s.run(name, opts_json, log_fn, cancel_fn) -> report
 //!   json (up to the plates); s.write_files(log_fn, on_file, cancel_fn) -> final report;
 //!   s.zip() -> bytes; s.file("assembly.png") -> bytes
@@ -150,6 +151,14 @@ impl Session {
     /// Its triangles, three vertex indices each.
     pub fn model_indices(&mut self) -> Vec<u32> {
         self.out.model.take().map(|m| m.1).unwrap_or_default()
+    }
+
+    /// Reads a whole 3MF package instead of the two STL passes (plate 1 of a slicer
+    /// project); returns a line for the log saying what was read.
+    pub fn load_3mf(&mut self, data: &[u8]) -> Result<String, JsError> {
+        let (m, note) = pipeline::load_3mf(data).map_err(|e| JsError::new(&e))?;
+        self.mesh = Some(m);
+        Ok(note)
     }
 
     /// Prepares the loaded model (units, elements, stairs; fast: the exterior analysis waits

@@ -6,7 +6,7 @@ import { busy, check, run, src } from "../engine";
 export type Step = "pick" | "clean" | "split";
 
 const BUTTON: Record<Step, [string, string]> = {
-  pick: ["Choose an STL file", "sec"],
+  pick: ["Choose an STL or 3MF", "sec"],
   clean: ["Clean", "sec"],
   split: ["Clean and split", "pri"],
 };
@@ -20,7 +20,7 @@ export function StepButton(p: { step: Step }) {
 
 export function Empty(p: { lines: [Step | null, ComponentChildren][] }) {
   // no model yet: the first step is to choose one
-  const lines = !src.value && !p.lines.some(([s]) => s === "pick") ? [["pick", "loads a Revit STL first."] as [Step, string], ...p.lines] : p.lines;
+  const lines = !src.value && !p.lines.some(([s]) => s === "pick") ? [["pick", "loads a Revit STL (or a 3MF) first."] as [Step, string], ...p.lines] : p.lines;
   return (
     <div class="emptysteps">
       {lines.map(([s, text]) => <p>{s && <StepButton step={s} />}<span>{text}</span></p>)}

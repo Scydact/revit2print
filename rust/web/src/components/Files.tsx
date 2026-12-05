@@ -28,7 +28,7 @@ const GROUPS: Group[] = [
   { key: "plates_stl", title: "Plates, STL", about: "One STL per plate, pieces placed on the bed.", match: (p) => /^plates\/.*\.stl$/.test(p) },
   { key: "parts", title: "Parts", about: "One STL per piece, in its place in the model (for assembly or your own plates).", match: (p) => /^parts\//.test(p) },
   { key: "images", title: "Images", about: "The cleaned model on the bed, the exploded view and the assembly map.", match: (p) => /\.png$/.test(p) },
-  { key: "model", title: "Model and report", about: "The cleaned model at print size (clean_full.stl) and report.json (every figure of the run).", match: (p) => p === "clean_full.stl" || p === "report.json" },
+  { key: "model", title: "Model and report", about: "The model at print size (clean_full.stl, cleaned; scaled.stl, scale only) and report.json (every figure of the run).", match: (p) => p === "clean_full.stl" || p === "scaled.stl" || p === "report.json" },
 ];
 
 const all = () => {

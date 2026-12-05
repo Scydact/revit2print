@@ -60,9 +60,9 @@ export function App() {
         {/* the loaded file, with a button to open another; before that, what the app does */}
         {name
           ? <span class="sub file"><b title={name}>{name}</b>{size ? <small> {mb(size)}</small> : null}
-              <button class="iconbtn" title="Open another STL" aria-label="Open another STL" disabled={busy.value} onClick={() => document.getElementById("file")?.click()}><FolderIcon /></button></span>
+              <button class="iconbtn" title="Open another STL or 3MF" aria-label="Open another STL or 3MF" disabled={busy.value} onClick={() => document.getElementById("file")?.click()}><FolderIcon /></button></span>
           : <span class="sub">Revit STL export to cleaned, scaled, bed-sized print parts.</span>}
-        <input type="file" id="file" accept=".stl,.STL" hidden onChange={(e) => { const x = e.currentTarget.files?.[0]; if (x) pickFile({ file: x }); e.currentTarget.value = ""; }} />
+        <input type="file" id="file" accept=".stl,.STL,.3mf,.3MF" hidden onChange={(e) => { const x = e.currentTarget.files?.[0]; if (x) pickFile({ file: x }); e.currentTarget.value = ""; }} />
         <span class="mode" id="mode">{mode}</span>
         <DownloadAll />
       </header>

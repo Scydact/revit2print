@@ -4,7 +4,7 @@
 import { useRef } from "preact/hooks";
 import { useSignal, signal } from "@preact/signals";
 import { form, setField, scaleTouched, printers, GENERIC, exportSettings, readSettingsFile, resetSettings, formDiff, DEFAULTS, type Form } from "../settings";
-import { busy, writing, check, run, cancel, sourceName, log } from "../engine";
+import { busy, writing, check, run, scaleOnly, cancel, sourceName, log } from "../engine";
 import { Help } from "./Help";
 import { theme } from "../theme";
 import { openGuide } from "./Guide";
@@ -199,8 +199,9 @@ export function Settings() {
       <div class="runbar">
         <div class="runbtns">
           <button id="check" class="sec" disabled={b || !name} onClick={check} title="Cleans the model (at the chosen scale) and plans the cuts: the cleaned model in 3D, the summary and the pieces needed per scale. No print files.">Clean</button>
+          <button id="scaleonly" class="sec" disabled={b || !name} onClick={scaleOnly} title="Only scales: the whole model at print size as one STL (scaled.stl). Nothing is cleaned or cut.">Scale only</button>
           <button id="go" class="pri" disabled={b || !name} onClick={run}>Clean and split</button>
-          <Help><span class="line"><b>Clean</b>: the cleaned model and piece counts.</span><span class="line"><b>Clean and split</b>: pieces, plates and print files.</span><a class="more" href="#" onClick={(e) => { e.preventDefault(); openGuide("steps"); }}>More in the Guide</a></Help>
+          <Help><span class="line"><b>Clean</b>: the cleaned model and piece counts.</span><span class="line"><b>Scale only</b>: the whole model at print size as one STL, nothing cleaned or cut.</span><span class="line"><b>Clean and split</b>: pieces, plates and print files.</span><a class="more" href="#" onClick={(e) => { e.preventDefault(); openGuide("steps"); }}>More in the Guide</a></Help>
           {writing.value && <button onClick={() => cancel()} title="Stops writing the print files">Stop files</button>}
         </div>
         <input type="file" ref={setIn} accept=".json,application/json" style="display:none" onChange={async (e) => {

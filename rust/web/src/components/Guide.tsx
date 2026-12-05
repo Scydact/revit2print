@@ -30,9 +30,10 @@ export function Guide() {
 
       <h3 id="guide-steps">Steps</h3>
       <ol>
-        <li><b>Load.</b> Pick or drop a Revit STL. It is read and shown in 3D as exported (Original), at the scale you choose. Nothing is cleaned yet, and the model never leaves this computer.</li>
+        <li><b>Load.</b> Pick or drop a Revit STL, or a 3MF (its objects as placed; of a Bambu Studio or OrcaSlicer project, plate 1 only for now). It is read and shown in 3D as exported (Original), at the scale you choose. Nothing is cleaned yet, and the model never leaves this computer.</li>
         <li><b>Clean.</b> Drops parts too thin to print at your scale (and, with Remove interior geometry, what is not seen from outside), and plans the cuts. You get the cleaned model in 3D, the summary and the pieces needed at each scale. No print files.</li>
         <li><b>Clean and split.</b> Also cuts the pieces, packs them on plates and writes the print files (the Files tab). The pieces and plates show first; the files follow in the background.</li>
+        <li><b>Scale only.</b> Skips cleaning and cutting: the whole model, as loaded, at print size in one STL (scaled.stl, in the Files tab), with the preview and a warning when it is bigger than the bed. Useful to rescale a model, for example a 3MF printed at 1:100 to 1:200 (set "File already at 1:" to 100 under Clean and the scale to 200).</li>
       </ol>
       <p>Changing an option runs nothing: the results say when they are out of date, and you clean or split again. The slow part, the exterior analysis, runs once per file; changing the export units or the file's scale redoes it. While the model is read, cleaned or split, the settings are locked; Cancel stops at the next step and keeps the model loaded.</p>
 

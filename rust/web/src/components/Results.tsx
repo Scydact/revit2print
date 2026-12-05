@@ -28,6 +28,23 @@ export function Summary() {
     );
   }
   const rep = c.r.report, dry = !rep.parts;
+  if (rep.scale_only) {
+    const stale = !samePlan(c.opts, opts.value);
+    return (
+      <div>
+        {err && <p class="hint err">{err}</p>}
+        {stale && <p class="banner warn">Scale or bed changed since this: scale again to update it.</p>}
+        <table><tbody>
+          <tr><th>Model at {rep.scale}</th><td>{(rep.model_size_mm || []).join(" x ")} mm, the whole model as loaded (nothing cleaned or cut)</td></tr>
+          <tr><th>Units</th><td>{rep.units ? `${rep.units.unit}: ${rep.units.reason}` : ""}</td></tr>
+          <tr><th>Bed</th><td>{rep.printer ? rep.printer + ", usable " : "generic "}{(rep.bed_mm || []).join(" x ")} mm: {rep.fits_bed ? "fits in one piece" : <b>too big for it</b>}</td></tr>
+          <tr><th>File</th><td>scaled.stl, {(rep.triangles || 0).toLocaleString()} triangles (the Files tab)</td></tr>
+        </tbody></table>
+        {(rep.warnings || []).map((w) => <p class="hint err">{w.message}</p>)}
+        <p class="hint">Scaled in {c.r.total.toFixed(1)} s. Clean and split makes print pieces instead.</p>
+      </div>
+    );
+  }
   const cur = rep.scale;
   const cuts = rep.cuts_mm ? (["x", "y", "z"] as const).map((a) => `${a}: ${rep.cuts_mm![a].length ? rep.cuts_mm![a].join(", ") : "none"}`).join("; ") : "";
   const stale = !samePlan(c.opts, opts.value);

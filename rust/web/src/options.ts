@@ -25,6 +25,7 @@ export const OPTION_HELP: Record<string, string> = {
   "threemf": "Adds plates/plate_NN.3mf (one per plate, any slicer). With a real printer also all_plates_orca_bambu.3mf: every plate in one project that opens with that printer's settings in OrcaSlicer or Bambu Studio, split into files of 36 plates when there are more (those slicers crash above 36).",
   "exploded": "Adds exploded.png: the pieces pulled apart, one colour each.",
   "labels": "Writes piece names (P01, P02...) on the exploded view.",
+  "scale_only": "Scale only: writes the whole model at print size as scaled.stl, with nothing cleaned and nothing cut (and preview.png and report.json). Units and scale work as for a full run; a warning says when the model is bigger than the bed. Other options are not used.",
   "dry_run": "Report only (report.json): size, cuts and pieces per scale; no print files.",
   "seed": "Random seed of the exterior analysis.",
   "preview": "Write preview.png: the cleaned model at print size with the bed and a scale bar.",

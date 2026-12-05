@@ -66,6 +66,8 @@ pub struct Opts {
     pub ground_slab: String,
     pub keep_interior: bool,
     pub no_rotate: bool,
+    /// scale only: the whole model at print size as scaled.stl, nothing cleaned or cut
+    pub scale_only: bool,
     pub dry_run: bool,
     pub exploded: bool,
     pub labels: bool,
@@ -110,6 +112,7 @@ impl Default for Opts {
             ground_slab: "auto".into(),
             keep_interior: true,
             no_rotate: false,
+            scale_only: false,
             dry_run: false,
             exploded: true,
             labels: true,
@@ -177,6 +180,7 @@ pub const OPTIONS: &[OptInfo] = &[
         "Skip the 3MF files (plates/plate_NN.3mf and all_plates_orca_bambu.3mf)."),
     switch("exploded", "--no-exploded", false, "Adds exploded.png: the pieces pulled apart, one colour each.", "Skip the exploded view image."),
     switch("labels", "--no-labels", false, "Writes piece names (P01, P02...) on the exploded view.", "Exploded view without piece names."),
+    switch("scale_only", "--scale-only", true, "Scale only: writes the whole model at print size as scaled.stl, with nothing cleaned and nothing cut (and preview.png and report.json). Units and scale work as for a full run; a warning says when the model is bigger than the bed. Other options are not used.", ""),
     switch("dry_run", "--dry-run", true, "Report only (report.json): size, cuts and pieces per scale; no print files.", ""),
     opt("seed", "", "", "Random seed of the exterior analysis."),
     opt("preview", "", "", "Write preview.png: the cleaned model at print size with the bed and a scale bar."),
@@ -308,6 +312,7 @@ impl Opts {
             }
             "keep_interior" => self.keep_interior = boolean(key, v)?,
             "no_rotate" => self.no_rotate = boolean(key, v)?,
+            "scale_only" => self.scale_only = boolean(key, v)?,
             "dry_run" => self.dry_run = boolean(key, v)?,
             "exploded" => self.exploded = boolean(key, v)?,
             "labels" => self.labels = boolean(key, v)?,

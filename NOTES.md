@@ -876,6 +876,34 @@ Design (core/src/plates.rs), option --optimise-plates (off by default):
   Tests that check cleaning set keep_interior false (pipeline.rs house tests, real_models.rs).
 - Repo rule from now on: main only gets complete features; multi-commit work on a branch.
 
+## Scale only and 3MF input (2026-12-04, branch feature/scale-only-3mf-input)
+- User request: scaling only (no clean, no split) with the STL exported; open 3MF files, one
+  plate for now. Desktop GUI left out on purpose: it is being reworked into Tauri by the other
+  user (it still reads STL only).
+- Scale only: option scale_only (--scale-only, web "Scale only" button between Clean and Clean
+  and split). pipeline/scale_only.rs runs right after units and scale are resolved: the welded
+  mesh as loaded (collapsed triangles dropped), min corner at the origin, times 1000/scale ->
+  scaled.stl, preview.png, report.json {scale_only, model_size_mm, triangles, fits_bed}, warning
+  too_big_for_bed. No exterior analysis, so it is instant. Web: worker posts the files with
+  `done`; Summary has its own table; staleness compares only scale, units, bed and margin.
+- 3MF input: zip.rs ZipReader (central directory, stored and deflated, ZIP64), read3mf.rs (tag
+  scanner, no XML crate): root model from _rels/.rels, objects with meshes or components (p:path
+  into other model files, cached), build items with row-vector transforms (mirrors turn the
+  winding back), unit attribute to mm. Plates from Metadata/model_settings.config (Bambu/Orca):
+  plate 1 = lowest plater_id, its model_instance (object_id, instance_id) pairs, instance =
+  index among build items with that object id; parts with a subtype other than normal_part are
+  skipped. pipeline::load_3mf / load_path (CLI), Session::load_3mf (web worker reads the file
+  whole). Tested: user sample CIARA.3mf (Bambu Studio 2.9, 24 plates): plate 1, 1 object, 10,228
+  triangles, 126.8 x 134.6 x 21.2 mm; scale only at 1:2 and a full run both work, in the CLI and
+  in the dev server.
+- Units: a 3MF is mm. With units auto the guess may still find a scale model from storeys or a
+  1:N file name; its size fallbacks ("m", "1:100 assumed") are replaced by mm (prepare.rs).
+- Tests: zip read-back, 3MF transforms/units, plate 1 only with a mirrored instance, modifier
+  parts skipped, not-a-3MF; pipeline: scale only on the test house (warning, no parts), our own
+  plate_01.3mf reads back with the triangles of plate_01.stl.
+- Not done yet: other plates of a project (a plate choice), 3MF colours/materials, the desktop
+  GUI. The 3D view's tab still says "Cleaned" for a scale-only model.
+
 ## Queue (user requests, 2026-12-03)
 1. Plate optimisation: done (see "Plate optimisation" above). Possible next steps: score poses
    by support volume (area x height) instead of area; check against a slicer; part strength

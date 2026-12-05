@@ -8,6 +8,7 @@ mod layout;
 mod output;
 mod plating;
 mod prepare;
+mod scale_only;
 
 pub use prepare::Prepared;
 use layout::Grid;
@@ -195,6 +196,10 @@ pub fn run_staged(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sink:
     }
     let p_from = p.from_scale;
     let b = Bed { bed, origin, bx, by, by_cut, bz };
+    if o.scale_only {
+        check(sink)?;
+        return Ok((scale_only::scale_only(p, o, &b, p_from, rep, sink, log)?, None));
+    }
 
     check(sink)?;
     let clean::Cleaned { mut model, slabs_m } = clean::clean(p, o, &mut rep, log)?;
@@ -277,4 +282,49 @@ pub fn load(size: u64, pass: &mut dyn FnMut(&mut dyn FnMut(&[u8])) -> Result<(),
     pass(&mut |c| rd.feed(c, &mut |t| w.add(t)))?;
     rd.finish(&mut |t| w.add(t));
     Ok(w.finish())
+}
+
+/// A mesh from loose triangles (mm or any unit), welded as an STL is.
+pub fn mesh_of(tris: &[[f32; 9]]) -> Mesh {
+    let mut bd = Bounds::default();
+    tris.iter().for_each(|t| bd.add(t));
+    let mut w = Welder::new(&bd, tris.len());
+    tris.iter().for_each(|t| w.add(t));
+    w.finish()
+}
+
+/// A 3MF package in memory (plate 1 of a slicer project): its mesh in mm, and a log line
+/// saying what was read.
+pub fn load_3mf(data: &[u8]) -> Result<(Mesh, String), String> {
+    let (tris, note) = crate::read3mf::read_3mf(data)?;
+    Ok((mesh_of(&tris), note))
+}
+
+/// True for a file name that is read as 3MF (else STL).
+pub fn is_3mf(name: &str) -> bool {
+    name.to_ascii_lowercase().ends_with(".3mf")
+}
+
+/// Reads a model file from disk: a 3MF whole, an STL in two streaming passes.
+pub fn load_path(path: &std::path::Path, log: &mut dyn FnMut(&str)) -> Result<Mesh, String> {
+    use std::io::Read;
+    let err = |e: std::io::Error| format!("{}: {e}", path.display());
+    if is_3mf(&path.to_string_lossy()) {
+        let data = std::fs::read(path).map_err(err)?;
+        let (m, note) = load_3mf(&data)?;
+        log(&note);
+        return Ok(m);
+    }
+    let size = std::fs::metadata(path).map_err(err)?.len();
+    load(size, &mut |f| {
+        let mut fh = std::fs::File::open(path).map_err(err)?;
+        let mut buf = vec![0u8; 16 << 20];
+        loop {
+            let n = fh.read(&mut buf).map_err(err)?;
+            if n == 0 {
+                return Ok(());
+            }
+            f(&buf[..n]);
+        }
+    })
 }

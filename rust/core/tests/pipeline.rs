@@ -521,3 +521,53 @@ fn plan_rotation_turns_a_diagonal_staircase() {
     assert!((pr["deg"].as_f64().unwrap().abs() - 45.0).abs() < 0.5, "{pr}");
     assert!(pr["estimate_turned"]["pieces"].as_u64() < pr["estimate_as_exported"]["pieces"].as_u64(), "{pr}");
 }
+
+#[test]
+fn scale_only_writes_the_whole_model_and_warns_when_too_big() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/models/test_house_3storey_mm.stl");
+    let bytes = std::fs::read(path).expect("test model");
+    let mesh = pipeline::load(bytes.len() as u64, &mut |f| {
+        f(&bytes);
+        Ok(())
+    })
+    .unwrap();
+    let n_in = mesh.f.len();
+    let o = Opts { scale: 50.0, scale_only: true, ..Default::default() };
+    let mut out = Mem::default();
+    let rep = pipeline::run(mesh, "house.stl", &o, &mut out, &mut |_| {}).unwrap();
+    assert_eq!(rep["scale_only"], true);
+    // nothing cleaned: every triangle (bar any the weld collapsed) is in scaled.stl
+    let stl = &out.0["scaled.stl"];
+    let n = u32::from_le_bytes(stl[80..84].try_into().unwrap()) as usize;
+    assert_eq!(n, rep["triangles"].as_u64().unwrap() as usize);
+    assert!(n + 10 >= n_in && n <= n_in, "{n} of {n_in}");
+    // the house at 1:50 is longer than the bed: not split, a warning instead
+    assert_eq!(rep["fits_bed"], false);
+    assert_eq!(rep["warnings"][0]["code"], "too_big_for_bed");
+    assert!(out.0.contains_key("report.json") && out.0.contains_key("preview.png"));
+    assert!(!out.0.keys().any(|k| k.starts_with("parts/") || k.starts_with("plates/")));
+}
+
+#[test]
+fn a_plate_3mf_reads_back_as_its_plate_stl() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/models/test_house_3storey_mm.stl");
+    let bytes = std::fs::read(path).expect("test model");
+    let mesh = pipeline::load(bytes.len() as u64, &mut |f| {
+        f(&bytes);
+        Ok(())
+    })
+    .unwrap();
+    let o = Opts { scale: 50.0, keep_interior: false, exploded: false, ..Default::default() };
+    let mut out = Mem::default();
+    pipeline::run(mesh, "house.stl", &o, &mut out, &mut |_| {}).unwrap();
+    let stl = &out.0["plates/plate_01.stl"];
+    let n_stl = u32::from_le_bytes(stl[80..84].try_into().unwrap()) as usize;
+    let (m, note) = pipeline::load_3mf(&out.0["plates/plate_01.3mf"]).unwrap();
+    assert_eq!(m.f.len(), n_stl, "{note}");
+    // read as a 3MF it is in mm, and it runs through the pipeline like an STL
+    let o = Opts { scale: 1.0, scale_only: true, ..Default::default() };
+    let rep = pipeline::run(m, "plate_01.3mf", &o, &mut Mem::default(), &mut |_| {}).unwrap();
+    assert_eq!(rep["units"]["unit"], "mm");
+    assert_eq!(rep["units"]["reason"], "a 3MF, in millimetres as its file says");
+    assert_eq!(rep["fits_bed"], true);
+}

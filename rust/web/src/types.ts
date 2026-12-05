@@ -29,6 +29,10 @@ export type Report = {
   bed_origin_mm?: number[];
   units?: { unit: string; reason: string };
   model_size_mm?: number[];
+  /// a scale-only run: scaled.stl, no clean or cut figures
+  scale_only?: boolean;
+  fits_bed?: boolean;
+  triangles?: number;
   rotated_90?: boolean;
   plan_rotation?: { source: string; deg?: number; detected_deg?: number; method?: string; confidence?: number };
   clean: { elements_out: number; elements_in: number; stairs_kept: number; thin_dropped: number };

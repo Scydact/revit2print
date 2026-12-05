@@ -1,6 +1,6 @@
 // The engine: the worker running the WASM pipeline, and the state of the page around it
 // (loaded model, check and run results, steps and progress, log). Components read the
-// signals; actions are `pickFile`, `check`, `run`, `cancel`.
+// signals; actions are `pickFile`, `check`, `run`, `scaleOnly`, `cancel`.
 import { signal, computed, batch } from "@preact/signals";
 import type { Src, ModelInfo, RawMesh, RunResult } from "./types";
 import { form, toOpts, scaleTouched, bedSize, type Opts } from "./settings";
@@ -184,7 +184,7 @@ function begin(kind: "load" | "check" | "run", keys: StepKey[], msg: Record<stri
 
 // ---- actions
 
-/// A new STL: read, weld and prepare it, then show it in 3D. Nothing is cleaned yet.
+/// A new STL or 3MF: read, weld and prepare it, then show it in 3D. Nothing is cleaned yet.
 export function pickFile(s: Src) {
   batch(() => {
     src.value = s;
@@ -227,7 +227,7 @@ function load(s: Src, then?: () => void) {
 /// The model must be loaded for the current file and units before a check or run.
 function ensureLoaded(next: () => void) {
   const s = src.value;
-  if (!s) { error.value = "Choose an STL file first."; return; }
+  if (!s) { error.value = "Choose an STL or 3MF file first."; return; }
   const f = form.value;
   if (loadedKey === keyOf(s) && loadedUnits === f.units && loadedFrom === f.from) return next();
   load(s, next);
@@ -235,7 +235,7 @@ function ensureLoaded(next: () => void) {
 
 function rootOf(o: Opts, name: string) {
   const bedName = o.printer ? o.printer.replace(/ 0\.\d+ nozzle$/, "").replace(/[^A-Za-z0-9.-]+/g, "-") : o.bed;
-  return `${name.replace(/\.stl$/i, "")}_print_1-${o.scale}_${bedName}`;
+  return `${name.replace(/\.(stl|3mf)$/i, "")}_print_1-${o.scale}_${bedName}`;
 }
 
 function showPreview(r: RunResult) {
@@ -301,6 +301,33 @@ export function run() {
         batch(() => {
           runResult.value = { r: { ...r, meshes: prev?.r.meshes, model: undefined }, opts: o, root: used, images, imageNames, done: true };
           steps.value = steps.value.map((x) => x.key === "files" ? { ...x, detail: `${filesN} files, ${mb(filesB)}` } : x);
+        });
+        log(`total ${r.total.toFixed(1)} s (${r.mode}, wasm memory ${r.memMB} MB)`);
+        finish();
+      }
+    });
+  }));
+}
+
+/// Scale only: the whole model at print size as scaled.stl, nothing cleaned or cut (with the
+/// preview and report). Fast: no exterior analysis.
+export function scaleOnly() {
+  whenFree(() => ensureLoaded(() => {
+    const s = src.value!, o = toOpts(form.value, false, true), root = rootOf(o, nameOf(s)).replace("_print_", "_scaled_");
+    log(`=== Scale only: ${nameOf(s)} ===`);
+    const old = runResult.value;
+    if (old) old.images.forEach(URL.revokeObjectURL);
+    begin("run", ["files"], { cmd: "run", name: nameOf(s), root, opts: o }, (d, finish) => {
+      if (d.done) {
+        const r: RunResult = d.done;
+        // the scale actually used (a scale model's own)
+        const used = root.replace(/_scaled_1-[^_]+_/, `_scaled_${String(r.report.scale).replace(":", "-")}_`);
+        batch(() => {
+          showPreview(r); showModel(r);
+          checkResult.value = { r, opts: o };
+          runResult.value = { r, opts: o, root: used, images: [], done: true };
+          view.value = { ...view.value, pieces: undefined };
+          steps.value = steps.value.map((x) => x.key === "files" ? { ...x, detail: `${(r.files || []).length} files` } : x);
         });
         log(`total ${r.total.toFixed(1)} s (${r.mode}, wasm memory ${r.memMB} MB)`);
         finish();
