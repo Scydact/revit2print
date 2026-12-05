@@ -215,6 +215,8 @@ export class Viewer {
       const hit = this.pick(e.clientX, e.clientY);
       if (hit?.plate) this.setPlate(hit.plate);
       this.selected = hit && this.shown() === "exploded" ? this.pieces.find((q) => q.label.textContent === hit.name)?.mesh ?? null : null;
+      this.fadePlates();
+      this.render();
       this.showTip(hit, e);
     });
     el.addEventListener("pointermove", (e) => {
@@ -449,8 +451,7 @@ export class Viewer {
   private fadePlates() {
     this.plateGroups.forEach((g, i) => {
       const focus = i === this.state.plate - 1;
-      // focus mode: only the plate in focus
-      g.visible = focus || !this.state.v.focus;
+      g.visible = true;
       g.traverse((o) => {
         const m = o as THREE.Mesh;
         if (!m.isMesh) return;
@@ -458,11 +459,23 @@ export class Viewer {
           if ((x as THREE.MeshBasicMaterial).isMeshBasicMaterial) { x.opacity = focus ? 0.25 : 0.12; continue; }
           if (this.state.style === "xray") continue;
           x.transparent = !focus;
-          x.opacity = focus ? 1 : 0.7;
+          // focus mode: the others at 30% (70% without it)
+          x.opacity = focus ? 1 : this.state.v.focus ? 0.3 : 0.7;
           x.needsUpdate = true;
         }
       });
     });
+    // the exploded view in focus mode: a clicked piece stays, the others at 30%
+    const sel = this.selected;
+    for (const p of this.pieces) {
+      if (this.state.style === "xray") continue;
+      const dim = this.state.v.focus && !!sel && p.mesh !== sel;
+      for (const x of ([] as THREE.Material[]).concat(p.mesh.material as THREE.Material)) {
+        x.transparent = dim;
+        x.opacity = dim ? 0.3 : 1;
+        x.needsUpdate = true;
+      }
+    }
   }
 
   /// moves the camera and its target so the group is in the middle (keeping angle and zoom)
