@@ -6,8 +6,6 @@ CLAUDE.local.md
 # python
 .venv/
 __pycache__/
-python/build/
-python/dist/
 *.spec
 
 # rust

@@ -11,16 +11,16 @@ has interior walls and furniture they want removed.
 
 ## Tool
 
-Rust CLI `revit2print` (build in `rust/`, or a release binary) is the main tool; same
-options as the Python reference `python/revit2print.py` (`pip install -r python/requirements.txt`).
-Web app: the GitHub Pages site of this repo runs the same pipeline in the browser.
+Rust CLI `revit2print` (build in `rust/`, or a release binary) is the main tool.
+Web app: the GitHub Pages site of this repo runs the same pipeline in the browser, and the desktop app (Windows, Linux) is that page
+with the pipeline running natively.
 
 ## Steps
 
 1. Locate the STL. Large exports (hundreds of MB) must be processed where the
    file is; do not copy them around.
 2. Dry run first and report the size and the pieces-per-scale table:
-   `revit2print MODEL.stl --scale N --bed PRESET --dry-run` (or `python3 python/revit2print.py ...`)
+   `revit2print MODEL.stl --scale N --bed PRESET --dry-run`
    Suggest a scale with fewer pieces if it suits the user (for example 1:100
    versus 1:75 can be 2 versus 12 pieces).
 3. Full run with the chosen scale and bed. Output goes to `MODEL_print/` unless

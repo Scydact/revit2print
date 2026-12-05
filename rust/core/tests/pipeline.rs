@@ -1,5 +1,5 @@
 //! End-to-end run on the synthetic test house (tests/models, mm units).
-//! Expected values match the Python reference (python/revit2print.py).
+//! Expected values match the first Python version (python/revit2print.py, in the `legacy` branch).
 
 use r2p_core::pipeline::{self, Opts, Sink};
 use std::collections::HashMap;

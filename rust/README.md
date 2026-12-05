@@ -5,13 +5,11 @@ Rust. One core crate builds three front ends:
 
 | Front end | What | Binary / entry |
 |---|---|---|
-| CLI | Same options and outputs as `python/revit2print.py` | `revit2print` |
-| Desktop GUI | egui; same workflow as the Tkinter GUI, plus drag and drop | `revit2print-gui` |
-| Web page | Static, client-side, WebAssembly (Preact + Vite page); output as a ZIP download | `web/` |
+| CLI | Every option, for scripts | `revit2print` |
+| Web page | Static, client-side, WebAssembly (Preact + Vite page) | `web/` |
+| Desktop app | The web page in a native window (Tauri 2), the core running natively | `desktop/`, `revit2print-app` |
 
-No Python, Embree or PyInstaller needed.
-
-The slow part (reading and the exterior analysis) is cached per file in the GUI and the
+The slow part (reading and the exterior analysis) is cached per file in the desktop app and the
 web page (`pipeline::Prepared`), so after a Check, Run and any change of scale, bed,
 threshold or min feature take well under a second. Changing export units redoes it.
 Plan rotation (`--plan-angle auto|off|DEG`, GUI and web "Plan rotation"): auto finds the
@@ -75,12 +73,11 @@ still usable). Option help is behind (?) icons, and an STL can be dropped anywhe
 | `core/src/threemf.rs` | 3MF export: one per plate (any slicer) and one Orca/Bambu project with all plates |
 | `core/src/zip.rs` | ZIP writer (stored or deflated) for 3MF and the browser download |
 | `cli/` | `revit2print` CLI |
-| `gui/` | `revit2print-gui` desktop app |
+| `desktop/` | Desktop app (Tauri 2): `src/main.rs` (commands around `pipeline`), `tauri.conf.json`, `icons/` (placeholders) |
 | `wasm/` | wasm-bindgen wrapper (`Session`), feature `threads` = wasm-bindgen-rayon |
 | `web/` | The page (Preact, TypeScript, Vite; three.js, MIT): `src/` (see Web page), `public/coi-serviceworker.js` (isolation service worker for GitHub Pages, third party, MIT); `public/pkg-st/`, `public/pkg-mt/`, `dist/` are build output |
 | `serve_coi.py` | Local server for `web/dist` with COOP/COEP headers |
 | `build_wasm.sh` | Builds both WASM variants |
-| `compare_outputs.py`, `compare_dumps.py` | Python vs Rust checks (run with `../.venv/bin/python`) |
 
 Options: `core/src/options.rs` holds `Opts`, its defaults and `OPTIONS`, one table of each option's JSON key, CLI flag and help text. The CLI parses flags and prints its help from it, the WASM build and the desktop app build `Opts` with `Opts::from_json`, and the web page fills its hints from `web/src/options.ts`, generated from the table (`R2P_UPDATE=1 cargo test` rewrites it; a test fails when it is stale). A new option: a field and default, an `OPTIONS` entry, an arm in `Opts::set`, then its control in the web page (and desktop app).
 
@@ -89,9 +86,8 @@ Warnings: stages call `warn(rep, log, code, message)`; it logs the line and adds
 ## Build and run (Linux)
 
 ```
-cargo build --release
+cargo build --release -p r2p-cli
 target/release/revit2print MODEL.stl --scale 75 --bed bambu [--dry-run]
-target/release/revit2print-gui
 cargo test --release -p r2p-core
 ```
 
@@ -125,15 +121,44 @@ Run `revit2print --help` for details.
 
 ## Windows
 
-`build_windows.sh` cross-compiles both executables from Fedora into `dist/windows/`
-(needs `mingw64-gcc mingw64-winpthreads-static` and `rustup target add x86_64-pc-windows-gnu`). On a Windows PC with Rust installed instead:
+`build_windows.sh` cross-compiles the CLI from Fedora into `dist/windows/`
+(needs `mingw64-gcc mingw64-winpthreads-static` and `rustup target add x86_64-pc-windows-gnu`).
+The desktop app is built on Windows (WebView2, already part of Windows 10 and 11), as release.yml
+does: `cargo tauri build` in `desktop/` gives the NSIS and MSI installers.
+
+## Desktop app
 
 ```
-cargo build --release -p r2p-cli -p r2p-gui
+sudo dnf install webkit2gtk4.1-devel libsoup3-devel javascriptcoregtk4.1-devel librsvg2-devel   # Fedora, once
+cargo install tauri-cli --version "^2" --locked
+cd desktop
+cargo tauri dev      # starts the web dev server (npm run dev) and the app on it, reloads on edits
+cargo tauri build    # the page into web/dist, then target/release/revit2print-app and bundles
 ```
 
-The exe files in `target\release\` are self-contained (no installer, no Python).
-The GUI has no console window in release builds.
+- The page is the web page: `web/src/native.ts` stands in for the worker when it runs in the app
+  (`window.__TAURI__`), speaking the same messages through the commands in `desktop/src/main.rs`.
+  So engine.ts and the components are shared; new page features reach the app with no extra work.
+- The core runs natively, all threads, no WASM memory limit. The session (loaded model,
+  analysis, output files) lives in the app; logs, read progress and written files come as events
+  (`r2p-log`, `r2p-read`, `r2p-file`), the step counters are polled (`progress`), Cancel sets a flag
+  the pipeline checks.
+- Files: STLs open by path (the system's dialog, or a drop on the window), so a large model is not
+  copied through the page. Downloads (`<a download>` in the page) open a save dialog.
+- Large results (meshes, files the page shows) are staged in the app and pulled in 4 MB chunks
+  (`outbox`): one response of hundreds of MB is slow and blocks the page while it arrives.
+- `?wasm` in the app's URL runs the WASM worker instead, to compare the two in one window.
+- Icons in `desktop/icons/` are placeholders until the logo is ready.
+
+Smoke test without a person at the window (WebKitGTK has no WebDriver here): the app runs a
+script in its page when `R2P_SELFTEST` is set (`desktop/src/selftest.rs`). `desktop/selftest.js`
+opens an STL (and a 3MF by drop), runs Clean, Clean and split, Scale only, saves single files and
+ZIPs into `R2P_SAVE_DIR` instead of asking, and exits 1 on a failure:
+
+```
+R2P_SELFTEST=desktop/selftest.js R2P_SAVE_DIR=/tmp/r2p R2P_STL=../tests/models/test_house_3storey_mm.stl \
+  cargo run -p r2p-desktop          # with the web dev server running (npm run dev)
+```
 
 ## Web page
 
@@ -166,21 +191,7 @@ python3 ../serve_coi.py                  # serves web/dist (as deployed) on the 
   `R2P_REF=MODEL.stl npm run dev`); `?st` forces single thread; `window.r2p` is the engine
   (signals `phase`, `checkResult`, `runResult`; `check()`, `run()`, `cancel()`).
 
-## Testing the GUI without clicking
+## Legacy
 
-`R2P_AUTORUN=MODEL.stl R2P_SCALE=75 [R2P_DRY=1 [R2P_THEN_RUN=1]] [R2P_SHOW=assembly|exploded]
-R2P_SCREENSHOT=out.png revit2print-gui` runs once (or Check then Run), saves a screenshot and exits.
-Output goes next to the STL, so use a copy of the model.
-
-## Compare with Python
-
-```
-../.venv/bin/python ../python/revit2print.py MODEL.stl --scale 75 --out py_out
-target/release/revit2print MODEL.stl --scale 75 --out rs_out
-../.venv/bin/python compare_outputs.py py_out rs_out
-```
-
-Expected: identical element split, units, stairs, thin set, model size, cuts,
-pieces and plates when both keep the same elements. Visibility uses random
-sampling (different RNG from numpy), so a few elements near the threshold can
-flip, which changes triangle counts slightly.
+The first Python version (trimesh, Tkinter GUI), the egui desktop app and the Python vs Rust
+comparison scripts are in the `legacy` branch (as of v0.1.0), not maintained.

@@ -8,21 +8,18 @@ clean (exterior only + stairs, drop sub-nozzle features), scale (auto units),
 split (min pieces, cuts that cross fewest elements, plate packing).
 
 ## Files
-- `rust/` main implementation: core crate, CLI `revit2print`, egui GUI, WASM web app (`rust/web`: Preact + TypeScript + Vite, `npm run dev`; deployed to GitHub Pages by `.github/workflows/pages.yml`). See `rust/README.md`
-- `python/revit2print.py` frozen reference of the first version (not maintained; new features go to Rust only)
-- `python/revit2print_gui.py` Tkinter GUI; `python/*.bat` Windows venv launcher / PyInstaller build
+- `rust/` main implementation: core crate, CLI `revit2print`, WASM web app (`rust/web`: Preact + TypeScript + Vite, `npm run dev`; deployed to GitHub Pages by `.github/workflows/pages.yml`), desktop app (`rust/desktop`: Tauri 2, the web page with the core native; `cargo tauri dev`). See `rust/README.md`
+- Legacy code (Python version, Tkinter and egui GUIs) lives in the `legacy` branch only
 - `skill/revit2print/SKILL.md` Claude skill for this workflow
-- `python/tools/` helpers: exploded render, stair cutaway
 - `tests/models/test_house_3storey_mm.stl` small test model (Rust integration test uses it)
 - `_archive/` (git-ignored) session artifacts, debug scripts, stray logs
 - `tests/make_test_house.py` synthetic 3-storey house in mm (interior wall, furniture, glass, stairs)
 
 ## Run
 ```
-cd rust && cargo build --release && cargo test --release
+cd rust && cargo build --release -p r2p-cli && cargo test --release --workspace --exclude r2p-wasm
 rust/target/release/revit2print MODEL.stl --scale 75 --bed bambu [--dry-run]
-rust/target/release/revit2print-gui
-pip install -r python/requirements.txt && python3 python/revit2print.py MODEL.stl --scale 75
+cd rust/desktop && cargo tauri dev
 ```
 
 ## Writing preferences

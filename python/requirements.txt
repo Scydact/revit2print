@@ -1,8 +1,0 @@
-numpy
-scipy
-trimesh
-rtree
-embreex
-shapely
-mapbox_earcut
-pillow

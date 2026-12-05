@@ -22,19 +22,17 @@ for now), and **Scale only**: the whole model at print size as one STL, nothing 
 | Way | How |
 |---|---|
 | **In the browser** | Open the GitHub Pages site of this repository. It runs fully offline in WebAssembly, and the model never leaves your computer. |
-| **Desktop app** | Windows: download `revit2print-gui.exe` from Releases. Linux: build from source (below). |
+| **Desktop app** | The same page in its own window, with the pipeline running natively (faster, no browser memory limit). Windows installer and Linux AppImage / .deb on the Releases page. |
 | **Command line** | `revit2print MODEL.stl --scale 75 --printer "Bambu Lab P1S"` (Releases, or build from source) |
 
 Windows and Linux builds of the CLI and the desktop app come from GitHub Actions: tagged
 versions on the Releases page, and a build of every commit under Actions > CI > the run >
 Artifacts (kept 30 days).
 
-Workflow: choose the STL and it is analysed right away. Change scale, bed or options and
-the piece counts update live. Then press **2. Clean, scale and split** and collect the files.
-Hover over or read the hint under any option for help. The web page and the desktop app
-remember your options (Reset settings brings back the defaults).
-
-![Desktop app](docs/images/gui_rust.png)
+Workflow: open the STL and it is shown in 3D as exported. Set the scale and printer, press
+**Clean** to see the cleaned model and the pieces needed at each scale, then **Clean and split**
+for the pieces, plates and print files. The Guide tab explains every option. The web page and
+the desktop app remember your options.
 
 ## Export from Revit
 
@@ -85,18 +83,18 @@ floating slivers get supports.
 
 ```
 cd rust
-cargo build --release            # target/release/revit2print and revit2print-gui
-cargo test --release
+cargo build --release -p r2p-cli  # target/release/revit2print
+cargo test --release --workspace --exclude r2p-wasm
 ```
 
-Web app, Windows cross-compiling and developer notes: [rust/README.md](rust/README.md).
-The original Python implementation, frozen and not maintained, is in [python/](python/README.md). Design notes and
-test results are in [NOTES.md](NOTES.md).
+The web app and the desktop app (Tauri): [rust/README.md](rust/README.md). The first Python
+version and the egui desktop app are kept in the `legacy` branch, not maintained. Design notes
+and test results are in [NOTES.md](NOTES.md).
 
 ## Known limits
 
 - Split by floor finds storeys from large flat slab faces (at least 15% of the plan area).
-  Split-level or sloped floors are not detected. Floor mode is only in the Rust version.
+  Split-level or sloped floors are not detected. 
 
 - An STL welded into one shell cannot be split into elements. Clean it in Revit
   instead (view filters); leave `--remove-interior` off.
@@ -107,12 +105,11 @@ test results are in [NOTES.md](NOTES.md).
 
 | Path | What |
 |---|---|
-| `rust/` | Main implementation: core library, CLI, desktop GUI, WebAssembly web app |
-| `python/` | Frozen reference of the first version (Python, trimesh), not maintained |
+| `rust/` | Core library, CLI, WebAssembly web app, desktop app (Tauri) |
 | `tests/` | Small synthetic test model and its generator |
 | `docs/images/` | Screenshots |
 | `skill/` | Claude skill describing the workflow |
-| `.github/workflows/` | `ci.yml` tests + Windows/Linux builds per push, `pages.yml` web app, `release.yml` binaries on `v*` tags or by hand |
+| `.github/workflows/` | `ci.yml` tests + Windows/Linux builds per push, `pages.yml` web app, `release.yml` CLI and desktop app on `v*` tags or by hand |
 
 ## License
 

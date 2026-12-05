@@ -1,11 +1,11 @@
 # revit2print: session notes and handoff (2026-12-01)
 
 ## Repository layout (2026-12-01, prepared for GitHub)
-- `rust/` main implementation (CLI, egui GUI, WASM web app), `python/` reference implementation,
+- `rust/` main implementation (CLI, WASM web app, Tauri desktop app since 2026-12-05),
   `tests/models/` test house STL (used by `rust/core/tests/pipeline.rs`), `docs/images/` screenshots.
 - `.github/workflows/`: `pages.yml` builds both WASM variants and deploys `rust/web` to GitHub Pages
   (Settings > Pages > Source: GitHub Actions, once); `ci.yml` tests on Ubuntu and Windows;
-  `release.yml` attaches Windows/Linux CLI + GUI binaries to a Release on `v*` tags or a manual
+  `release.yml` attaches Windows/Linux CLI and desktop app bundles to a Release on `v*` tags or a manual
   run with a tag name; `ci.yml` also uploads both builds as artifacts on every push (30 days).
   Free on public repos (standard runners). Inferred until the first run on GitHub.
 - Threads on Pages: `rust/web/coi-sw.js` service worker adds COOP/COEP; the page registers it and
@@ -15,7 +15,43 @@
   the headers, so a first visit ran single-threaded. Seen on the live site in a fresh state. Tested on a plain static server without headers: isolated, 24 threads, full run. Tested.
 - `_archive/` (git-ignored, local only): former `artifacts/` (reference outputs, early images, legacy
   scripts), debug helpers that hardcode the reference model, stray Orca logs. Paths below that start
-  with `artifacts/` or `tools/` now live there, except the tools listed in `python/tools/`.
+  with `artifacts/` or `tools/` now live there, except the Python tools (`python/tools/`, now in the `legacy` branch).
+
+
+## Desktop app in Tauri, legacy moved out (2026-12-05)
+- The egui GUI had fallen behind the web page (3D view, plates view, Files tab, Guide...).
+  Replaced by `rust/desktop`: Tauri 2 showing the same web page, the core running natively
+  (all threads, no WASM memory cap). Chosen over plain wry for the bundler (MSI/NSIS, AppImage,
+  deb), dialogs and the IPC layer. Inferred: WebView2 on Windows, WebKitGTK 4.1 on Linux.
+- `web/src/native.ts` emulates worker.ts's messages through Tauri commands, so engine.ts and the
+  components are shared. STLs open by path (dialog or drop); `<a download>` clicks and the file
+  input are redirected to native dialogs, so no component needed changes.
+- The Python version, Tkinter GUI, egui GUI and compare scripts were removed from main's tree;
+  they are in the `legacy` branch (pushed at v0.1.0, 15150a5).
+- Icons are placeholders (logo coming from the designer).
+- Tested, the reference model (12.4M triangles, defaults: 1:100, Bambu P1S), core times from the
+  log, this machine (24 threads):
+
+  | Step | Native (app) | WASM, Chromium | WASM, in the app's WebKitGTK |
+  |---|---|---|---|
+  | Load (read, weld, prepare) | 2.1 s | 3.2 s | 7.2 s (8 threads) |
+  | Clean | 2.6 s | 3.2 to 3.8 s | 3.5 s |
+  | Clean and split, to the pieces | 5.0 s | 6.1 s | |
+  | Clean and split, with every file | about 5 s more, hidden by the view (below) | 10.2 to 11.4 s | |
+  | Scale only | 1.3 s | | |
+  | Cancel during a split | stops in 0.9 s | | |
+
+  WebKit reports 8 cores (hardwareConcurrency), so WASM there gets 8 threads; native uses all.
+- Tested, where the app's time went (and fixes):
+  - One IPC response of 200 MB: 59 MB/s with the page blocked 3 s; in 4 MB chunks 528 MB/s,
+    blocked at most 0.02 s. Meshes and files now come in chunks: the split went 37 s to 17 s.
+  - Scale only sent all 12.4M triangles to the 3D view and froze the page (web too): it now
+    sends the display mesh (`mesh::VIEW_MAX_TRIS`, as on load).
+  - Open: three.js `EdgesGeometry` (the sharp-edge outlines) takes 11.8 s on the cleaned model
+    (5M triangles) in WebKitGTK, blocking the page after each Clean, and about 12 s for the
+    pieces after a split. Same page code in any browser with WebGL (the Chromium pane used for
+    the WASM column has no WebGL, so it never built the view). To fix in viewer.ts: outlines
+    from the indexed mesh (integer edge keys) or from the core.
 
 ## Problem
 Recurring: Revit STL exports must be printed at varying architectural scales.
