@@ -459,20 +459,20 @@ export class Viewer {
           if ((x as THREE.MeshBasicMaterial).isMeshBasicMaterial) { x.opacity = focus ? 0.25 : 0.12; continue; }
           if (this.state.style === "xray") continue;
           x.transparent = !focus;
-          // focus mode: the others at 30% (70% without it)
-          x.opacity = focus ? 1 : this.state.v.focus ? 0.3 : 0.7;
+          // focus mode: the others at 15% (70% without it)
+          x.opacity = focus ? 1 : this.state.v.focus ? 0.15 : 0.7;
           x.needsUpdate = true;
         }
       });
     });
-    // the exploded view in focus mode: a clicked piece stays, the others at 30%
+    // the exploded view in focus mode: a clicked piece stays, the others at 15%
     const sel = this.selected;
     for (const p of this.pieces) {
       if (this.state.style === "xray") continue;
       const dim = this.state.v.focus && !!sel && p.mesh !== sel;
       for (const x of ([] as THREE.Material[]).concat(p.mesh.material as THREE.Material)) {
         x.transparent = dim;
-        x.opacity = dim ? 0.3 : 1;
+        x.opacity = dim ? 0.15 : 1;
         x.needsUpdate = true;
       }
     }

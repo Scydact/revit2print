@@ -41,7 +41,7 @@ export function Guide() {
         <li><b>Original</b>: the model as exported, every element (simplified above 2 million triangles). <b>Cleaned</b>: after Clean. <b>Exploded</b> and <b>Plates</b>: after Clean and split.</li>
         <li>Drag to turn, right-drag or two fingers to pan, wheel to zoom. Fit frames the model; Save image saves the view as a PNG.</li>
         <li><b>View cube</b> (bottom left): click a face to look at it. Beside it: the isometric view, the view menu (&#9776;) and fit (the plate in focus or a clicked piece, else everything).</li>
-        <li><b>View menu</b>: outline, wireframe, x-ray, realistic view (shadows), overhangs (faces steeper than 45 degrees in red), perspective or orthographic, axes, gridlines (10 mm), focus mode (the other plates, or the pieces other than a clicked one, at 30%), labels, centre of mass.</li>
+        <li><b>View menu</b>: outline, wireframe, x-ray, realistic view (shadows), overhangs (faces steeper than 45 degrees in red), perspective or orthographic, axes, gridlines (10 mm), focus mode (the other plates, or the pieces other than a clicked one, at 15%), labels, centre of mass.</li>
         <li><b>Section view</b> (top): the slider cuts the model from the top down (floor plans); Set viewing angle makes the cut face you; the arrow resets it.</li>
         <li><b>Plates</b>: every plate at once; click one (or use the pager) to bring it to the middle; hover a piece to see its name.</li>
         <li>The view (mode, camera, style, section) is kept in this browser.</li>
