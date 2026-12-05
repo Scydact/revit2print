@@ -227,3 +227,4 @@ aside .scrollable .tabs { margin-top:0; }
 .viewmenu .eye { color:var(--acc); width:14px; }
 .viewmenu hr { border:0; border-top:1px solid var(--line); margin:4px 0; }
 .guide dl.faq dt { margin-top:14px; }
+.v3labels span.platelabel .platewarn { position:static; display:inline; margin-left:6px; padding:0; border:0; background:none; color:#d98a00; font-size:15px; pointer-events:auto; cursor:help; }

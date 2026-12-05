@@ -356,6 +356,15 @@ export class Viewer {
       const lab = document.createElement("span");
       lab.className = "platelabel";
       lab.textContent = String(k);
+      // a plate with a warning (pieces close to the bed edge): a triangle, the warning on hover
+      const ew = rep.edge_warning;
+      if (ew?.plates.includes(k)) {
+        const w = document.createElement("span");
+        w.className = "platewarn";
+        w.textContent = "\u26A0";
+        w.title = `Plate ${k}: pieces come close to the bed edge, so the 3MF files set a narrower brim. ${ew.message}`;
+        lab.appendChild(w);
+      }
       this.labelsEl.appendChild(lab);
       this.plateLabels.push({ el: lab, at: new THREE.Vector3(org[0] + 4, org[1] - 0.03 * bed[1], 0).add(grp.position) });
       this.plateNames.push(parts.filter((p) => p.plate === k).map((p) => p.name.split("_")[0]).join(" "));
