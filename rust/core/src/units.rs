@@ -71,12 +71,25 @@ pub fn floor_step(m: &Mesh) -> Option<(f64, usize)> {
     let foot = plan_area(m);
     let mut lv: Vec<f64> = area.iter().filter(|(_, &a)| a > 0.15 * foot).map(|(&b, _)| b as f64 * step).collect();
     lv.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    let mut mg: Vec<f64> = vec![];
-    for v in lv {
-        if mg.is_empty() || v - mg[mg.len() - 1] > 0.05 * ext[2].max(1e-9) {
-            mg.push(v);
+    // one floor's faces a little apart (finishes, a step) are one level: first within 0.5% of
+    // the height, then any level closer to the one below than a third of the usual storey.
+    // (A fixed 5% of the height merged the 4 m storeys of an 81 m tower in pairs: 8 m
+    // storeys read as feet; Tested 2026-12-05.)
+    let merge = |lv: &[f64], tol: f64| {
+        let mut mg: Vec<f64> = vec![];
+        for &v in lv {
+            if mg.last().is_none_or(|&l| v - l > tol) {
+                mg.push(v);
+            }
         }
+        mg
+    };
+    let mg = merge(&lv, 0.005 * ext[2].max(1e-9));
+    if mg.len() < 3 {
+        return None;
     }
+    let mut d: Vec<f64> = mg.windows(2).map(|w| w[1] - w[0]).collect();
+    let mg = merge(&mg, median(&mut d) / 3.0);
     if mg.len() < 3 {
         return None;
     }

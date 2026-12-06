@@ -576,3 +576,26 @@ fn session_keeps_or_hands_over_files() {
     let e = s.run("house.stl", &o, false, &mut pipeline::Hooks { log: &mut lg, cancelled: &|| true, on_file: None }).unwrap_err();
     assert_eq!(e, pipeline::CANCELLED);
 }
+
+#[test]
+fn tall_tower_in_metres_reads_as_metres() {
+    // 20 storeys of 4 m (80 m, in metres), a 15 x 35 m slab on each and walls between: the
+    // levels are 5% of the height apart, which once merged them in pairs into 8 m storeys,
+    // read as feet (2.44 m), so the building came out a third of its size and its walls too
+    // thin to print (Tested 2026-12-05 on an 80.95 m client export)
+    let mut e = vec![];
+    for k in 0..20 {
+        let z = 4.0 * k as f64;
+        e.push(common::cuboid([0.0, 0.0, z], [15.0, 35.0, z + 0.25]));
+        e.push(common::cuboid([0.0, 0.0, z + 0.25], [0.2, 35.0, z + 4.0]));
+        e.push(common::cuboid([14.8, 0.0, z + 0.25], [15.0, 35.0, z + 4.0]));
+    }
+    let m = common::load(&common::stl_bytes(&e));
+    match r2p_core::guess_units(&m, "tower.stl") {
+        r2p_core::Guess::Unit(u, why) => {
+            assert_eq!(u, "m", "{why}");
+            assert!(why.contains("floor-to-floor 4 m") && why.contains("20 levels"), "{why}");
+        }
+        g => panic!("{g:?}"),
+    }
+}

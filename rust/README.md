@@ -204,6 +204,8 @@ python3 ../serve_coi.py                  # serves web/dist (as deployed) on the 
 - `cargo run --release -p r2p-core --example floor_stats` per-model piece counts and clash
   checks of the split by floor; `--example simplify_stats MODEL.stl [cells]` what the
   print-resolution simplification leaves of a model per cell size.
+  `--example thin_list MODEL.stl SCALE` lists the elements the thin check drops at that scale
+  (thinnest dimension, size, height).
 - `R2P_REAL_MODELS=DIR cargo test` also runs `core/tests/real_models.rs` on the models in DIR
   (see `tests/models/real/README.md`).
 
