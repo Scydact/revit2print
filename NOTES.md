@@ -101,13 +101,12 @@ One run, `pipeline::run_staged` then `Files::write`:
   desktop app with `R2P_SELFTEST=desktop/selftest.js`.
 
 ## Status (2026-12-05)
-- v0.2.0 released (desktop app, split by floor). main is ahead with the browser memory work,
-  the four lighter-run optimizations, crash reporting, the Simplified tab and this cleanup;
-  not tagged yet, so the site and the downloads still have v0.2.0.
+- v0.3.0: the browser memory work, the lighter runs (simplify to print resolution and the
+  rest), crash reporting, the Simplified tab and the code reorganization, after v0.2.0 (the
+  desktop app, split by floor).
 - The desktop app is tested by its self-test on Linux; not yet by hand on Windows.
 
 ## Open items
-- Tag the next release once the owner approves.
 - Load peak: reading a 30M-triangle STL still takes 1.1 GB of WASM memory before the
   simplification; merging while welding would lower it.
 - With Remove interior on a simplified model, elements right at the threshold can flip (the
