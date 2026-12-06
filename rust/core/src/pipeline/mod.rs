@@ -41,6 +41,9 @@ pub trait Sink {
     fn wants_full(&self) -> bool {
         true
     }
+    /// The whole model as simplified to print resolution (metres, before cleaning, every
+    /// element), once per load: for a 3D view next to the model as loaded. Ignored by default.
+    fn simplified(&mut self, _m: &Mesh) {}
 }
 
 /// The error of a cancelled run.
@@ -226,7 +229,9 @@ pub fn run_staged(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sink:
     // print resolution: detail under a quarter of the smallest printable feature merged away
     // (not for Scale only: it gives the model as it is)
     let cell_m = if o.simplify && !o.scale_only && o.min_feature > 0.0 { o.min_feature / 4.0 * o.scale / 1000.0 } else { 0.0 };
-    p.simplify(cell_m, &mut rep, log)?;
+    if p.simplify(cell_m, &mut rep, log)? {
+        sink.simplified(&p.mesh);
+    }
     if o.scale_only {
         check(sink)?;
         return Ok((scale_only::scale_only(p, o, &b, p_from, rep, sink, log)?, None));

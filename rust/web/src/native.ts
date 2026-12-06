@@ -114,6 +114,8 @@ export class NativeWorker {
         const m = await mesh("model_mesh");
         if (m.pos.length) { out.model = m; this.modelKey = mkey; }
       }
+      const sm = await mesh("simplified_mesh");
+      if (sm.pos.length) out.simplified = sm;
       let list = await invoke<[string, number][]>("files");
       const pv = await fetchFiles(list.filter(([k]) => k === "preview.png"));
       if (pv["preview.png"]) out["preview.png"] = pv["preview.png"];

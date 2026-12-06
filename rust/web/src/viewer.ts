@@ -9,7 +9,7 @@ import type { RawMesh, ModelInfo, Report, RunResult } from "./types";
 import { isDark } from "./theme";
 import { sharpEdges } from "./edges";
 
-export type Mode = "original" | "model" | "exploded" | "plates";
+export type Mode = "original" | "simplified" | "model" | "exploded" | "plates";
 /// the section: `pos` 0 (off) to 1 cuts away that share of the model along `n` (from the
 /// side `n` points to); n is up by default (floor plans), or the viewing direction
 export type Section = { pos: number; n: number[] };
@@ -115,7 +115,7 @@ export class Viewer {
   readonly ok: boolean;
   state: State = { mode: "original", plate: 1, explode: 0.6, cams: {}, model: "", section: { pos: 0, n: [0, 0, 1] }, style: "edges", shadows: false, v: { ...VIEW_DEFAULTS } };
   plateNames: string[] = [];
-  has = { original: false, model: false, exploded: false, plates: false };
+  has = { original: false, simplified: false, model: false, exploded: false, plates: false };
   onChange: () => void = () => {};
   /// after every frame drawn (the view cube follows the camera)
   onCamera: () => void = () => {};
@@ -144,7 +144,7 @@ export class Viewer {
   private camSun!: THREE.DirectionalLight;
   private shadowSun = new THREE.DirectionalLight(0xffffff, 1.6);
   private ground = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.28 }));
-  private groups = { original: new THREE.Group(), model: new THREE.Group(), exploded: new THREE.Group(), plates: new THREE.Group() };
+  private groups = { original: new THREE.Group(), simplified: new THREE.Group(), model: new THREE.Group(), exploded: new THREE.Group(), plates: new THREE.Group() };
   private pieces: { mesh: THREE.Mesh; offset: THREE.Vector3; centre: THREE.Vector3; label: HTMLSpanElement; plate: number }[] = [];
   /// the right-click menu on a piece (show it in the other view)
   private menuEl!: HTMLDivElement;
@@ -242,7 +242,7 @@ export class Viewer {
     });
     el.addEventListener("pointerleave", () => { this.tipEl.hidden = true; });
     const g = this.groups;
-    this.scene.add(g.original, g.model, g.exploded, g.plates, this.helpers);
+    this.scene.add(g.original, g.simplified, g.model, g.exploded, g.plates, this.helpers);
     // the page's theme (light, dark or the system's)
     const bg = () => { this.scene.background = new THREE.Color(isDark() ? 0x1b1b1b : 0xf4f4f2); this.render(); };
     bg();
@@ -358,23 +358,36 @@ export class Viewer {
     }
     this.apply(false);
   }
+  /// The model as simplified to print resolution (metres, as loaded): placed as the original,
+  /// so the two compare by switching tabs.
+  setSimplified(m: RawMesh | null) {
+    if (!this.ok) return;
+    clear(this.groups.simplified);
+    this.has.simplified = !!m && m.pos.length > 0;
+    if (this.has.simplified) this.groups.simplified.add(new THREE.Mesh(indexed(m!), this.flat(0xb9c3cf)));
+    this.setScale(this.rawScale.scale);
+    this.apply(false);
+  }
   /// The scale changed: the original model follows at once (it is not cleaned or cut).
   setScale(scale: number) {
     if (!this.ok || !(scale > 0)) return;
     this.rawScale.scale = scale;
-    const s = 1000 / scale, g = this.groups.original, m = this.rawScale.min, f = this.frame0;
-    g.matrixAutoUpdate = false;
-    if (f) {
-      // as the core does: turn about Z, minus base, times s, then (x, y) -> (y, size_x - x)
-      const M = new THREE.Matrix4().makeRotationZ(THREE.MathUtils.degToRad(f.turn_deg));
-      M.premultiply(new THREE.Matrix4().makeTranslation(-f.base_m[0], -f.base_m[1], -f.base_m[2]));
-      M.premultiply(new THREE.Matrix4().makeScale(s, s, s));
-      if (f.rotated_90) M.premultiply(new THREE.Matrix4().set(0, 1, 0, 0, -1, 0, 0, f.size_m[0] * s, 0, 0, 1, 0, 0, 0, 0, 1));
-      g.matrix.copy(M);
-    } else {
-      g.matrix.makeScale(s, s, s).setPosition(-m[0] * s, -m[1] * s, -m[2] * s);
+    const s = 1000 / scale, m = this.rawScale.min, f = this.frame0;
+    // the simplified model is in the same frame as the original
+    for (const g of [this.groups.original, this.groups.simplified]) {
+      g.matrixAutoUpdate = false;
+      if (f) {
+        // as the core does: turn about Z, minus base, times s, then (x, y) -> (y, size_x - x)
+        const M = new THREE.Matrix4().makeRotationZ(THREE.MathUtils.degToRad(f.turn_deg));
+        M.premultiply(new THREE.Matrix4().makeTranslation(-f.base_m[0], -f.base_m[1], -f.base_m[2]));
+        M.premultiply(new THREE.Matrix4().makeScale(s, s, s));
+        if (f.rotated_90) M.premultiply(new THREE.Matrix4().set(0, 1, 0, 0, -1, 0, 0, f.size_m[0] * s, 0, 0, 1, 0, 0, 0, 0, 1));
+        g.matrix.copy(M);
+      } else {
+        g.matrix.makeScale(s, s, s).setPosition(-m[0] * s, -m[1] * s, -m[2] * s);
+      }
+      g.matrixWorldNeedsUpdate = true;
     }
-    g.matrixWorldNeedsUpdate = true;
     this.render();
   }
 
@@ -486,7 +499,7 @@ export class Viewer {
     this.has.exploded = this.pieces.length > 0;
     this.has.plates = np > 0;
     // new results are shown: the pieces after a run
-    if (this.has.exploded && (this.state.mode === "original" || this.state.mode === "model")) this.state.mode = "exploded";
+    if (this.has.exploded && (this.state.mode === "original" || this.state.mode === "simplified" || this.state.mode === "model")) this.state.mode = "exploded";
     if (this.state.plate > np) this.state.plate = Math.max(1, np);
     this.keepCamera(`${rep.input}|${rep.scale}`);
   }
@@ -498,7 +511,7 @@ export class Viewer {
 
   /// the mode shown: the one chosen, or the nearest one there is something to show for
   shown(): Mode | null {
-    const order: Mode[] = ["plates", "exploded", "model", "original"];
+    const order: Mode[] = ["plates", "exploded", "model", "simplified", "original"];
     if (this.has[this.state.mode]) return this.state.mode;
     const i = order.indexOf(this.state.mode);
     return order.slice(i).concat(order.slice(0, i).reverse()).find((m) => this.has[m]) ?? null;

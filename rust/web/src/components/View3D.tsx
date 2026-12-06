@@ -9,6 +9,7 @@ import { Welcome } from "./Welcome";
 
 const MODES: [Mode, string, string][] = [
   ["original", "Original", "The model as exported, every element, before cleaning; it follows the scale setting at once"],
+  ["simplified", "Simplified", "The same model as the engine works on it: detail finer than the printer can show merged away (Simplify to print resolution, Clean tab), before cleaning. From the last Clean or Clean and split"],
   ["model", "Cleaned", "The cleaned model at print size, from the last Clean or Clean and split"],
   ["exploded", "Exploded", "The pieces of the last run, pulled apart"],
   ["plates", "Plates", "The plates of the last run, as printed"],
@@ -26,12 +27,13 @@ export function View3D() {
     return () => viewer.dispose();
   }, []);
   // new data for the view (each part only when it changed)
-  const last = useRef<{ raw?: unknown; model?: unknown; pieces?: unknown }>({});
+  const last = useRef<{ raw?: unknown; simplified?: unknown; model?: unknown; pieces?: unknown }>({});
   useSignalEffect(() => {
     const d = view.value;
     if (!v) return;
     const l = last.current;
     if (d.raw !== l.raw) { v.setOriginal(d.raw?.mesh ?? null, d.raw?.info ?? null, d.raw?.name ?? "", +form.peek().scale); l.raw = d.raw; }
+    if (d.simplified !== l.simplified) { v.setSimplified(d.simplified ?? null); l.simplified = d.simplified; }
     if (d.model !== l.model) { v.setModel(d.model?.mesh ?? null, d.model?.report ?? null); l.model = d.model; }
     if (d.pieces !== l.pieces) { v.setPieces(d.pieces ?? null); l.pieces = d.pieces; }
   });

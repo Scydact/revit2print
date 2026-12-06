@@ -1004,6 +1004,9 @@ Design (core/src/plates.rs), option --optimise-plates (off by default):
   folded elements whole cost half the savings, not taken.
 - The client model in Chrome (headless, capped): WASM peak 3015 -> 1112 MB (the load), check 16 ->
   2 s, split with files 48 -> 4 s, whole tab 7.6 -> 2.9 GB.
+- 3D view: a Simplified tab next to Original (Sink::simplified, once per load when a run
+  simplifies): the whole model as the engine works on it, in the original's frame, so the two
+  compare by switching tabs (display mesh above 2M triangles, as the original).
 - Crashes: a panic or out-of-memory on a rayon pool thread killed only that thread and the
   page waited forever ("Writing the print files" with a stack only in the console). Now the
   WASM panic hook and (threaded nightly build) alloc error hook write the message into

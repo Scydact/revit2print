@@ -35,6 +35,7 @@
     await ok(E.view.value.raw?.mesh.idx.length > 0, `raw mesh shown (${E.view.value.raw?.mesh.idx.length / 3} tris)`);
     await ok(E.view.value.model?.mesh.idx.length > 0, "cleaned model shown");
     await ok(!!E.checkResult.value, "check result");
+    await ok(E.view.value.simplified?.idx.length > 0, `simplified model for the view (${E.view.value.simplified?.idx.length / 3} tris)`);
 
     // ---- Clean and split
     let files = 0;

@@ -59,6 +59,8 @@ export type RunResult = {
   mode: string;
   memMB: number;
   model?: RawMesh;
+  /// the whole model as simplified to print resolution (metres, before cleaning)
+  simplified?: RawMesh;
   meshes?: Record<string, Uint8Array>;
   files?: [string, number][];
   /// every output file by path (a full run)

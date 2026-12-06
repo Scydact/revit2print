@@ -81,16 +81,17 @@ impl Prepared {
     /// (mesh::simplify_elements), stairs and scores kept for the elements that remain. A mesh
     /// already simplified as finely or finer stays; a finer grid, or none, needs the file
     /// read again (Err(NEEDS_RELOAD...)).
-    pub fn simplify(&mut self, cell_m: f64, rep: &mut serde_json::Map<String, serde_json::Value>, log: &mut dyn FnMut(&str)) -> Result<(), String> {
+    /// True when it simplified now (not before, and not with no grid).
+    pub fn simplify(&mut self, cell_m: f64, rep: &mut serde_json::Map<String, serde_json::Value>, log: &mut dyn FnMut(&str)) -> Result<bool, String> {
         if self.cell_m > 0.0 {
             if cell_m < self.cell_m * 0.999 {
                 return Err(format!("{NEEDS_RELOAD}the model was simplified for a coarser print"));
             }
             rep.insert("simplify".into(), json!({"cell_mm": num(self.cell_m * 1000.0), "triangles": self.mesh.f.len(), "reused": true}));
-            return Ok(());
+            return Ok(false);
         }
         if cell_m <= 0.0 {
-            return Ok(());
+            return Ok(false);
         }
         let (n0, e0) = (self.mesh.f.len(), self.starts.len() - 1);
         let thick = crate::mesh::element_thickness(&self.mesh, &self.starts);
@@ -111,7 +112,7 @@ impl Prepared {
         log(&format!("print resolution: {n0} -> {n1} triangles ({:.1}%), detail under {} mm merged; {} elements smaller than that left out",
             100.0 * n1 as f64 / n0.max(1) as f64, g(cell_m * 1000.0), e0 - e1));
         rep.insert("simplify".into(), json!({"cell_mm": num(cell_m * 1000.0), "triangles_in": n0, "triangles": n1, "elements_left_out": e0 - e1}));
-        Ok(())
+        Ok(true)
     }
 
     /// Visibility scores of the elements in `need` (NaN for the others), computed on first

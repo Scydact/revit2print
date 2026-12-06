@@ -69,6 +69,8 @@ struct MemSink {
     model: Option<(Vec<f32>, Vec<u32>)>,
     /// meshes for the 3D view only (plate labels), never output files
     views: Vec<(String, Vec<u8>)>,
+    /// the model as simplified (display mesh), when this run simplified it
+    simplified: Option<(Vec<f32>, Vec<u32>)>,
 }
 impl Sink for MemSink {
     fn put(&mut self, path: &str, data: Vec<u8>) -> Result<(), String> {
@@ -90,6 +92,9 @@ impl Sink for MemSink {
     }
     fn view(&mut self, path: &str, data: Vec<u8>) {
         self.views.push((path.to_string(), data));
+    }
+    fn simplified(&mut self, m: &Mesh) {
+        self.simplified = Some(r2p_core::mesh::display_mesh(m, r2p_core::mesh::VIEW_MAX_TRIS));
     }
     /// the page joins the parts into clean_full.stl when it is saved
     fn wants_full(&self) -> bool {
@@ -216,6 +221,16 @@ impl Session {
     }
 
     /// Its triangles, three vertex indices each.
+    /// The model as simplified to print resolution (display mesh, metres), when the last run
+    /// simplified it; empty otherwise.
+    pub fn simplified_positions(&mut self) -> Vec<f32> {
+        self.out.simplified.as_mut().map(|m| std::mem::take(&mut m.0)).unwrap_or_default()
+    }
+
+    pub fn simplified_indices(&mut self) -> Vec<u32> {
+        self.out.simplified.take().map(|m| m.1).unwrap_or_default()
+    }
+
     pub fn model_indices(&mut self) -> Vec<u32> {
         self.out.model.take().map(|m| m.1).unwrap_or_default()
     }

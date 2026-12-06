@@ -10,7 +10,7 @@ import { zipBlob, save } from "./zip";
 export type Phase = "idle" | "loading" | "checking" | "running";
 
 /// What the 3D view shows; set by the engine, read by the viewer (see View3D).
-export type ViewData = { raw?: { mesh: RawMesh; info: ModelInfo; name: string }; model?: { mesh: RawMesh; report: RunResult["report"] }; pieces?: RunResult };
+export type ViewData = { raw?: { mesh: RawMesh; info: ModelInfo; name: string }; simplified?: RawMesh; model?: { mesh: RawMesh; report: RunResult["report"] }; pieces?: RunResult };
 
 export const src = signal<Src | null>(null);
 export const phase = signal<Phase>("idle");
@@ -289,6 +289,8 @@ function showPreview(r: RunResult) {
 }
 function showModel(r: RunResult) {
   if (r.model) view.value = { ...view.value, model: { mesh: r.model, report: r.report } };
+  // (sent once per load, when a run first simplified the model)
+  if (r.simplified) view.value = { ...view.value, simplified: r.simplified };
 }
 
 /// Clean and plan (no pieces): the cleaned model, summary and piece counts.

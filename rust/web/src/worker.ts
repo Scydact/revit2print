@@ -35,6 +35,8 @@ type Session = {
   write_files(log: (s: string) => void, onFile: (p: string, data: Uint8Array) => void, cancel: (() => boolean) | undefined): string;
   model_positions(): Float32Array;
   model_indices(): Uint32Array;
+  simplified_positions(): Float32Array;
+  simplified_indices(): Uint32Array;
   loaded(): boolean;
   clear_outputs(): void;
   file(p: string): Uint8Array;
@@ -174,6 +176,9 @@ scope.onmessage = async (ev: MessageEvent) => {
       const pos = s.model_positions(), idx = s.model_indices();
       if (pos.length) { out.model = { pos, idx }; transfer.push(pos.buffer, idx.buffer); modelKey = mkey; }
     }
+    // the model as simplified to print resolution, when this run did it (once per load)
+    const sp = s.simplified_positions(), si = s.simplified_indices();
+    if (sp.length) { out.simplified = { pos: sp, idx: si }; transfer.push(sp.buffer, si.buffer); }
     const pv = kept.get("preview.png")?.slice();
     if (pv?.length) { out["preview.png"] = pv; transfer.push(pv.buffer); }
     if (p.opts.dry_run && !p.opts.scale_only) { post({ done: out }, transfer); return; }

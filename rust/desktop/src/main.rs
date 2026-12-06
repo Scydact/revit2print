@@ -41,6 +41,8 @@ struct Session {
     /// Clean after it leaves them
     last: Vec<(String, Vec<u8>)>,
     model: Option<(Vec<f32>, Vec<u32>)>,
+    /// the model as simplified to print resolution (display mesh), when the last run did it
+    simplified: Option<(Vec<f32>, Vec<u32>)>,
     files_left: Option<pipeline::Files>,
     /// meshes for the 3D view only, of the run in progress (plate labels): never output files
     views: Vec<(String, Vec<u8>)>,
@@ -53,6 +55,8 @@ struct NSink<'a> {
     files: &'a mut Vec<(String, Vec<u8>)>,
     views: &'a mut Vec<(String, Vec<u8>)>,
     model: &'a mut Option<(Vec<f32>, Vec<u32>)>,
+    /// (run only)
+    simplified: Option<&'a mut Option<(Vec<f32>, Vec<u32>)>>,
     want_model: bool,
     app: Option<&'a AppHandle>,
     t0: Instant,
@@ -69,6 +73,11 @@ impl Sink for NSink<'_> {
     fn model(&mut self, pv: &[[f64; 3]], f: &[[u32; 3]]) {
         if self.want_model {
             *self.model = Some((pv.iter().flat_map(|p| p.map(|x| x as f32)).collect(), f.iter().flatten().copied().collect()));
+        }
+    }
+    fn simplified(&mut self, m: &r2p_core::Mesh) {
+        if let Some(s) = self.simplified.as_mut() {
+            **s = Some(r2p_core::mesh::display_mesh(m, r2p_core::mesh::VIEW_MAX_TRIS));
         }
     }
     fn view(&mut self, path: &str, data: Vec<u8>) {
@@ -254,13 +263,14 @@ async fn run(app: AppHandle, name: String, opts: Value, want_model: bool) -> Res
         s.files.clear();
         s.views.clear();
         s.model = None;
+        s.simplified = None;
         s.files_left = None;
         let mut lg = logger(app, true);
         if s.prep.is_none() {
             return Err("load the STL first".into());
         }
-        let Session { prep, files, views, model, files_left, .. } = s;
-        let mut sink = NSink { files, views, model, want_model, app: None, t0: Instant::now() };
+        let Session { prep, files, views, model, simplified, files_left, .. } = s;
+        let mut sink = NSink { files, views, model, simplified: Some(simplified), want_model, app: None, t0: Instant::now() };
         let (rep, left) = pipeline::run_staged(prep, &name, &o, &mut sink, &mut lg)?;
         *files_left = left;
         Ok(rep)
@@ -276,13 +286,23 @@ async fn write_files(app: AppHandle) -> Result<Value, String> {
         let left = s.files_left.take().ok_or("nothing to write: run first")?;
         let mut lg = logger(app, true);
         let Session { files, views, model, .. } = s;
-        let mut sink = NSink { files, views, model, want_model: false, app: Some(app), t0: Instant::now() };
+        let mut sink = NSink { files, views, model, simplified: None, want_model: false, app: Some(app), t0: Instant::now() };
         left.write(&mut sink, &mut lg)
     })
     .await
 }
 
 /// The cleaned model of the last run (when asked for), as `mesh_bin`, staged.
+/// The model as simplified to print resolution, when the last run simplified it (else empty).
+#[tauri::command]
+async fn simplified_mesh(app: AppHandle) -> Result<usize, String> {
+    with_session(app, |app, s| {
+        let (p, i) = s.simplified.take().unwrap_or_default();
+        stage(app, mesh_bin(&p, &i))
+    })
+    .await
+}
+
 #[tauri::command]
 async fn model_mesh(app: AppHandle) -> Result<usize, String> {
     with_session(app, |app, s| {
@@ -444,7 +464,7 @@ fn main() {
             Ok(())
         })
         .manage(St::default())
-        .invoke_handler(tauri::generate_handler![mode, progress, cancel, pick_stl, load, raw_mesh, run, write_files, model_mesh, files, views, files_bin, outbox, keep_outputs, clear_outputs, save_outputs, save_bytes, selftest::selftest_out, selftest::selftest_exit])
+        .invoke_handler(tauri::generate_handler![mode, progress, cancel, pick_stl, load, raw_mesh, run, write_files, model_mesh, simplified_mesh, files, views, files_bin, outbox, keep_outputs, clear_outputs, save_outputs, save_bytes, selftest::selftest_out, selftest::selftest_exit])
         .on_page_load(selftest::on_page_load)
         .run(tauri::generate_context!())
         .expect("error while running revit2print");
