@@ -127,10 +127,40 @@ pub fn display_mesh(m: &Mesh, max_tris: usize) -> (Vec<f32>, Vec<u32>) {
         }
     }
     let diag = ((0..3).map(|k| ((hi[k] - lo[k]) as f64).powi(2)).sum::<f64>()).sqrt().max(1e-9);
-    // from a cell that leaves about max_tris / 2 triangles on a model's surface, coarser
-    // (1.5 x) until under the budget
-    let mut cell = diag / (max_tris as f64).sqrt() * 2.0;
-    loop {
+    // The finest cell within the budget, so a model just over it is barely touched (Tested:
+    // PROYECTO KYLIE, 2.02M triangles, became 349k with its windows snapped to an 8 cm grid
+    // when the cell was sized for models far over the budget). A triangle survives when its
+    // corners land in three cells, which is counted without clustering; the cell is searched
+    // from fine to coarse (x2 until it fits, then halved in log until 5% apart) and the mesh
+    // clustered once.
+    use rayon::prelude::*;
+    let survivors = |cell: f64| -> usize {
+        let key = |v: u32| -> [i32; 3] { std::array::from_fn(|k| ((m.p[v as usize][k] - lo[k]) as f64 / cell) as i32) };
+        m.f.par_iter().filter(|t| { let [a, b, c] = t.map(key); a != b && b != c && a != c }).count()
+    };
+    let (mut fine, mut coarse) = (diag / (max_tris as f64).sqrt() / 16.0, None);
+    while coarse.is_none() {
+        if survivors(fine) <= max_tris {
+            coarse = Some(fine);
+            fine /= 2.0;
+        } else if fine > diag {
+            coarse = Some(fine);
+        } else {
+            fine *= 2.0;
+        }
+    }
+    let mut coarse = coarse.unwrap();
+    while coarse / fine > 1.05 {
+        let mid = (fine * coarse).sqrt();
+        if survivors(mid) <= max_tris { coarse = mid } else { fine = mid }
+    }
+    cluster(m, lo, coarse)
+}
+
+/// Vertices snapped to a grid of `cell` from `lo` (each moved to the mean of its cell);
+/// triangles that collapse, or repeat, dropped.
+fn cluster(m: &Mesh, lo: V3, cell: f64) -> (Vec<f32>, Vec<u32>) {
+    {
         let key = |p: &V3| -> [i32; 3] { std::array::from_fn(|k| ((p[k] - lo[k]) as f64 / cell) as i32) };
         let mut id: std::collections::HashMap<[i32; 3], u32> = std::collections::HashMap::new();
         let mut sum: Vec<[f64; 4]> = vec![];
@@ -160,11 +190,8 @@ pub fn display_mesh(m: &Mesh, max_tris: usize) -> (Vec<f32>, Vec<u32>) {
                 f.extend(q);
             }
         }
-        if f.len() / 3 <= max_tris || cell > diag {
-            let p = sum.iter().flat_map(|s| (0..3).map(|k| (s[k] / s[3]) as f32).collect::<Vec<_>>()).collect();
-            return (p, f);
-        }
-        cell *= 1.5;
+        let p = sum.iter().flat_map(|s| (0..3).map(|k| (s[k] / s[3]) as f32).collect::<Vec<_>>()).collect();
+        (p, f)
     }
 }
 
@@ -242,5 +269,19 @@ mod tests {
             let other = &s.f[st[1 - e] as usize..st[2 - e] as usize];
             assert!(other.iter().flatten().all(|v| !vs.contains(v)));
         }
+    }
+
+    #[test]
+    fn display_mesh_just_over_the_budget_is_barely_touched() {
+        let mut m = Mesh { p: vec![], f: vec![] };
+        // 10 m box, 40 x 40 quads a face (19,200 triangles), and a 4 cm one beside it
+        fine_box(&mut m, [0.0; 3], [10.0; 3], 40);
+        fine_box(&mut m, [11.0, 0.0, 0.0], [11.04, 0.04, 0.04], 2);
+        let n = m.f.len();
+        let (p, f) = display_mesh(&m, n - 10);
+        // within the budget and nearly all of it kept (a coarse grid kept a fraction)
+        assert!(f.len() / 3 <= n - 10 && f.len() / 3 >= n * 9 / 10, "{n} -> {}", f.len() / 3);
+        // and the small box still there: a vertex near it
+        assert!(p.chunks(3).any(|q| q[0] > 10.9));
     }
 }

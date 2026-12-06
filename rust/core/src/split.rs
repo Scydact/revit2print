@@ -199,9 +199,28 @@ pub fn find_slabs(pt: &dyn Fn(u32) -> [f64; 3], f: &[[u32; 3]], foot: f64, mpm: 
         }
         if lo[0].is_finite() { (hi[0] - lo[0]) * (hi[1] - lo[1]) } else { 0.0 }
     };
-    let ups: Vec<(f64, f64)> = levels(&planes[0], 0.05 * foot).into_iter()
-        .filter(|l| l.3 >= 0.15 * foot || l.3 >= 0.5 * stands_on(l.2))
-        .map(|l| (l.2, l.3)).collect();
+    // Smaller levels (5% of the footprint or more) that repeat at a storey height are floors
+    // too: three or more in a row, equally spaced (within 5 cm real) 2.4 to 6 m real apart
+    // (Tested: PROYECTO KYLIE, a tower with wide balconies: floors of 50 to 96 m2 every 3 m
+    // under a 15% threshold of about 100 m2, so ten storeys stayed in three pieces).
+    let cand = levels(&planes[0], 0.05 * foot);
+    let mut storey = vec![false; cand.len()];
+    for i in 0..cand.len().saturating_sub(2) {
+        let gap = cand[i + 1].2 - cand[i].2;
+        if gap < 2.4 * mpm || gap > 6.0 * mpm {
+            continue;
+        }
+        let mut j = i + 1;
+        while j + 1 < cand.len() && ((cand[j + 1].2 - cand[j].2) - gap).abs() <= 0.05 * mpm {
+            j += 1;
+        }
+        if j - i >= 2 {
+            storey[i..=j].iter_mut().for_each(|s| *s = true);
+        }
+    }
+    let ups: Vec<(f64, f64)> = cand.into_iter().zip(storey)
+        .filter(|(l, s)| *s || l.3 >= 0.15 * foot || l.3 >= 0.5 * stands_on(l.2))
+        .map(|(l, _)| (l.2, l.3)).collect();
     // undersides: of a slab's own size (half its top or more), or big
     let downs: Vec<(f64, f64)> = levels(&planes[1], 0.05 * foot).iter().map(|l| (l.1, l.3)).collect();
     // beam bottoms: downward faces of a smaller total area (a grid of beams)
@@ -340,5 +359,40 @@ mod tests {
         let (c, _) = plan_cuts(&[240.0, 0.0], &[260.0, 600.0], 600.0, 256.0, &[100.0, 0.0]);
         assert_eq!(c.len(), 2);
         assert!(c.iter().all(|&x| !(240.0..=260.0).contains(&x)), "{c:?}");
+    }
+
+    /// A horizontal rectangle at height z, facing up or down, as two triangles.
+    fn plate(p: &mut Vec<[f64; 3]>, f: &mut Vec<[u32; 3]>, x: f64, y: f64, z: f64, up: bool) {
+        let i = p.len() as u32;
+        p.extend([[0.0, 0.0, z], [x, 0.0, z], [x, y, z], [0.0, y, z]]);
+        f.extend(if up { [[i, i + 1, i + 2], [i, i + 2, i + 3]] } else { [[i, i + 2, i + 1], [i, i + 3, i + 2]] });
+    }
+
+    #[test]
+    fn small_floors_every_storey_are_slabs() {
+        // a 20 x 20 m ground floor, then five 8 x 8 m floors every 3 m: 64 m2, under 15% of a
+        // 500 m2 footprint and under half of what stands on each (a 20 x 20 m storey,
+        // here its underside 1.5 m up)
+        let (mut p, mut f) = (vec![], vec![]);
+        plate(&mut p, &mut f, 20.0, 20.0, 0.3, true);
+        plate(&mut p, &mut f, 20.0, 20.0, 0.0, false);
+        for k in 1..=5 {
+            plate(&mut p, &mut f, 8.0, 8.0, 3.0 * k as f64 + 0.3, true);
+            plate(&mut p, &mut f, 8.0, 8.0, 3.0 * k as f64, false);
+            plate(&mut p, &mut f, 20.0, 20.0, 3.0 * k as f64 + 1.5, false);
+        }
+        let foot = 500.0;
+        let pt = |v: u32| p[v as usize];
+        let tops: Vec<f64> = find_slabs(&pt, &f, foot, 1.0).iter().map(|s| s.top).collect();
+        assert_eq!(tops.len(), 6, "{tops:?}");
+        // a small level off the storey rhythm (3.7 m, then 2.3 m) is not a floor
+        let (mut p2, mut f2) = (vec![], vec![]);
+        plate(&mut p2, &mut f2, 20.0, 20.0, 0.3, true);
+        plate(&mut p2, &mut f2, 8.0, 8.0, 4.0, true);
+        plate(&mut p2, &mut f2, 20.0, 20.0, 5.5, false);
+        plate(&mut p2, &mut f2, 20.0, 20.0, 6.3, true);
+        let pt2 = |v: u32| p2[v as usize];
+        let tops2: Vec<f64> = find_slabs(&pt2, &f2, foot, 1.0).iter().map(|s| s.top).collect();
+        assert_eq!(tops2, vec![0.3, 6.3]);
     }
 }

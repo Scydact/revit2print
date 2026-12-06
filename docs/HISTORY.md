@@ -1019,6 +1019,23 @@ Design (core/src/plates.rs), option --optimise-plates (off by default):
   Hidden option debug_crash (true or "oom"; page: ?debug_crash, ?debug_crash=oom) tests it:
   both reported in about 1.5 s (Tested, Chrome and the desktop self-test).
 
+## Storey floors under 15%; display mesh just over 2M (2026-12-06)
+- PROYECTO KYLIE (tower with wide balconies, 2.02M triangles): split by floor found 7 of 15
+  slabs. The middle floors are real 30 cm slabs of 50 to 96 m2 every 3 m, under the 15%
+  threshold (about 100 m2) and under half of what stands on them. find_slabs now also takes
+  levels of 5% or more that repeat at a storey height: three or more in a row, equally
+  spaced within 5 cm, 2.4 to 6 m apart. KYLIE: 15 slabs, 16 levels (Tested). split.rs test
+  small_floors_every_storey_are_slabs (fails without the rule). Real-model tests (d8,
+  ESTRUCTURAL) pass.
+- The Original view looked wobbly on KYLIE (window frames bent): display_mesh started its
+  vertex-clustering grid at a size meant for models far over the 2M budget, so a model 1%
+  over became 349k triangles on an 8 cm grid. Now the finest grid within the budget: a
+  triangle survives when its corners land in three cells, counted in parallel without
+  clustering, the grid searched (x2, then halved in log to 5%) and the mesh clustered once.
+  Tested: KYLIE 2.02M -> 2.00M in 0.46 s (was 349k, 0.07 s); 4.7M -> 1.79M in 0.42 s (was 218k);
+  12.4M -> 1.57M in 0.61 s (was 490k, 0.23 s). The Simplified view and Scale only use the same
+  function. Test display_mesh_just_over_the_budget_is_barely_touched.
+
 ## Queue (user requests, 2026-12-03)
 1. Plate optimisation: done (see "Plate optimisation" above). Possible next steps: score poses
    by support volume (area x height) instead of area; check against a slicer; part strength
