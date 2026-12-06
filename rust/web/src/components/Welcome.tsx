@@ -2,6 +2,9 @@
 // into storey pieces, each in its own colour, and comes back together), and the call to
 // pick or drop an STL.
 
+import { RELEASES } from "./About";
+import { isNative } from "../native";
+
 const C = Math.cos(Math.PI / 6), S = Math.sin(Math.PI / 6);
 // isometric projection: x to the right-down, y to the left-down, z up
 const iso = (x: number, y: number, z: number): [number, number] => [(x - y) * C, (x + y) * S - z];
@@ -56,6 +59,7 @@ export function Welcome(p: { onPick: () => void }) {
       </ol>
       <button class="pri big" onClick={p.onPick}>Load file</button>
       <p class="hint">or drop it here. Files stay on this computer.</p>
+      {!isNative && <p class="hint">Big model (over 1 GB) or a slow PC? Use the <a href={RELEASES} target="_blank" rel="noopener">desktop app</a> (Windows, Linux).</p>}
     </div>
   );
 }

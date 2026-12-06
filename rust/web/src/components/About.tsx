@@ -1,7 +1,10 @@
 // The About tab: what the page is, its version (build time, commit, tag) and licences.
 import { workerMode } from "../engine";
+import { isNative } from "../native";
 
-const REPO = "https://github.com/Scydact/revit2print";
+export const REPO = "https://github.com/Scydact/revit2print";
+/// the desktop app's downloads (Windows installer, Linux AppImage), newest release
+export const RELEASES = `${REPO}/releases/latest`;
 
 export function About() {
   const b = __BUILD__;
@@ -15,6 +18,12 @@ export function About() {
         your printer, with the cuts crossing the fewest elements, packed onto plates.</p>
       <p>It runs in this browser (Rust compiled to WebAssembly): the model never leaves this computer.
         Free software under the <a href={REPO}>AGPL-3.0</a>.</p>
+      {!isNative && <>
+        <h3>Desktop app</h3>
+        <p>The same tool as an app for Windows and Linux, with the engine running natively: faster, and with no 4 GB memory
+          limit (a browser page has at most 4 GB, however much the PC has), so it opens models a page cannot. <a href={RELEASES}>Download
+          it from the releases page</a> (Windows: the setup .exe; Linux: the AppImage).</p>
+      </>}
       <h3>Version</h3>
       <table class="kv"><tbody>
         <tr><th>Release</th><td>{b.tag || "no tag (a development build)"}</td></tr>

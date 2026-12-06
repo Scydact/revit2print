@@ -188,10 +188,14 @@ scope.onmessage = async (ev: MessageEvent) => {
       return;
     }
     // meshes for the 3D view: parts in assembled position, plates as printed
+    // (moved to the page, not copied: its file list takes them from there; 450 MB each for
+    // the parts and the plates of a 9M-triangle model)
     const meshes: Record<string, Uint8Array> = {};
+    const sent = new Map<string, number>();
     for (const [k, b] of kept) {
-      if (/^(parts|plates)\/.*\.stl$/.test(k)) { const c = b.slice(); meshes[k] = c; transfer.push(c.buffer); }
+      if (/^(parts|plates)\/.*\.stl$/.test(k)) { meshes[k] = b; transfer.push(b.buffer); sent.set(k, b.length); }
     }
+    for (const k of sent.keys()) kept.delete(k);
     // the plate labels, for the view only
     for (const [k] of JSON.parse(s.views()) as [string, number][]) { const b = s.view(k); meshes[k] = b; transfer.push(b.buffer); }
     out.meshes = meshes;
@@ -207,9 +211,10 @@ scope.onmessage = async (ev: MessageEvent) => {
     const tr: Transferable[] = [];
     // every output file (the page packs ZIPs of any group of them)
     for (const [k] of JSON.parse(s.files()) as [string, number][]) kept.set(k, s.take_file(k));
-    done.files = [...kept].map(([k, b]) => [k, b.length]);
+    done.files = [...[...sent].filter(([k]) => !kept.has(k)), ...[...kept].map(([k, b]) => [k, b.length] as [string, number])].sort((a, b) => a[0] < b[0] ? -1 : 1);
     const data: Record<string, Uint8Array> = {};
     for (const [k, b] of kept) { data[k] = b; tr.push(b.buffer); }
+    // the part and plate STLs already went with the stage (r.meshes)
     done.fileData = data;
     s.clear_outputs();
     post({ done }, tr);
@@ -217,7 +222,7 @@ scope.onmessage = async (ev: MessageEvent) => {
     const m = e instanceof Cancelled ? "cancelled" : String((e as Error)?.message ?? e);
     if (m === "cancelled") { if (session) session.clear_outputs(); post({ cancelled: true }); }
     // a WASM trap: memory ran out (4 GB at most for a page), or a bug (its panic is in the console)
-    else if (e instanceof WebAssembly.RuntimeError) post({ error: `WASM stopped (${m}): most likely the page ran out of memory (4 GB at most, however much the PC has). For a model this big use the desktop app, or turn off Remove interior geometry` });
+    else if (e instanceof WebAssembly.RuntimeError) post({ error: `WASM stopped (${m}): most likely the page ran out of memory (4 GB at most, however much the PC has). For a model this big use the desktop app (https://github.com/Scydact/revit2print/releases/latest), or turn off Remove interior geometry` });
     else post({ error: m });
   }
 };

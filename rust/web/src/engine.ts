@@ -108,7 +108,7 @@ function getWorker() {
   worker = isNative ? new NativeWorker() : new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
   // a crash with no message, or a WASM trap, is almost always the page's memory running out
   const OOM = "the browser ran out of memory: a page gets 4 GB at most, however much the PC has. "
-    + "For a model this big use the desktop app, or turn off Remove interior geometry, or split at a bigger scale number";
+    + "For a model this big use the desktop app (https://github.com/Scydact/revit2print/releases/latest), or turn off Remove interior geometry, or split at a bigger scale number";
   worker.onerror = (e: ErrorEvent) => {
     e.preventDefault();
     const m = e.message || "";
@@ -310,10 +310,13 @@ export function run() {
         const r: RunResult = d.done;
         // the scale actually used (a scale model's own)
         const used = root.replace(/_print_1-[^_]+_/, `_print_${String(r.report.scale).replace(":", "-")}_`);
+        const prev = runResult.value;
+        // the part and plate STLs came with the stage (for the 3D view), not again here
         const fd = r.fileData || {};
+        for (const [k] of r.files || []) if (!fd[k] && prev?.r.meshes?.[k]) fd[k] = prev.r.meshes[k];
+        r.fileData = fd;
         const imageNames = ["exploded.png", "assembly.png"].filter((k) => fd[k]);
         const images = imageNames.map((k) => URL.createObjectURL(new Blob([fd[k] as BlobPart], { type: "image/png" })));
-        const prev = runResult.value;
         batch(() => {
           runResult.value = { r: { ...r, meshes: prev?.r.meshes, model: undefined }, opts: o, root: used, images, imageNames, done: true };
           steps.value = steps.value.map((x) => x.key === "files" ? { ...x, detail: `${filesN} files, ${mb(filesB)}` } : x);
