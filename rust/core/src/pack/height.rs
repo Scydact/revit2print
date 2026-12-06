@@ -108,7 +108,6 @@ pub fn by_height(sizes: &[(f64, f64, f64)], bx: f64, by: f64, gap: f64) -> Vec<V
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pack::shelf;
 
     #[test]
     fn packs_more_than_shelves() {

@@ -4,19 +4,11 @@
 //! folder in R2P_REAL_MODELS); a model that is not there is skipped, so CI runs every case
 //! whose model has been published (with its owner's approval). See tests/models/real/README.md.
 
-use r2p_core::pipeline::{self, Opts, Sink};
+mod common;
+use common::Mem;
+use r2p_core::pipeline::{self, Opts};
 use serde_json::{json, Value};
-use std::collections::HashMap;
 use std::path::PathBuf;
-
-#[derive(Default)]
-struct Mem(HashMap<String, Vec<u8>>);
-impl Sink for Mem {
-    fn put(&mut self, path: &str, data: Vec<u8>) -> Result<(), String> {
-        self.0.insert(path.to_string(), data);
-        Ok(())
-    }
-}
 
 fn dir() -> PathBuf {
     std::env::var("R2P_REAL_MODELS").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/models/real")))
@@ -30,11 +22,7 @@ fn run(file: &str, name: &str, opts: Value) -> Option<Value> {
         eprintln!("skipped: {} not found (see tests/models/real/README.md)", path.display());
         return None;
     };
-    let mesh = pipeline::load(bytes.len() as u64, &mut |f| {
-        f(&bytes);
-        Ok(())
-    })
-    .unwrap();
+    let mesh = common::load(&bytes);
     // the cases were set with interior geometry removed (the default until 2026-12-04)
     let mut opts = opts;
     if opts.get("keep_interior").is_none() {
@@ -54,25 +42,7 @@ fn run(file: &str, name: &str, opts: Value) -> Option<Value> {
 /// above a floor cut, and Revit elements overlap at their joints, so a part kept below must
 /// not run into what goes above (Tested: ESTRUCTURAL by floor, P43's braces into P51's truss).
 fn no_overlap(rep: &Value, mem: &Mem) {
-    let parts = rep["parts"].as_array().unwrap();
-    let tris = |name: &str| -> Vec<[[f32; 3]; 3]> {
-        let d = &mem.0[&format!("parts/{name}.stl")];
-        let k = u32::from_le_bytes(d[80..84].try_into().unwrap()) as usize;
-        (0..k).map(|i| {
-            let o = 84 + 50 * i + 12;
-            std::array::from_fn(|v| std::array::from_fn(|c| f32::from_le_bytes(d[o + 12 * v + 4 * c..o + 12 * v + 4 * c + 4].try_into().unwrap())))
-        }).collect()
-    };
-    let all: Vec<Vec<[[f32; 3]; 3]>> = parts.iter().map(|p| tris(p["name"].as_str().unwrap())).collect();
-    for (i, p) in parts.iter().enumerate() {
-        for (j, q) in parts.iter().enumerate().skip(i + 1) {
-            if (p["cell"][2].as_i64().unwrap() - q["cell"][2].as_i64().unwrap()).abs() != 1 {
-                continue;
-            }
-            let v = r2p_core::geom::overlap_volume(&all[i], &all[j], 0.8);
-            assert!(v < 1.0, "{} and {} overlap by {v:.1} mm3", p["name"], q["name"]);
-        }
-    }
+    common::assert_no_overlap(&common::parts(mem, rep), 0.8, 1.0, rep["input"].as_str().unwrap_or(""));
 }
 
 /// Rules every run keeps.

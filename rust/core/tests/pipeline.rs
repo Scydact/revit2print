@@ -1,27 +1,14 @@
 //! End-to-end run on the synthetic test house (tests/models, mm units).
 //! Expected values match the first Python version (python/revit2print.py, in the `legacy` branch).
 
-use r2p_core::pipeline::{self, Opts, Sink};
-use std::collections::HashMap;
-
-#[derive(Default)]
-struct Mem(HashMap<String, Vec<u8>>);
-impl Sink for Mem {
-    fn put(&mut self, path: &str, data: Vec<u8>) -> Result<(), String> {
-        self.0.insert(path.to_string(), data);
-        Ok(())
-    }
-}
+mod common;
+use common::Mem;
+use r2p_core::pipeline::{self, Opts};
 
 #[test]
 fn test_house_1_to_50_bambu() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/models/test_house_3storey_mm.stl");
-    let bytes = std::fs::read(path).expect("test model");
-    let mesh = pipeline::load(bytes.len() as u64, &mut |f| {
-        f(&bytes);
-        Ok(())
-    })
-    .unwrap();
+    let bytes = common::model("test_house_3storey_mm.stl");
+    let mesh = common::load(&bytes);
     let o = Opts { scale: 50.0, keep_interior: false, ..Default::default() };
     let mut out = Mem::default();
     let rep = pipeline::run(mesh, "house.stl", &o, &mut out, &mut |_| {}).unwrap();
@@ -44,13 +31,8 @@ fn test_house_1_to_50_bambu() {
 
 #[test]
 fn test_house_on_p1s() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/models/test_house_3storey_mm.stl");
-    let bytes = std::fs::read(path).expect("test model");
-    let mesh = pipeline::load(bytes.len() as u64, &mut |f| {
-        f(&bytes);
-        Ok(())
-    })
-    .unwrap();
+    let bytes = common::model("test_house_3storey_mm.stl");
+    let mesh = common::load(&bytes);
     let o = Opts { scale: 50.0, printer: Some("Bambu Lab P1S".into()), ..Default::default() };
     let mut out = Mem::default();
     let rep = pipeline::run(mesh, "house.stl", &o, &mut out, &mut |_| {}).unwrap();
@@ -73,13 +55,8 @@ fn test_house_on_p1s() {
 
 #[test]
 fn test_house_split_by_floor() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/models/test_house_3storey_mm.stl");
-    let bytes = std::fs::read(path).expect("test model");
-    let load = || pipeline::load(bytes.len() as u64, &mut |f| {
-        f(&bytes);
-        Ok(())
-    })
-    .unwrap();
+    let bytes = common::model("test_house_3storey_mm.stl");
+    let load = || common::load(&bytes);
     // under each slab: 3 storeys + roof, the 2 hidden floor slabs kept
     let o = Opts { scale: 50.0, floors: 1, keep_interior: false, ..Default::default() };
     let rep = pipeline::run(load(), "house.stl", &o, &mut Mem::default(), &mut |_| {}).unwrap();
@@ -103,13 +80,8 @@ fn test_house_split_by_floor() {
 fn two_buildings_own_floors() {
     // two houses side by side, storeys of 3 m and 3.75 m, a plaza under both
     // (tests/make_two_buildings.py): each building is cut at its own floors only
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/models/test_two_buildings_mm.stl");
-    let bytes = std::fs::read(path).expect("test model");
-    let m = pipeline::load(bytes.len() as u64, &mut |f| {
-        f(&bytes);
-        Ok(())
-    })
-    .unwrap();
+    let bytes = common::model("test_two_buildings_mm.stl");
+    let m = common::load(&bytes);
     let o = Opts { scale: 100.0, floors: 1, ..Default::default() };
     let rep = pipeline::run(m, "two.stl", &o, &mut Mem::default(), &mut |_| {}).unwrap();
     let b = rep["buildings"].as_array().expect("two buildings");
@@ -135,13 +107,8 @@ fn two_buildings_own_floors() {
 #[test]
 fn full_size_scale() {
     let load = || {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/models/test_house_3storey_mm.stl");
-        let bytes = std::fs::read(path).expect("test model");
-        pipeline::load(bytes.len() as u64, &mut |f| {
-            f(&bytes);
-            Ok(())
-        })
-        .unwrap()
+        let bytes = common::model("test_house_3storey_mm.stl");
+        common::load(&bytes)
     };
     let o = Opts { scale: 1.0, dry_run: true, ..Default::default() };
     let rep = pipeline::run(load(), "house.stl", &o, &mut Mem::default(), &mut |_| {}).unwrap();
@@ -165,14 +132,9 @@ fn full_size_scale() {
 /// the 1:100 file and the real export give the same floors and pieces.
 #[test]
 fn scale_model_file() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/models/test_house_3storey_mm.stl");
-    let bytes = std::fs::read(path).expect("test model");
+    let bytes = common::model("test_house_3storey_mm.stl");
     let load = |k: f32| {
-        let mut m = pipeline::load(bytes.len() as u64, &mut |f| {
-            f(&bytes);
-            Ok(())
-        })
-        .unwrap();
+        let mut m = common::load(&bytes);
         m.scale(k);
         m
     };
@@ -221,14 +183,9 @@ fn scale_from_name() {
 /// its own axes, giving the same model size and pieces as the unrotated house.
 #[test]
 fn plan_rotation_undoes_a_turned_house() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/models/test_house_3storey_mm.stl");
-    let bytes = std::fs::read(path).expect("test model");
+    let bytes = common::model("test_house_3storey_mm.stl");
     let load = |deg: f64| {
-        let mut m = pipeline::load(bytes.len() as u64, &mut |f| {
-            f(&bytes);
-            Ok(())
-        })
-        .unwrap();
+        let mut m = common::load(&bytes);
         let (s, c) = deg.to_radians().sin_cos();
         for p in m.p.iter_mut() {
             let (x, y) = (p[0] as f64, p[1] as f64);
@@ -266,12 +223,8 @@ fn plan_rotation_undoes_a_turned_house() {
 /// needs no more plates than the plain packer; with plate labels every piece is labelled.
 #[test]
 fn optimised_plates_fit_the_bed() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/models/test_house_3storey_mm.stl");
-    let bytes = std::fs::read(path).expect("test model");
-    let load = || pipeline::load(bytes.len() as u64, &mut |f| {
-        f(&bytes);
-        Ok(())
-    }).unwrap();
+    let bytes = common::model("test_house_3storey_mm.stl");
+    let load = || common::load(&bytes);
     let base = Opts { scale: 25.0, floors: 1, exploded: false, threemf: false, ..Default::default() };
     let plain = pipeline::run(load(), "house.stl", &base, &mut Mem::default(), &mut |_| {}).unwrap();
     for (lay_down, plate_labels) in [(true, false), (false, false), (true, true)] {
@@ -350,13 +303,8 @@ fn whole_levels_turn_to_fit() {
 /// warns that a normal brim may run off the bed. A 5 mm margin splits it instead.
 #[test]
 fn brim_warning_when_tight() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/models/test_house_3storey_mm.stl");
-    let bytes = std::fs::read(path).expect("test model");
-    let load = || pipeline::load(bytes.len() as u64, &mut |f| {
-        f(&bytes);
-        Ok(())
-    })
-    .unwrap();
+    let bytes = common::model("test_house_3storey_mm.stl");
+    let load = || common::load(&bytes);
     // 202.5 x 122.5 mm at 1:100 on a 208 x 128 bed
     let o = Opts { scale: 100.0, bed: [208.0, 128.0, 200.0], exploded: false, threemf: false, ..Default::default() };
     let rep = pipeline::run(load(), "house.stl", &o, &mut Mem::default(), &mut |_| {}).unwrap();
@@ -555,13 +503,8 @@ fn plan_rotation_turns_a_diagonal_staircase() {
 
 #[test]
 fn scale_only_writes_the_whole_model_and_warns_when_too_big() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/models/test_house_3storey_mm.stl");
-    let bytes = std::fs::read(path).expect("test model");
-    let mesh = pipeline::load(bytes.len() as u64, &mut |f| {
-        f(&bytes);
-        Ok(())
-    })
-    .unwrap();
+    let bytes = common::model("test_house_3storey_mm.stl");
+    let mesh = common::load(&bytes);
     let n_in = mesh.f.len();
     let o = Opts { scale: 50.0, scale_only: true, ..Default::default() };
     let mut out = Mem::default();
@@ -581,13 +524,8 @@ fn scale_only_writes_the_whole_model_and_warns_when_too_big() {
 
 #[test]
 fn a_plate_3mf_reads_back_as_its_plate_stl() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/models/test_house_3storey_mm.stl");
-    let bytes = std::fs::read(path).expect("test model");
-    let mesh = pipeline::load(bytes.len() as u64, &mut |f| {
-        f(&bytes);
-        Ok(())
-    })
-    .unwrap();
+    let bytes = common::model("test_house_3storey_mm.stl");
+    let mesh = common::load(&bytes);
     let o = Opts { scale: 50.0, keep_interior: false, exploded: false, ..Default::default() };
     let mut out = Mem::default();
     pipeline::run(mesh, "house.stl", &o, &mut out, &mut |_| {}).unwrap();

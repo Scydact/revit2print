@@ -1,5 +1,7 @@
 //! Piece and plate counts of the real models (tests/models/real or R2P_REAL_MODELS), for
 //! comparing split changes: cargo run --release -p r2p-core --example floor_stats [filter]
+#[path = "../tests/common/mod.rs"]
+mod common;
 use r2p_core::pipeline::{self, Opts, Sink};
 use serde_json::{json, Value};
 
@@ -9,12 +11,7 @@ struct Parts(Vec<(String, Vec<[[f32; 3]; 3]>)>);
 impl Sink for Parts {
     fn put(&mut self, path: &str, d: Vec<u8>) -> Result<(), String> {
         if let Some(n) = path.strip_prefix("parts/").and_then(|p| p.strip_suffix(".stl")) {
-            let k = u32::from_le_bytes(d[80..84].try_into().unwrap()) as usize;
-            let t = (0..k).map(|i| {
-                let o = 84 + 50 * i + 12;
-                std::array::from_fn(|v| std::array::from_fn(|c| f32::from_le_bytes(d[o + 12 * v + 4 * c..o + 12 * v + 4 * c + 4].try_into().unwrap())))
-            }).collect();
-            self.0.push((n.to_string(), t));
+            self.0.push((n.to_string(), common::stl_tris(&d)));
         }
         Ok(())
     }
