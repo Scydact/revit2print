@@ -89,7 +89,8 @@ cargo test --release --workspace --exclude r2p-wasm
 
 The web app and the desktop app (Tauri): [rust/README.md](rust/README.md). The first Python
 version and the egui desktop app are kept in the `legacy` branch, not maintained. Design notes
-and test results are in [NOTES.md](NOTES.md).
+are in [NOTES.md](NOTES.md), the development history and test results in
+[docs/HISTORY.md](docs/HISTORY.md).
 
 ## Known limits
 

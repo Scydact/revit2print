@@ -1,6 +1,7 @@
 # revit2print: context for Claude Code
 
-Read `NOTES.md` for the full session history, decisions and open items.
+Read `NOTES.md` for the current design, defaults and open items, and `docs/HISTORY.md` for the
+session history and the decisions behind them.
 
 ## What this is
 Tool that turns Revit STL exports into 3D-printable, bed-sized parts:
@@ -29,5 +30,5 @@ cd rust/desktop && cargo tauri dev
 
 ## Notes
 - Do not name helper scripts after stdlib modules (an `inspect.py` broke scipy once).
-- The reference model used in NOTES.md is a private client export; it is not in the repo.
+- The reference model used in the notes is a private client export; it is not in the repo.
   Machine-specific notes live in `CLAUDE.local.md` (git-ignored).
