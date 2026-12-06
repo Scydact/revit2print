@@ -101,7 +101,7 @@ One run, `pipeline::run_staged` then `Files::write`:
   desktop app with `R2P_SELFTEST=desktop/selftest.js`.
 
 ## Status (2026-12-05)
-- v0.3.0: the browser memory work, the lighter runs (simplify to print resolution and the
+- v0.3.1: tall towers no longer read as feet (storey levels merged in pairs). v0.3.0: the browser memory work, the lighter runs (simplify to print resolution and the
   rest), crash reporting, the Simplified tab and the code reorganization, after v0.2.0 (the
   desktop app, split by floor).
 - The desktop app is tested by its self-test on Linux; not yet by hand on Windows.
