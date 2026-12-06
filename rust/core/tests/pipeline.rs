@@ -540,3 +540,39 @@ fn a_plate_3mf_reads_back_as_its_plate_stl() {
     assert_eq!(rep["units"]["reason"], "a 3MF, in millimetres as its file says");
     assert_eq!(rep["fits_bed"], true);
 }
+
+#[test]
+fn session_keeps_or_hands_over_files() {
+    let bytes = common::model("test_house_3storey_mm.stl");
+    let o = Opts { scale: 50.0, ..Default::default() };
+    // the desktop app: files kept, clean_full.stl written
+    let mut s = pipeline::Session::new(true);
+    s.set_mesh(common::load(&bytes));
+    let info = s.prepare("house.stl", "auto", 0.0, &mut |_| {}).unwrap();
+    assert_eq!(info["elements"], 28);
+    let mut lg = |_: &str| {};
+    let rep = s.run("house.stl", &o, true, &mut pipeline::Hooks { log: &mut lg, cancelled: &|| false, on_file: None }).unwrap();
+    assert!(s.model.is_some() && rep["parts"].as_array().unwrap().len() == 2);
+    s.write_files(&mut pipeline::Hooks { log: &mut lg, cancelled: &|| false, on_file: None }).unwrap();
+    for f in ["clean_full.stl", "parts/P01_x0y0z0.stl", "plates/plate_01.3mf", "report.json"] {
+        assert!(s.find(f).is_some(), "missing {f}");
+    }
+    // the browser: every file taken as it is made, clean_full.stl left to the page
+    let mut s = pipeline::Session::new(false);
+    s.set_mesh(common::load(&bytes));
+    s.prepare("house.stl", "auto", 0.0, &mut |_| {}).unwrap();
+    let mut taken = vec![];
+    let mut take = |p: &str, _: &[u8]| {
+        taken.push(p.to_string());
+        true
+    };
+    s.run("house.stl", &o, false, &mut pipeline::Hooks { log: &mut lg, cancelled: &|| false, on_file: Some(&mut take) }).unwrap();
+    s.write_files(&mut pipeline::Hooks { log: &mut lg, cancelled: &|| false, on_file: Some(&mut take) }).unwrap();
+    assert!(s.file_list().is_empty() && s.model.is_none());
+    assert!(taken.iter().any(|p| p == "plates/plate_01.3mf") && !taken.iter().any(|p| p == "clean_full.stl"));
+    // a stop asked for ends the run
+    let mut s = pipeline::Session::new(true);
+    s.set_mesh(common::load(&bytes));
+    let e = s.run("house.stl", &o, false, &mut pipeline::Hooks { log: &mut lg, cancelled: &|| true, on_file: None }).unwrap_err();
+    assert_eq!(e, pipeline::CANCELLED);
+}

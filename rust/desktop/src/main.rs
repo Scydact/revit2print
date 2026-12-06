@@ -14,7 +14,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use r2p_core::pipeline::{self, Opts, Prepared, Sink};
+use r2p_core::pipeline::{self, Hooks, Opts, Session};
 use r2p_core::Mesh;
 use serde_json::{json, Value};
 use std::io::Read;
@@ -30,63 +30,29 @@ mod selftest;
 static CANCEL: AtomicBool = AtomicBool::new(false);
 const CHUNK: usize = 16 << 20;
 
-/// One loaded model; its exterior analysis is kept between runs. Output files stay here: the
-/// page gets only what it shows (meshes, images) and saves the rest with `save_outputs`.
-#[derive(Default)]
-struct Session {
-    prep: Option<Prepared>,
-    /// files of the run in progress
-    files: Vec<(String, Vec<u8>)>,
-    /// files of the last finished run (split or scale only), what the Files tab offers; a
-    /// Clean after it leaves them
-    last: Vec<(String, Vec<u8>)>,
-    model: Option<(Vec<f32>, Vec<u32>)>,
-    /// the model as simplified to print resolution (display mesh), when the last run did it
-    simplified: Option<(Vec<f32>, Vec<u32>)>,
-    files_left: Option<pipeline::Files>,
-    /// meshes for the 3D view only, of the run in progress (plate labels): never output files
-    views: Vec<(String, Vec<u8>)>,
-}
-
-#[derive(Default)]
+/// The session (one loaded model, its runs' outputs: `pipeline::Session`) and the outbox.
+/// Output files stay in the session: the page gets only what it shows (meshes, images) and
+/// saves the rest with `save_outputs`.
 struct St(Mutex<Session>, Mutex<Vec<u8>>);
-
-struct NSink<'a> {
-    files: &'a mut Vec<(String, Vec<u8>)>,
-    views: &'a mut Vec<(String, Vec<u8>)>,
-    model: &'a mut Option<(Vec<f32>, Vec<u32>)>,
-    /// (run only)
-    simplified: Option<&'a mut Option<(Vec<f32>, Vec<u32>)>>,
-    want_model: bool,
-    app: Option<&'a AppHandle>,
-    t0: Instant,
+impl Default for St {
+    fn default() -> St {
+        // clean_full.stl is written here (the page does not hold the files to join them)
+        St(Mutex::new(Session::new(true)), Mutex::default())
+    }
 }
-impl Sink for NSink<'_> {
-    fn put(&mut self, path: &str, data: Vec<u8>) -> Result<(), String> {
-        if let Some(a) = self.app {
-            let _ = a.emit("r2p-file", json!({"path": path, "bytes": data.len(), "t": self.t0.elapsed().as_secs_f64()}));
-        }
-        self.files.retain(|(p, _)| p != path);
-        self.files.push((path.to_string(), data));
-        Ok(())
-    }
-    fn model(&mut self, pv: &[[f64; 3]], f: &[[u32; 3]]) {
-        if self.want_model {
-            *self.model = Some((pv.iter().flat_map(|p| p.map(|x| x as f32)).collect(), f.iter().flatten().copied().collect()));
-        }
-    }
-    fn simplified(&mut self, m: &r2p_core::Mesh) {
-        if let Some(s) = self.simplified.as_mut() {
-            **s = Some(r2p_core::simplify::display_mesh(m, r2p_core::simplify::VIEW_MAX_TRIS));
-        }
-    }
-    fn view(&mut self, path: &str, data: Vec<u8>) {
-        self.views.retain(|(p, _)| p != path);
-        self.views.push((path.to_string(), data));
-    }
-    fn cancelled(&self) -> bool {
-        CANCEL.load(Relaxed)
-    }
+
+/// Runs `f` with the core's hooks: log lines as `r2p-log` events (timed when `timed`), the
+/// cancel flag, and with `files`, an `r2p-file` event per file written (files are kept).
+fn with_hooks<T>(app: &AppHandle, timed: bool, files: bool, f: impl FnOnce(&mut Hooks) -> Result<T, String>) -> Result<T, String> {
+    let mut lg = logger(app, timed);
+    let stop = || CANCEL.load(Relaxed);
+    let t0 = Instant::now();
+    let mut report = |path: &str, data: &[u8]| {
+        let _ = app.emit("r2p-file", json!({"path": path, "bytes": data.len(), "t": t0.elapsed().as_secs_f64()}));
+        false
+    };
+    let mut hooks = Hooks { log: &mut lg, cancelled: &stop, on_file: files.then_some(&mut report as &mut dyn FnMut(&str, &[u8]) -> bool) };
+    f(&mut hooks)
 }
 
 /// Runs `f` with the session on the blocking pool.
@@ -170,7 +136,7 @@ async fn pick_stl(app: AppHandle) -> Result<Option<String>, String> {
 async fn load(app: AppHandle, path: String, name: String, units: String, from: f64) -> Result<Value, String> {
     CANCEL.store(false, Relaxed);
     with_session(app, move |app, s| {
-        *s = Session::default();
+        *s = Session::new(true);
         let total = std::fs::metadata(&path).map_err(|e| format!("{path}: {e}"))?.len();
         let mut lg = logger(app, false);
         let t0 = Instant::now();
@@ -186,10 +152,8 @@ async fn load(app: AppHandle, path: String, name: String, units: String, from: f
             read_stl(app, &path, total)?
         };
         lg(&format!("read in {:.1} s, {} welded vertices", t0.elapsed().as_secs_f64(), mesh.p.len()));
-        let p = Prepared::new(mesh, &units, from, &name, 0, &mut lg)?;
-        let info = info(&p);
-        s.prep = Some(p);
-        Ok(info)
+        s.set_mesh(mesh);
+        s.prepare(&name, &units, from, &mut lg)
     })
     .await
 }
@@ -229,26 +193,12 @@ fn read_full(f: &mut std::fs::File, buf: &mut [u8]) -> std::io::Result<usize> {
     Ok(n)
 }
 
-fn info(p: &Prepared) -> Value {
-    let (mut lo, mut hi) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
-    for q in &p.mesh.p {
-        for k in 0..3 {
-            lo[k] = lo[k].min(q[k]);
-            hi[k] = hi[k].max(q[k]);
-        }
-    }
-    json!({"unit": p.unit, "why": p.why, "from_scale": p.from_scale, "factor": p.factor,
-        "min_m": lo, "size_m": [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]], "elements": p.starts.len() - 1,
-        "stairs": p.stairs.len(), "triangles": p.mesh.f.len()})
-}
-
 /// The loaded model for display (every element, metres, simplified above VIEW_MAX_TRIS), as
 /// `mesh_bin`, staged (returns the size).
 #[tauri::command]
 async fn raw_mesh(app: AppHandle) -> Result<usize, String> {
     with_session(app, |app, s| {
-        let p = s.prep.as_ref().ok_or("load the STL first")?;
-        let (pos, idx) = r2p_core::simplify::display_mesh(&p.mesh, r2p_core::simplify::VIEW_MAX_TRIS);
+        let (pos, idx) = s.raw_mesh(r2p_core::simplify::VIEW_MAX_TRIS).ok_or("load the STL first")?;
         stage(app, mesh_bin(&pos, &idx))
     })
     .await
@@ -260,20 +210,10 @@ async fn run(app: AppHandle, name: String, opts: Value, want_model: bool) -> Res
     CANCEL.store(false, Relaxed);
     with_session(app, move |app, s| {
         let o = Opts::from_json(&opts)?;
-        s.files.clear();
-        s.views.clear();
-        s.model = None;
-        s.simplified = None;
-        s.files_left = None;
-        let mut lg = logger(app, true);
-        if s.prep.is_none() {
+        if !s.loaded() {
             return Err("load the STL first".into());
         }
-        let Session { prep, files, views, model, simplified, files_left, .. } = s;
-        let mut sink = NSink { files, views, model, simplified: Some(simplified), want_model, app: None, t0: Instant::now() };
-        let (rep, left) = pipeline::run_staged(prep, &name, &o, &mut sink, &mut lg)?;
-        *files_left = left;
-        Ok(rep)
+        with_hooks(app, true, false, |h| s.run(&name, &o, want_model, h))
     })
     .await
 }
@@ -282,18 +222,12 @@ async fn run(app: AppHandle, name: String, opts: Value, want_model: bool) -> Res
 /// file; returns the final report.
 #[tauri::command]
 async fn write_files(app: AppHandle) -> Result<Value, String> {
-    with_session(app, |app, s| {
-        let left = s.files_left.take().ok_or("nothing to write: run first")?;
-        let mut lg = logger(app, true);
-        let Session { files, views, model, .. } = s;
-        let mut sink = NSink { files, views, model, simplified: None, want_model: false, app: Some(app), t0: Instant::now() };
-        left.write(&mut sink, &mut lg)
-    })
+    with_session(app, |app, s| with_hooks(app, true, true, |h| s.write_files(h)))
     .await
 }
 
-/// The cleaned model of the last run (when asked for), as `mesh_bin`, staged.
-/// The model as simplified to print resolution, when the last run simplified it (else empty).
+/// The model as simplified to print resolution, when the last run simplified it (else empty),
+/// as `mesh_bin`, staged.
 #[tauri::command]
 async fn simplified_mesh(app: AppHandle) -> Result<usize, String> {
     with_session(app, |app, s| {
@@ -303,6 +237,7 @@ async fn simplified_mesh(app: AppHandle) -> Result<usize, String> {
     .await
 }
 
+/// The cleaned model of the last run (when asked for), as `mesh_bin`, staged.
 #[tauri::command]
 async fn model_mesh(app: AppHandle) -> Result<usize, String> {
     with_session(app, |app, s| {
@@ -315,13 +250,13 @@ async fn model_mesh(app: AppHandle) -> Result<usize, String> {
 /// Output files of the last run: [path, bytes].
 #[tauri::command]
 async fn files(app: AppHandle) -> Result<Vec<(String, usize)>, String> {
-    with_session(app, |_, s| Ok(s.files.iter().map(|(p, d)| (p.clone(), d.len())).collect())).await
+    with_session(app, |_, s| Ok(s.file_list())).await
 }
 
 /// The view-only meshes of the run (plate labels): [path, bytes].
 #[tauri::command]
 async fn views(app: AppHandle) -> Result<Vec<(String, usize)>, String> {
-    with_session(app, |_, s| Ok(s.views.iter().map(|(p, d)| (p.clone(), d.len())).collect())).await
+    with_session(app, |_, s| Ok(s.view_list())).await
 }
 
 /// The output files (or view meshes) `paths`, one after the other (sizes as `files` and
@@ -331,8 +266,7 @@ async fn files_bin(app: AppHandle, paths: Vec<String>) -> Result<usize, String> 
     with_session(app, move |app, s| {
         let mut b = vec![];
         for p in &paths {
-            let d = s.files.iter().chain(&s.views).chain(&s.last).find(|(q, _)| q == p).ok_or_else(|| format!("no file {p}"))?;
-            b.extend_from_slice(&d.1);
+            b.extend_from_slice(s.find(p).ok_or_else(|| format!("no file {p}"))?);
         }
         stage(app, b)
     })
@@ -343,7 +277,7 @@ async fn files_bin(app: AppHandle, paths: Vec<String>) -> Result<usize, String> 
 #[tauri::command]
 async fn keep_outputs(app: AppHandle) -> Result<(), String> {
     with_session(app, |_, s| {
-        s.last = std::mem::take(&mut s.files);
+        s.keep_outputs();
         Ok(())
     })
     .await
@@ -353,8 +287,7 @@ async fn keep_outputs(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 async fn clear_outputs(app: AppHandle) -> Result<(), String> {
     with_session(app, |_, s| {
-        s.files.clear();
-        s.files_left = None;
+        s.clear_outputs();
         Ok(())
     })
     .await

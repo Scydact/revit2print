@@ -10,6 +10,8 @@ mod output;
 mod plating;
 mod prepare;
 mod scale_only;
+mod session;
+pub use session::{DisplayMesh, Hooks, Session};
 
 pub use prepare::Prepared;
 use layout::Grid;
