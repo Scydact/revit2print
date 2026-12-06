@@ -43,3 +43,42 @@ pub fn get() -> (u32, u32, u32) {
 pub fn address() -> usize {
     &PROGRESS as *const Progress as usize
 }
+
+/// A crash on any thread, for a reader of the WASM memory: [state, length, message bytes].
+/// In the browser a panic on a pool thread kills only that thread while the one waiting for
+/// it hangs, so nothing reaches the page; the page reads this while it polls the progress.
+/// State: 0 none, 1 panic, 2 out of memory.
+#[repr(C)]
+pub struct Crash {
+    state: AtomicU32,
+    len: AtomicU32,
+    msg: [std::sync::atomic::AtomicU8; 500],
+}
+
+#[allow(clippy::declare_interior_mutable_const)]
+const ZERO: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+pub static CRASH: Crash = Crash { state: AtomicU32::new(0), len: AtomicU32::new(0), msg: [ZERO; 500] };
+static CLAIM: AtomicU32 = AtomicU32::new(0);
+
+/// Records the first crash (`state` 1 panic, 2 out of memory) without allocating.
+pub fn crashed(state: u32, parts: &[&[u8]]) {
+    use std::sync::atomic::Ordering::Release;
+    if CLAIM.swap(1, Relaxed) != 0 {
+        return;
+    }
+    let mut n = 0;
+    for b in parts.iter().flat_map(|p| p.iter()) {
+        if n == CRASH.msg.len() {
+            break;
+        }
+        CRASH.msg[n].store(*b, Relaxed);
+        n += 1;
+    }
+    CRASH.len.store(n as u32, Relaxed);
+    CRASH.state.store(state, Release);
+}
+
+/// Address of the crash record, for a reader of the WASM memory.
+pub fn crash_address() -> usize {
+    &CRASH as *const Crash as usize
+}

@@ -82,9 +82,23 @@ export const overall = computed(() => {
 
 // live counters of the threaded build, read from the worker's shared WASM memory
 let counters: Uint32Array | null = null, pollId = 0, filesN = 0, filesB = 0;
+// a crash with no message, or a WASM trap, is almost always the page's memory running out
+const OOM = "the browser ran out of memory: a page gets 4 GB at most, however much the PC has. "
+  + "For a model this big use the desktop app (https://github.com/Scydact/revit2print/releases/latest), or keep Simplify to print resolution on, or split at a bigger scale number";
+// the core's crash record ([state, length], then the message): 1 panic, 2 out of memory
+let crashRec: { head: Uint32Array; buf: ArrayBufferLike; at: number } | null = null;
+function crashMessage(): string | null {
+  if (!crashRec || Atomics.load(crashRec.head, 0) === 0) return null;
+  const state = Atomics.load(crashRec.head, 0), n = Atomics.load(crashRec.head, 1);
+  const m = new TextDecoder().decode(new Uint8Array(crashRec.buf, crashRec.at + 8, n).slice());
+  return state === 2 ? `${OOM} (${m})` : `the engine stopped with an error: ${m}`;
+}
 function poll() {
   pollId = 0;
   if (!counters || phase.value === "idle" && !writing.value) return;
+  // a pool thread that died leaves the worker waiting forever: end the step here
+  const crash = crashMessage();
+  if (crash) { current?.finish(crash); return; }
   const [id, done, total] = [Atomics.load(counters, 0), Atomics.load(counters, 1), Atomics.load(counters, 2)];
   const key = BY_ID[id];
   if (key && key !== "files" && steps.value.some((x) => x.key === key && x.state !== "done") && total > 0) {
@@ -106,9 +120,7 @@ let current: { kind: "load" | "check" | "run"; onMsg: (d: any) => void; finish: 
 function getWorker() {
   if (worker) return worker;
   worker = isNative ? new NativeWorker() : new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
-  // a crash with no message, or a WASM trap, is almost always the page's memory running out
-  const OOM = "the browser ran out of memory: a page gets 4 GB at most, however much the PC has. "
-    + "For a model this big use the desktop app (https://github.com/Scydact/revit2print/releases/latest), or turn off Remove interior geometry, or split at a bigger scale number";
+
   worker.onerror = (e: ErrorEvent) => {
     e.preventDefault();
     const m = e.message || "";
@@ -119,7 +131,11 @@ function getWorker() {
     const d = e.data;
     if (d.ready) {
       workerMode.value = d.ready.mode;
-      if (d.ready.progress) counters = new Uint32Array(d.ready.progress.buf, d.ready.progress.addr, 4);
+      if (d.ready.progress) {
+        const g = d.ready.progress;
+        counters = new Uint32Array(g.buf, g.addr, 4);
+        crashRec = g.crash ? { head: new Uint32Array(g.buf, g.crash, 2), buf: g.buf, at: g.crash } : null;
+      }
       startPoll();
       return;
     }
@@ -129,7 +145,7 @@ function getWorker() {
 }
 function killWorker() {
   worker?.terminate();
-  worker = null; counters = null;
+  worker = null; counters = null; crashRec = null;
 }
 
 export const log = (s: string) => { logLines.value = [...logLines.value, s]; };
@@ -154,7 +170,12 @@ export function cancel(keepQueue = false) {
   else { const c = current; killWorker(); loadedKey = ""; c.finish("cancelled"); }
 }
 
-function begin(kind: "load" | "check" | "run", keys: StepKey[], msg: Record<string, unknown>, onMsg: (d: any, finish: (err?: string) => void) => void) {
+/// The core's answer when its cached model was simplified for a coarser print than asked
+/// for (pipeline::NEEDS_RELOAD): the file is read again and the action run again, once.
+const NEEDS_RELOAD = "needs reload: ";
+let reloading = false;
+
+function begin(kind: "load" | "check" | "run", keys: StepKey[], msg: Record<string, unknown>, onMsg: (d: any, finish: (err?: string) => void) => void, again?: () => void) {
   if (cancelFlag) Atomics.store(cancelFlag, 0, 0);
   error.value = null;
   phase.value = kind === "load" ? "loading" : kind === "check" ? "checking" : "running";
@@ -164,6 +185,7 @@ function begin(kind: "load" | "check" | "run", keys: StepKey[], msg: Record<stri
     if (ended) return;
     ended = true;
     current = null;
+    if (kind !== "load") reloading = false;
     batch(() => {
       stepsEnd(err ?? null);
       phase.value = "idle";
@@ -184,7 +206,13 @@ function begin(kind: "load" | "check" | "run", keys: StepKey[], msg: Record<stri
       const end = ENDS.find(([, re]) => re.test(d.log));
       if (end) stepsDoneThrough(end[0]);
     }
-    if (d.error) finish(d.error);
+    if (d.error && again && !reloading && String(d.error).startsWith(NEEDS_RELOAD)) {
+      ended = true; current = null; loadedKey = "";
+      log(`${String(d.error).slice(NEEDS_RELOAD.length)}: reading the file again`);
+      reloading = true;
+      phase.value = "idle"; writing.value = false;
+      again();
+    } else if (d.error) finish(d.error);
     else if (d.cancelled) finish("cancelled");
     else onMsg(d, finish);
   } };
@@ -275,7 +303,7 @@ export function check() {
         log(`total ${r.total.toFixed(1)} s (${r.mode}${r.memMB ? `, wasm memory ${r.memMB} MB` : ""})`);
         finish();
       }
-    });
+    }, check);
   }));
 }
 
@@ -324,7 +352,7 @@ export function run() {
         log(`total ${r.total.toFixed(1)} s (${r.mode}${r.memMB ? `, wasm memory ${r.memMB} MB` : ""})`);
         finish();
       }
-    });
+    }, run);
   }));
 }
 
@@ -351,7 +379,7 @@ export function scaleOnly() {
         log(`total ${r.total.toFixed(1)} s (${r.mode}${r.memMB ? `, wasm memory ${r.memMB} MB` : ""})`);
         finish();
       }
-    });
+    }, scaleOnly);
   }));
 }
 
@@ -391,11 +419,32 @@ export const outputs = computed<[string, number][]>(() => {
 
 const mime = (p: string) => (p.endsWith(".png") ? "image/png" : p.endsWith(".json") ? "application/json" : p.endsWith(".3mf") ? "model/3mf" : p.endsWith(".zip") ? "application/zip" : "model/stl");
 
+/// An output file's bytes; clean_full.stl (the parts one after another) is made now, not kept.
+export function outputBytes(p: string): Uint8Array | undefined {
+  const fd = runResult.value?.r.fileData || {};
+  return fd[p] || (p === "clean_full.stl" ? joinParts(fd) : undefined);
+}
+
+/// clean_full.stl from parts/*.stl in piece order: one header, then every part's triangles
+/// (the core writes it the same way).
+function joinParts(fd: Record<string, Uint8Array>): Uint8Array {
+  const num = (k: string) => +(k.match(/^parts\/P(\d+)_/)?.[1] ?? 0);
+  const parts = Object.keys(fd).filter((k) => /^parts\/.*\.stl$/.test(k)).sort((a, b) => num(a) - num(b)).map((k) => fd[k]);
+  const n = parts.reduce((a, b) => a + (b.length - 84) / 50, 0);
+  const out = new Uint8Array(84 + 50 * n);
+  out.set(new TextEncoder().encode("revit2print"));
+  new DataView(out.buffer).setUint32(80, n, true);
+  let o = 84;
+  for (const b of parts) { out.set(b.subarray(84), o); o += b.length - 84; }
+  return out;
+}
+
 /// Saves output files: one file as itself, several (or `zipName` given) as a ZIP with every
 /// path under `prefix`. In the desktop app the app writes them (they never pass the page).
 export function saveOutputs(paths: string[], zipName?: string, prefix = "") {
   if (isNative) { saveOutputsNative(paths, zipName, prefix); return; }
-  const fd = runResult.value?.r.fileData || {};
+  const fd: Record<string, Uint8Array> = {};
+  for (const p of paths) { const b = outputBytes(p); if (b) fd[p] = b; }
   if (!zipName && paths.length === 1) { const p = paths[0]; save(new Blob([fd[p] as BlobPart], { type: mime(p) }), p.split("/").pop()!); return; }
   save(zipBlob(paths.map((p) => [prefix ? `${prefix}/${p}` : p, fd[p]])), zipName || "files.zip");
 }

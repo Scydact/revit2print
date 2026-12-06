@@ -6,14 +6,14 @@ import { signal, computed, effect } from "@preact/signals";
 export type Form = {
   scale: string; bed: string; bw: string; bd: string; bh: string; units: string; from: string;
   margin: string; sliv: string; thr: string; minf: string; pang: string;
-  opt: boolean; lay: boolean; plab: boolean; keepint: boolean; norot: boolean;
+  opt: boolean; lay: boolean; plab: boolean; keepint: boolean; simp: boolean; norot: boolean;
   expl: boolean; lbl: boolean; tmf: boolean; floors: string; fcut: string; fshape: string; flat: string; ground: string;
 };
 
 export const DEFAULTS: Form = {
   scale: "100", bed: "p:Bambu Lab P1S 0.4 nozzle", bw: "256", bd: "256", bh: "256", units: "auto", from: "",
   margin: "2.5", sliv: "drop", thr: "0.04", minf: "0.4", pang: "",
-  opt: false, lay: true, plab: false, keepint: true, norot: false,
+  opt: false, lay: true, plab: false, keepint: true, simp: true, norot: false,
   expl: true, lbl: true, tmf: true, floors: "0", fcut: "beams", fshape: "plane", flat: "0", ground: "auto",
 };
 
@@ -53,7 +53,10 @@ export function toOpts(f: Form, dry: boolean, scaleOnly = false) {
   return {
     scale: +f.scale, from_scale: +f.from || 0, scale_from_file: !scaleTouched.value, bed, printer, units: f.units,
     margin: +f.margin, slivers: f.sliv, threshold: +f.thr, min_feature: +f.minf, plan_angle: f.pang === "" ? "auto" : +f.pang,
-    keep_interior: f.keepint, no_rotate: f.norot, dry_run: dry, scale_only: scaleOnly, exploded: f.expl, labels: f.lbl, threemf: f.tmf,
+    // ?debug_crash (or ?debug_crash=oom) in the URL: a deliberate panic (or running out of
+    // memory) on a pool thread, to test the crash report
+    ...(typeof location !== "undefined" && new URLSearchParams(location.search).has("debug_crash") ? { debug_crash: new URLSearchParams(location.search).get("debug_crash") === "oom" ? "oom" : true } : {}),
+    keep_interior: f.keepint, simplify: f.simp !== false, no_rotate: f.norot, dry_run: dry, scale_only: scaleOnly, exploded: f.expl, labels: f.lbl, threemf: f.tmf,
     optimise_plates: f.opt, lay_down: f.lay, plate_labels: f.plab, floors: +f.floors, floor_cut: f.fcut, floor_shape: f.fshape || "plane", flatten: +f.flat || 0, ground_slab: f.ground,
   };
 }
@@ -100,7 +103,7 @@ export const LABELS: Record<keyof Form, string> = {
   scale: "Scale 1:", bed: "Printer", bw: "Custom bed width", bd: "Custom bed depth", bh: "Custom bed height", units: "Export units",
   from: "File already at 1:", margin: "Brim margin, mm", sliv: "Floating slivers", thr: "Exterior threshold", minf: "Min feature, mm",
   pang: "Plan rotation, deg", opt: "Optimise plates", lay: "Lay pieces down", plab: "Label pieces on the plate",
-  keepint: "Remove interior geometry", norot: "Do not rotate 90 degrees", expl: "Exploded view", lbl: "Names in it", tmf: "3MF files",
+  keepint: "Remove interior geometry", simp: "Simplify to print resolution", norot: "Do not rotate 90 degrees", expl: "Exploded view", lbl: "Names in it", tmf: "3MF files",
   floors: "Split by floor", fcut: "Floor cut", fshape: "Floor shape", flat: "Flatten under slabs (m)", ground: "Ground slab",
 };
 

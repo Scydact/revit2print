@@ -32,6 +32,7 @@ const SHORT: Record<string, string> = {
   keep_interior: "Keeps only what is seen from outside (and stairs, columns). Off: everything is kept.",
   threshold: "How much open sky an element must see to stay. Raise it if interior walls survive.",
   min_feature: "Parts thinner than this at print scale are dropped. Use your nozzle width.",
+  simplify: "Merges detail finer than the printer can show (a quarter of the min feature) before cleaning: big models need far less memory and time, the print is the same.",
   floors: "Cuts between storeys so each floor lifts off: one piece per N storeys.",
   floor_cut: "Where floor cuts go: under the beams (default), auto, under each slab, or on slab tops.",
   floor_shape: "A level cut per floor (default), or along the slabs: stepped slabs go up whole, columns are cut where they meet the floor.",

@@ -411,9 +411,38 @@ fn uri_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// Release builds abort on a panic (workspace profile), which would close the window with no
+/// word: the message is shown first, in a dialog (printed instead in a self-test).
+fn crash_dialog(app: &AppHandle) {
+    let h = app.clone();
+    let main = std::thread::current().id();
+    let prev = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let m = info.to_string();
+        prev(info);
+        if selftest::on() {
+            println!("[selftest] CRASH {}", m.replace('\n', " "));
+            return;
+        }
+        // (the core runs off the main thread, which shows the dialog; a panic on the main
+        // thread itself cannot wait for it)
+        if std::thread::current().id() != main {
+            h.dialog()
+                .message(format!("revit2print stopped with an error and will close:\n\n{m}\n\nYour input file is unchanged. Please report this with the steps that led to it."))
+                .title("revit2print stopped")
+                .kind(tauri_plugin_dialog::MessageDialogKind::Error)
+                .blocking_show();
+        }
+    }));
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            crash_dialog(app.handle());
+            Ok(())
+        })
         .manage(St::default())
         .invoke_handler(tauri::generate_handler![mode, progress, cancel, pick_stl, load, raw_mesh, run, write_files, model_mesh, files, views, files_bin, outbox, keep_outputs, clear_outputs, save_outputs, save_bytes, selftest::selftest_out, selftest::selftest_exit])
         .on_page_load(selftest::on_page_load)

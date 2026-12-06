@@ -29,7 +29,8 @@ pub fn fib_dirs(n: usize) -> Vec<V3> {
         .collect()
 }
 
-pub fn visibility_scores(m: &Mesh, b: &Bvh, starts: &[u32], samples: usize, nrays: usize, seed: u64) -> Vec<f32> {
+/// Elements not in `need` are not sampled (NaN) but still block the rays of the others.
+pub fn visibility_scores(m: &Mesh, b: &Bvh, starts: &[u32], need: &[bool], samples: usize, nrays: usize, seed: u64) -> Vec<f32> {
     let dirs = fib_dirs(nrays);
     let eps = 1e-3f32; // metres
     let nc = starts.len() - 1;
@@ -40,6 +41,9 @@ pub fn visibility_scores(m: &Mesh, b: &Bvh, starts: &[u32], samples: usize, nray
         .map_init(Vec::<f64>::new, |cum, e| {
             let (s0, s1) = (starts[e] as usize, starts[e + 1] as usize);
             crate::progress::add(1);
+            if !need[e] {
+                return f32::NAN;
+            }
             cum.clear();
             let mut acc = 0f64;
             for i in s0..s1 {

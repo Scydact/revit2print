@@ -21,7 +21,8 @@ pub(super) struct Part {
     pub plate_tris: (usize, usize),
 }
 
-/// parts/*.stl and clean_full.stl, and the parts list.
+/// parts/*.stl and clean_full.stl (the parts one after another, unless the sink makes it
+/// itself), and the parts list.
 pub(super) fn write_parts(piece_tris: &[Vec<Tri>], grid: &Grid, needs_support: &[usize], sink: &mut dyn Sink) -> Result<Vec<Part>, String> {
     let cells = &grid.cells;
     let cell_id = |c: [usize; 3]| grid.id(c);
@@ -44,11 +45,15 @@ pub(super) fn write_parts(piece_tris: &[Vec<Tri>], grid: &Grid, needs_support: &
                 }
             }
         }
-        all.extend_from_slice(t);
+        if sink.wants_full() {
+            all.extend_from_slice(t);
+        }
         parts.push(Part { name, cell: *c, id, min: lo.map(r1), size: [r1(hi[0] - lo[0]), r1(hi[1] - lo[1]), r1(hi[2] - lo[2])], plate: 0,
             pose: crate::plates::Pose::Upright, support: (0.0, 0.0), needs_support: needs_support.contains(&id), plate_tris: (0, 0) });
     }
-    sink.put("clean_full.stl", stl_bytes(&all))?;
+    if sink.wants_full() {
+        sink.put("clean_full.stl", stl_bytes(&all))?;
+    }
     drop(all);
     Ok(parts)
 }

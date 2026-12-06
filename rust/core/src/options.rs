@@ -65,6 +65,8 @@ pub struct Opts {
     /// a slab under the model when it has no floor at its bottom: "auto", "on" or "off"
     pub ground_slab: String,
     pub keep_interior: bool,
+    /// detail under a quarter of min_feature at print scale merged away before cleaning
+    pub simplify: bool,
     pub no_rotate: bool,
     /// scale only: the whole model at print size as scaled.stl, nothing cleaned or cut
     pub scale_only: bool,
@@ -85,6 +87,9 @@ pub struct Opts {
     /// enables all_plates_orca_bambu.3mf. None: generic `bed`, no all-plates file.
     pub printer: Option<String>,
     pub seed: u64,
+    /// hidden, for testing front ends, while the files are written on a pool thread: 1 a
+    /// panic, 2 an allocation larger than memory can grow ("oom")
+    pub debug_crash: u8,
     /// refuse a full run whose cut grid has more cells than this (0 = no limit);
     /// a dry run still reports the count. Guards against e.g. 1:1 on a whole building.
     pub max_pieces: usize,
@@ -115,6 +120,7 @@ impl Default for Opts {
             flatten: 0.0,
             ground_slab: "auto".into(),
             keep_interior: true,
+            simplify: true,
             no_rotate: false,
             scale_only: false,
             dry_run: false,
@@ -127,6 +133,7 @@ impl Default for Opts {
             floor_shape: "plane".into(),
             printer: None,
             seed: 0,
+            debug_crash: 0,
             max_pieces: MAX_PIECES,
             slivers: crate::sliver::SliverMode::Drop,
         }
@@ -169,6 +176,8 @@ pub const OPTIONS: &[OptInfo] = &[
     switch("keep_interior", "--remove-interior", false, "Remove interior geometry: keeps only what is seen from outside (and stairs and columns), dropping interior walls, rooms and furniture. Off (default): every element is kept, so split by floor gives floor-plan cross-sections. Parts too thin to print (min feature) are dropped either way.", ""),
     opt("threshold", "--threshold", "T", "How much of the open sky an element must see to stay (0 to 1). Raise if interior walls survive; lower if exterior walls in light wells or courtyards disappear. Default 0.04."),
     opt("min_feature", "--min-feature", "MM", "Elements thinner than this at print scale are dropped (glass, railings, mullions). Use your nozzle width; 0 keeps everything. Default 0.4."),
+    switch("simplify", "--no-simplify", false, "Simplify to print resolution: before cleaning, each element's detail finer than a quarter of the min feature at print scale (0.1 mm printed, 25 mm real at 1:250) is merged away, so the rest runs on far fewer triangles: less memory, faster, smaller files, the same print. Elements smaller than that in every direction go (they are too thin to print anyway). Off: every triangle of the export is kept (and with min feature 0).",
+        "Keep every triangle of the export (no simplification to print resolution)."),
     opt("floors", "--floors", "N", "Cuts between storeys so each floor lifts off: one piece per N storeys (0 off). Floors are found from large horizontal slab faces. A level that fits the bed (turned on the plate if needed) stays whole; one that does not gets cuts in X and Y, and a stack taller than the bed gets an extra cut. A column, wall or brace that ends under the slab above stays whole in its storey, or is cut where it meets the slab or beams above rather than under the beams; buildings side by side each get their own floors."),
     opt("floor_cut", "--floor-cut", "C", "Under the beams (beams, default): the beams under each slab go with the floor above, so each storey ends in columns and walls with nothing across their tops to support; the slab between the beams starts a beam depth above the bed. On masonry, lintels and window heads can read as beams: use auto or under there. Auto: per floor, under the beams where that leaves less overhang (a frame, where beams outweigh the slab between them), else under the slab. Under the slab (under): each piece carries its own floor slab; beams under it stay with the storey below, as a ring across its top. In all three the storey below stays open on top, so lifting a floor shows the rooms below. Top: the slab stays with the storey below as its ceiling."),
     opt("floor_shape", "--floor-shape", "S", "How a floor separates from the storey below. Plane (default): one level cut at each floor (see Floor cut); a column, wall or brace ending under the slab above stays whole in its storey when it overlaps nothing above, else it is cut where it meets the slab or beams. Slabs: each floor's slab elements go up whole even where they step or slope below that level, and everything crossing the floor is cut where it meets it (a column through the slab at its underside). Pieces never overlap in either."),
@@ -319,6 +328,7 @@ impl Opts {
                 self.ground_slab = m;
             }
             "keep_interior" => self.keep_interior = boolean(key, v)?,
+            "simplify" => self.simplify = boolean(key, v)?,
             "no_rotate" => self.no_rotate = boolean(key, v)?,
             "scale_only" => self.scale_only = boolean(key, v)?,
             "dry_run" => self.dry_run = boolean(key, v)?,
@@ -342,6 +352,7 @@ impl Opts {
             "slivers" => self.slivers = crate::sliver::SliverMode::parse(&t())?,
             "max_pieces" => self.max_pieces = num(key, v)?.max(0.0) as usize,
             "seed" => self.seed = num(key, v)?.max(0.0) as u64,
+            "debug_crash" => self.debug_crash = if v.as_str() == Some("oom") { 2 } else { boolean(key, v)? as u8 },
             _ => return Err(format!("unknown option {key}")),
         }
         Ok(())

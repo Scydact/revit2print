@@ -37,6 +37,7 @@ export type Report = {
   rotated_90?: boolean;
   plan_rotation?: { source: string; deg?: number; detected_deg?: number; method?: string; confidence?: number };
   clean: { elements_out: number; elements_in: number; stairs_kept: number; thin_dropped: number };
+  simplify?: { cell_mm: number; triangles_in?: number; triangles: number; elements_left_out?: number; reused?: boolean };
   pieces?: number;
   plates?: number;
   parts?: { name: string; cell: number[]; size: number[]; min: number[]; plate: number; plate_tris?: number[] }[];

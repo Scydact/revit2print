@@ -181,6 +181,9 @@ export function Settings() {
             <div class="fields">
               <Num k="thr" label="Exterior threshold" opt="threshold" step="0.01" />
               <Num k="minf" label="Min feature, mm" opt="min_feature" step="0.1" />
+              <div class="wide">
+                <label class="chk"><input type="checkbox" checked={f.simp !== false} onChange={(e) => setField("simp", e.currentTarget.checked)} /> Simplify to print resolution<Help opt="simplify" /></label>
+              </div>
             </div>
           </>)}
           {tab === "split" && (<>

@@ -980,6 +980,38 @@ Design (core/src/plates.rs), option --optimise-plates (off by default):
 - A crash with no message or a WASM trap now says the page ran out of its 4 GB and points to
   the desktop app (native: no such limit).
 
+## Lighter runs for weaker PCs; crashes reported (2026-12-05)
+- Simplify to print resolution (option simplify, on; CLI --no-simplify): at the start of a run
+  each element's vertices are merged on a grid of a quarter of min_feature at print scale
+  (mesh::simplify_elements; 25 mm real at 1:250, 10 mm at 1:100), the mean kept, collapsed
+  triangles dropped, coincident opposite triangles cancelled (every edge stays walked both
+  ways: closed elements stay closed); elements never fuse; ones smaller than a cell go. Thin
+  check uses each element's thickness measured before (Prepared::thickness), so it decides as
+  on full detail. A cached model simplified coarser than a run needs: NEEDS_RELOAD, the page
+  reads the file again once. Not for Scale only.
+- Exterior analysis scores only elements that can be kept (not too thin); thin ones still
+  block rays. Same result (Tested: --no-simplify identical to before on all models).
+- Browser: clean_full.stl (the parts one after another) is listed and joined when saved, not
+  held (Sink::wants_full); desktop app link on the welcome screen, About and the memory
+  error; a notice above 5M triangles.
+- Comparison, CLI, all models x (default, remove interior, floors) (Tested, _archive/compare):
+  pieces and plates unchanged everywhere. the 1.5 GB client model (30M triangles): peak 2.2-2.5 -> 1.1 GB,
+  34-43 -> 11-12 s, files 1.46 GB -> 118 MB; reference: 1.1 -> 0.43 GB, 13-22 -> 6-7 s,
+  824 -> 184 MB; d8 and smaller: about the same. Elements kept identical except with remove
+  interior (scores sampled on simplified surfaces: reference 757 -> 774, client model
+  766 -> 759). The client model by floor: one 1.4 mm3 thin curved element cuts with a 0.1 mm3 gap
+  (open piece warning, as the base has on another element by default); fallbacks that keep
+  folded elements whole cost half the savings, not taken.
+- The client model in Chrome (headless, capped): WASM peak 3015 -> 1112 MB (the load), check 16 ->
+  2 s, split with files 48 -> 4 s, whole tab 7.6 -> 2.9 GB.
+- Crashes: a panic or out-of-memory on a rayon pool thread killed only that thread and the
+  page waited forever ("Writing the print files" with a stack only in the console). Now the
+  WASM panic hook and (threaded nightly build) alloc error hook write the message into
+  progress::CRASH in shared memory; the page polls it with the progress and ends the step
+  with the message. Desktop: release aborts on panic, so a hook shows a dialog first.
+  Hidden option debug_crash (true or "oom"; page: ?debug_crash, ?debug_crash=oom) tests it:
+  both reported in about 1.5 s (Tested, Chrome and the desktop self-test).
+
 ## Queue (user requests, 2026-12-03)
 1. Plate optimisation: done (see "Plate optimisation" above). Possible next steps: score poses
    by support volume (area x height) instead of area; check against a slicer; part strength

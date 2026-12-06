@@ -5,6 +5,9 @@
 //!   json (up to the plates); s.write_files(log_fn, on_file(path, data), cancel_fn) -> final report;
 //!   s.take_file("assembly.png") -> bytes
 
+// the threaded build is nightly (build-std): it can catch running out of memory too
+#![cfg_attr(feature = "threads", feature(alloc_error_hook))]
+
 use r2p_core::pipeline::{self, Opts, Prepared, Sink};
 use r2p_core::{Bounds, Mesh, StlReader, Welder};
 use serde_json::Value;
@@ -12,6 +15,42 @@ use wasm_bindgen::prelude::*;
 
 #[cfg(feature = "threads")]
 pub use wasm_bindgen_rayon::init_thread_pool;
+
+/// Crashes on any thread go to the shared crash record (r2p_core::progress::CRASH), which the
+/// page polls: a panic on a pool thread otherwise only kills that thread, and the page waits
+/// forever. Installed once.
+fn crash_hooks() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let prev = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            let m = info.to_string();
+            r2p_core::progress::crashed(1, &[m.as_bytes()]);
+            prev(info);
+        }));
+        #[cfg(feature = "threads")]
+        std::alloc::set_alloc_error_hook(|layout| {
+            // no allocation here: the size as digits on the stack
+            let mut d = [0u8; 20];
+            let (mut n, mut i) = (layout.size(), d.len());
+            loop {
+                i -= 1;
+                d[i] = b'0' + (n % 10) as u8;
+                n /= 10;
+                if n == 0 {
+                    break;
+                }
+            }
+            r2p_core::progress::crashed(2, &[b"out of memory (", &d[i..], b" more bytes needed)"]);
+        });
+    });
+}
+
+/// Address of the crash record ([state, length, message]) in the WASM memory.
+#[wasm_bindgen]
+pub fn crash_address() -> usize {
+    r2p_core::progress::crash_address()
+}
 
 #[wasm_bindgen]
 pub fn threads() -> usize {
@@ -52,6 +91,10 @@ impl Sink for MemSink {
     fn view(&mut self, path: &str, data: Vec<u8>) {
         self.views.push((path.to_string(), data));
     }
+    /// the page joins the parts into clean_full.stl when it is saved
+    fn wants_full(&self) -> bool {
+        false
+    }
     fn cancelled(&self) -> bool {
         self.cancel.as_ref().is_some_and(|f| f.call0(&JsValue::NULL).map(|v| v.is_truthy()).unwrap_or(false))
     }
@@ -75,6 +118,7 @@ pub struct Session {
 impl Session {
     #[wasm_bindgen(constructor)]
     pub fn new(size: f64) -> Session {
+        crash_hooks();
         Session { size: size as u64, rd: StlReader::new(size as u64), bd: Bounds::default(), welder: None, mesh: None, prep: None, out: MemSink::default(), files_left: None, raw_idx: vec![] }
     }
 

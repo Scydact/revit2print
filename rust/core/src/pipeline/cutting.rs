@@ -81,6 +81,10 @@ pub(super) fn cut_pieces(model: Model, mn: &[[f64; 3]], mx: &[[f64; 3]], grid: &
                     }
                 }
             }
+            if cap && std::env::var_os("R2P_DEBUG_CUTS").is_some() && (nopen > 0 || (v0.abs() > 1e-9 && ((v1 - v0) / v0).abs() > 1e-3)) {
+                eprintln!("cut debug: element {b}: {} triangles, {} vertices, box {:?} - {:?} mm, volume {v0:.1} -> {v1:.1} mm3, {nopen} open piece(s)",
+                    sub.t.len(), sub.v.len(), mn[b].map(|x| (x * 10.0).round() / 10.0), mx[b].map(|x| (x * 10.0).round() / 10.0));
+            }
             (true, st.open_loops, cap.then_some((v0, v1, nopen)), res)
         })
         .collect();

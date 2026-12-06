@@ -36,10 +36,18 @@ pub trait Sink {
     /// Extra meshes for a 3D view only, never output files (plates/plate_NN_labels.stl: the
     /// plate labels where the 3MF puts them). Ignored by default.
     fn view(&mut self, _path: &str, _data: Vec<u8>) {}
+    /// False for clean_full.stl when the sink makes it itself from the parts (it is them,
+    /// one after another): the browser, so that one more copy of the model is not held.
+    fn wants_full(&self) -> bool {
+        true
+    }
 }
 
 /// The error of a cancelled run.
 pub const CANCELLED: &str = "cancelled";
+/// Start of the error for a run that needs the file read again (its cached model was
+/// simplified for a coarser print than this one asks for): a page reloads and runs again.
+pub const NEEDS_RELOAD: &str = "needs reload: ";
 
 fn check(sink: &dyn Sink) -> Result<(), String> {
     if sink.cancelled() { Err(CANCELLED.into()) } else { Ok(()) }
@@ -130,6 +138,19 @@ impl Files {
     /// Writes the files; returns the final report.
     pub fn write(self, sink: &mut dyn Sink, log: &mut dyn FnMut(&str)) -> Result<Value, String> {
         let Files { rep, ps, parts, piece_tris, size, o, b, prn, input_name } = self;
+        match o.debug_crash {
+            1 => (0..64).into_par_iter().for_each(|i| assert!(i != 37, "debug_crash: a deliberate panic on a pool thread")),
+            2 => (0..64).into_par_iter().for_each(|i| {
+                if i == 37 {
+                    // 1 GB blocks until the memory cannot grow (4 GB in a browser)
+                    let mut hold = vec![];
+                    loop {
+                        hold.push(std::hint::black_box(Vec::<u8>::with_capacity(1 << 30)));
+                    }
+                }
+            }),
+            _ => {}
+        }
         output::write_3mf(&ps, &parts, &o, &b, prn, &input_name, sink, log)?;
         check(sink)?;
         output::write_images(&parts, &piece_tris, size, &o, sink, log)?;
@@ -162,6 +183,9 @@ pub fn run_staged(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sink:
         return Err("bed minus margins is too small".into());
     }
     if prep.as_ref().is_some_and(|p| p.units_opt != o.units || p.from_opt != o.from_scale) {
+        if prep.as_ref().is_some_and(|p| p.cell_m > 0.0) {
+            return Err(format!("{NEEDS_RELOAD}the units changed and the model was simplified"));
+        }
         let p = prep.take().unwrap();
         *prep = Some(p.change_units(&o.units, o.from_scale, input_name, log)?);
     }
@@ -199,6 +223,10 @@ pub fn run_staged(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sink:
     }
     let p_from = p.from_scale;
     let b = Bed { bed, origin, bx, by, by_cut, bz };
+    // print resolution: detail under a quarter of the smallest printable feature merged away
+    // (not for Scale only: it gives the model as it is)
+    let cell_m = if o.simplify && !o.scale_only && o.min_feature > 0.0 { o.min_feature / 4.0 * o.scale / 1000.0 } else { 0.0 };
+    p.simplify(cell_m, &mut rep, log)?;
     if o.scale_only {
         check(sink)?;
         return Ok((scale_only::scale_only(p, o, &b, p_from, rep, sink, log)?, None));

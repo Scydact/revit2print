@@ -13,12 +13,23 @@ pub(super) fn clean(p: &mut Prepared, o: &Opts, rep: &mut Map<String, Value>, lo
     let nc = p.starts.len() - 1;
     let n0 = p.mesh.f.len();
     let mut keep = vec![true; nc];
+    // too thin to print: dropped below whatever else keeps them, so not scored for the
+    // exterior (they still hide what is behind them, as glass does)
+    let thin: Vec<bool> = match &p.thickness {
+        // measured before the simplification
+        Some(t) => t.iter().map(|&t| t * 1000.0 / o.scale < o.min_feature).collect(),
+        None => thin_elements(&p.mesh, &p.starts, o.scale, o.min_feature),
+    };
+    let drop_thin = o.min_feature > 0.0;
     if !o.keep_interior {
-        let sc = p.scores(log);
+        let need: Vec<bool> = thin.iter().map(|&t| !(drop_thin && t)).collect();
+        let n_need = need.iter().filter(|&&n| n).count();
+        let sc = p.scores(&need, log);
         for e in 0..nc {
+            // (NaN, unscored, is not kept)
             keep[e] = sc[e] >= o.threshold;
         }
-        log(&format!("exterior: {} / {nc} elements visible from outside", keep.iter().filter(|&&k| k).count()));
+        log(&format!("exterior: {} / {n_need} elements visible from outside ({} too thin to print, not scored)", keep.iter().filter(|&&k| k).count(), nc - n_need));
     }
     // after the exterior analysis (its own progress step)
     crate::progress::start(crate::progress::CLEAN, 3);
@@ -76,10 +87,9 @@ pub(super) fn clean(p: &mut Prepared, o: &Opts, rep: &mut Map<String, Value>, lo
         None
     };
     crate::progress::add(1);
-    let thin = thin_elements(m, starts, o.scale, o.min_feature);
     crate::progress::add(1);
     let mut thin_dropped = 0;
-    if o.min_feature > 0.0 {
+    if drop_thin {
         for e in 0..nc {
             if keep[e] && thin[e] {
                 thin_dropped += 1;

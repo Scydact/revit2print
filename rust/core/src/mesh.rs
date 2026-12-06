@@ -470,10 +470,17 @@ pub fn find_stairs(m: &Mesh, starts: &[u32]) -> Vec<u32> {
 
 /// Elements whose smallest bbox side is under `min_feature` mm at 1:scale.
 pub fn thin_elements(m: &Mesh, starts: &[u32], scale: f64, min_feature: f64) -> Vec<bool> {
+    element_thickness(m, starts).iter().map(|&t| t * 1000.0 / scale < min_feature).collect()
+}
+
+/// Each element's thinnest dimension (model units): its height, or its plan thickness from
+/// its own minimum-area rectangle, so a pane or railing counts as thin at any angle in plan
+/// (Z is never tilted).
+pub fn element_thickness(m: &Mesh, starts: &[u32]) -> Vec<f64> {
+    use rayon::prelude::*;
     (0..starts.len() - 1)
+        .into_par_iter()
         .map(|e| {
-            // height, and plan thickness from the element's own minimum-area rectangle, so a
-            // pane or railing counts as thin at any angle in plan (Z is never tilted)
             let (mut zlo, mut zhi) = (f32::INFINITY, f32::NEG_INFINITY);
             let mut xy: Vec<[f64; 2]> = vec![];
             for t in &m.f[starts[e] as usize..starts[e + 1] as usize] {
@@ -485,10 +492,113 @@ pub fn thin_elements(m: &Mesh, starts: &[u32], scale: f64, min_feature: f64) -> 
                 }
             }
             let r = crate::orient::min_area_rect(&xy);
-            let t = r.size[0].min(r.size[1]).min((zhi - zlo) as f64);
-            t * 1000.0 / scale < min_feature
+            r.size[0].min(r.size[1]).min((zhi - zlo) as f64)
         })
         .collect()
+}
+
+/// Print-resolution simplification, element by element: an element's vertices are merged
+/// on a grid of `cell` (vertex clustering, each cluster at the mean of its vertices), the
+/// triangles that collapse are dropped, and coincident triangles facing opposite ways cancel
+/// (a part thinner than a cell folds onto itself), so a closed element stays closed. Each
+/// element has its own clusters: elements never fuse. An element smaller than a cell
+/// collapses whole and is left out. Returns the mesh, its element starts and, per element,
+/// the index it had.
+pub fn simplify_elements(m: &Mesh, starts: &[u32], cell: f32) -> (Mesh, Vec<u32>, Vec<u32>) {
+    use rayon::prelude::*;
+    let inv = 1.0 / cell as f64;
+    let parts: Vec<(Vec<V3>, Vec<[u32; 3]>)> = (0..starts.len() - 1)
+        .into_par_iter()
+        .with_min_len(16)
+        .map(|e| {
+            let faces = &m.f[starts[e] as usize..starts[e + 1] as usize];
+            // cells counted from the element's own corner, 21 bits an axis in one key
+            let mut lo = [f64::INFINITY; 3];
+            for t in faces {
+                for &v in t {
+                    for k in 0..3 {
+                        lo[k] = lo[k].min(m.p[v as usize][k] as f64);
+                    }
+                }
+            }
+            let mut cluster: FxMap<u64, u32> = FxMap::default();
+            let mut of_vertex: FxMap<u64, u32> = FxMap::default();
+            let mut sum: Vec<[f64; 4]> = vec![];
+            let mut tris: Vec<[u32; 3]> = Vec::with_capacity(faces.len() / 2);
+            for t in faces {
+                let q = t.map(|v| {
+                    *of_vertex.entry(v as u64).or_insert_with(|| {
+                        let p = m.p[v as usize];
+                        let c: [u64; 3] = std::array::from_fn(|k| (((p[k] as f64 - lo[k]) * inv) as u64).min((1 << 21) - 1));
+                        let key = c[0] | c[1] << 21 | c[2] << 42;
+                        let n = sum.len() as u32;
+                        let c = *cluster.entry(key).or_insert(n);
+                        if c == n {
+                            sum.push([0.0; 4]);
+                        }
+                        let s = &mut sum[c as usize];
+                        for k in 0..3 {
+                            s[k] += p[k] as f64;
+                        }
+                        s[3] += 1.0;
+                        c
+                    })
+                });
+                if q[0] != q[1] && q[1] != q[2] && q[0] != q[2] {
+                    tris.push(q);
+                }
+            }
+            // the same three clusters: +1 one way round, -1 the other; what is left over stays
+            // (as many copies as are left, so every edge stays walked both ways equally)
+            let canon = |q: [u32; 3]| {
+                let r = if q[0] < q[1] && q[0] < q[2] { q } else if q[1] < q[2] { [q[1], q[2], q[0]] } else { [q[2], q[0], q[1]] };
+                if r[1] < r[2] { ([r[0], r[1], r[2]], 1) } else { ([r[0], r[2], r[1]], -1) }
+            };
+            let mut net: HashMap<[u32; 3], i32> = HashMap::with_capacity(tris.len());
+            for &q in &tris {
+                let (k, s) = canon(q);
+                *net.entry(k).or_insert(0) += s;
+            }
+            let mut f = Vec::with_capacity(net.len());
+            for &q in &tris {
+                let (k, s) = canon(q);
+                if let Some(n) = net.get_mut(&k) {
+                    if *n != 0 && n.signum() == s {
+                        f.push(q);
+                        *n -= s;
+                    }
+                }
+            }
+            // the clusters used, renumbered
+            let mut used = vec![u32::MAX; sum.len()];
+            let mut p: Vec<V3> = vec![];
+            for t in f.iter_mut() {
+                for v in t.iter_mut() {
+                    if used[*v as usize] == u32::MAX {
+                        let s = sum[*v as usize];
+                        p.push([(s[0] / s[3]) as f32, (s[1] / s[3]) as f32, (s[2] / s[3]) as f32]);
+                        used[*v as usize] = (p.len() - 1) as u32;
+                    }
+                    *v = used[*v as usize];
+                }
+            }
+            (p, f)
+        })
+        .collect();
+    let (nv, nf) = parts.iter().fold((0, 0), |(a, b), (p, f)| (a + p.len(), b + f.len()));
+    let mut out = Mesh { p: Vec::with_capacity(nv), f: Vec::with_capacity(nf) };
+    let (mut st, mut was) = (vec![0u32], vec![]);
+    for (e, (p, f)) in parts.into_iter().enumerate() {
+        if f.is_empty() {
+            continue;
+        }
+        let o = out.p.len() as u32;
+        out.p.extend(p);
+        out.f.extend(f.iter().map(|t| t.map(|v| v + o)));
+        st.push(out.f.len() as u32);
+        was.push(e as u32);
+    }
+    (out, st, was)
 }
 
 /// Triangles the 3D view is sent at most (larger meshes go through `display_mesh`): millions
@@ -555,6 +665,76 @@ pub fn display_mesh(m: &Mesh, max_tris: usize) -> (Vec<f32>, Vec<u32>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A box from `lo` to `hi`, each face split into `n` x `n` quads (finely tessellated, as
+    /// Revit exports curved or detailed parts), appended to `m`; returns its face range.
+    fn fine_box(m: &mut Mesh, lo: V3, hi: V3, n: usize) -> std::ops::Range<u32> {
+        let f0 = m.f.len() as u32;
+        let mut id: HashMap<[i64; 3], u32> = HashMap::new();
+        let mut at = |p: V3, m: &mut Mesh| *id.entry(p.map(|x| (x * 1e6) as i64)).or_insert_with(|| {
+            m.p.push(p);
+            (m.p.len() - 1) as u32
+        });
+        // each face: axis k fixed at lo or hi, the other two swept, wound outward
+        for k in 0..3 {
+            let (a, b) = ((k + 1) % 3, (k + 2) % 3);
+            for side in [0, 1] {
+                for i in 0..n {
+                    for j in 0..n {
+                        let q = |di: usize, dj: usize| {
+                            let mut p = [0f32; 3];
+                            p[k] = if side == 0 { lo[k] } else { hi[k] };
+                            p[a] = lo[a] + (hi[a] - lo[a]) * (i + di) as f32 / n as f32;
+                            p[b] = lo[b] + (hi[b] - lo[b]) * (j + dj) as f32 / n as f32;
+                            p
+                        };
+                        let c = [q(0, 0), q(1, 0), q(1, 1), q(0, 1)].map(|p| at(p, m));
+                        let (t1, t2) = ([c[0], c[1], c[2]], [c[0], c[2], c[3]]);
+                        if side == 1 {
+                            m.f.extend([t1, t2]);
+                        } else {
+                            m.f.extend([[t1[0], t1[2], t1[1]], [t2[0], t2[2], t2[1]]]);
+                        }
+                    }
+                }
+            }
+        }
+        f0..m.f.len() as u32
+    }
+
+    fn closed(f: &[[u32; 3]]) -> bool {
+        let mut c: HashMap<(u32, u32), i32> = HashMap::new();
+        for t in f {
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                *c.entry((a.min(b), a.max(b))).or_insert(0) += if a < b { 1 } else { -1 };
+            }
+        }
+        c.values().all(|&n| n == 0)
+    }
+
+    #[test]
+    fn simplify_keeps_elements_closed_and_apart() {
+        let mut m = Mesh { p: vec![], f: vec![] };
+        // two finely tessellated 1 m boxes 2 cm apart, and a 5 mm one
+        let a = fine_box(&mut m, [0.0; 3], [1.0; 3], 20);
+        let b = fine_box(&mut m, [1.02, 0.0, 0.0], [2.02, 1.0, 1.0], 20);
+        let c = fine_box(&mut m, [3.0; 3], [3.005; 3], 4);
+        let starts = vec![a.start, b.start, c.start, c.end];
+        let (s, st, was) = simplify_elements(&m, &starts, 0.1);
+        // the tiny one is gone; the two boxes stay two closed elements, far coarser
+        assert_eq!(was, vec![0, 1]);
+        assert_eq!(st.len(), 3);
+        // (20 x 20 quads a face on a 0.1 m grid: 10 x 10 left)
+        assert!(s.f.len() * 4 <= m.f.len(), "{} -> {}", m.f.len(), s.f.len());
+        for e in 0..2 {
+            let f = &s.f[st[e] as usize..st[e + 1] as usize];
+            assert!(closed(f));
+            // no vertex shared between the two (they were 2 cm apart, a fifth of a cell)
+            let vs: std::collections::HashSet<u32> = f.iter().flatten().copied().collect();
+            let other = &s.f[st[1 - e] as usize..st[2 - e] as usize];
+            assert!(other.iter().flatten().all(|v| !vs.contains(v)));
+        }
+    }
 
     /// A unit box at x offset `x0`: 8 vertices from `base`, 12 triangles as 6 quads (a, b).
     fn box_quads(p: &mut Vec<V3>, x0: f32) -> Vec<([u32; 3], [u32; 3])> {

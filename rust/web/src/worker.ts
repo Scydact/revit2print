@@ -18,6 +18,7 @@ type Wasm = {
   default: (o?: unknown) => Promise<{ memory: WebAssembly.Memory }>;
   initThreadPool?: (n: number) => Promise<void>;
   threads: () => number;
+  crash_address: () => number;
   Session: new (size: number) => Session;
 };
 type Session = {
@@ -103,7 +104,8 @@ scope.onmessage = async (ev: MessageEvent) => {
       const probe = new mod!.Session(0);
       const addr = probe.progress_address();
       probe.free();
-      post({ ready: { mode, progress: shared ? { buf: memory!.buffer, addr } : null } });
+      // and the crash record: a pool thread that dies leaves this worker waiting for it
+      post({ ready: { mode, progress: shared ? { buf: memory!.buffer, addr, crash: mod!.crash_address() } : null } });
     }
     if (p.cmd === "load") {
       if (session) { session.free(); session = null; }
@@ -211,7 +213,10 @@ scope.onmessage = async (ev: MessageEvent) => {
     const tr: Transferable[] = [];
     // every output file (the page packs ZIPs of any group of them)
     for (const [k] of JSON.parse(s.files()) as [string, number][]) kept.set(k, s.take_file(k));
-    done.files = [...[...sent].filter(([k]) => !kept.has(k)), ...[...kept].map(([k, b]) => [k, b.length] as [string, number])].sort((a, b) => a[0] < b[0] ? -1 : 1);
+    // clean_full.stl is the parts one after another: listed here, joined by the page when saved
+    const parts = [...sent].filter(([k]) => k.startsWith("parts/"));
+    const full: [string, number][] = parts.length ? [["clean_full.stl", 84 + parts.reduce((a, [, n]) => a + n - 84, 0)]] : [];
+    done.files = [...[...sent].filter(([k]) => !kept.has(k)), ...[...kept].map(([k, b]) => [k, b.length] as [string, number]), ...full].sort((a, b) => a[0] < b[0] ? -1 : 1);
     const data: Record<string, Uint8Array> = {};
     for (const [k, b] of kept) { data[k] = b; tr.push(b.buffer); }
     // the part and plate STLs already went with the stage (r.meshes)

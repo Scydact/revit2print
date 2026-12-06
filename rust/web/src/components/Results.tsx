@@ -4,6 +4,22 @@ import { checkResult, runResult, previewUrl, logLines, error, info, estimate, wr
 import { opts, samePlan, sameOutput, form } from "../settings";
 import type { Report } from "../types";
 import { Empty, StepButton } from "./Empty";
+import { RELEASES } from "./About";
+import { isNative } from "../native";
+
+/// Over this many triangles the page suggests the desktop app (a browser page has 4 GB at
+/// most; Tested: a 30M-triangle export reached 3 GB of it and 7.6 GB for the whole tab)
+const BIG_TRIS = 5_000_000;
+
+function BigModel() {
+  const i = info.value;
+  if (isNative || !i || i.triangles <= BIG_TRIS) return null;
+  return (
+    <p class="banner warn">Big model ({(i.triangles / 1e6).toFixed(1)} million triangles): in a browser it may run out of memory
+      (a page gets 4 GB at most, however much the PC has) and runs slower. The <a href={RELEASES} target="_blank" rel="noopener">desktop
+      app</a> has no such limit. Here, keep <i>Simplify to print resolution</i> on (Clean tab).</p>
+  );
+}
 
 const planText = (p: Report["plan_rotation"]) => !p ? "" : p.source === "auto"
   ? `${p.deg ? `turned ${p.deg} deg` : "not turned"} (main walls at ${p.detected_deg} deg, ${p.method}${p.method === "walls" ? `, ${Math.round((p.confidence || 0) * 100)}% agree` : ""})`
@@ -16,6 +32,7 @@ export function Summary() {
     return (
       <div>
         {err && <p class="hint err">{err}</p>}
+        <BigModel />
         {i ? (
           <table><tbody>
             <tr><th>Model as loaded</th><td>{i.triangles.toLocaleString()} triangles, {i.elements} elements, {i.stairs} stairs</td></tr>
@@ -52,12 +69,14 @@ export function Summary() {
   return (
     <div>
       {err && <p class="hint err">{err}</p>}
+      <BigModel />
       {stale && <p class="banner warn">Settings changed since this {dry ? "clean" : "split"}: clean or split again to update it.</p>}
       <table><tbody>
         <tr><th>Model at {cur}</th><td>{(rep.model_size_mm || []).join(" x ")} mm{rep.rotated_90 ? " (rotated 90 deg)" : ""}</td></tr>
         <tr><th>Units</th><td>{rep.units ? `${rep.units.unit}: ${rep.units.reason}` : ""}</td></tr>
         <tr><th>Plan rotation</th><td>{planText(rep.plan_rotation)}</td></tr>
         <tr><th>Bed</th><td>{rep.printer ? rep.printer + ", usable " : "generic "}{(rep.bed_mm || []).join(" x ")} mm</td></tr>
+        {rep.simplify && <tr><th>Print resolution</th><td>{rep.simplify.triangles_in ? `${rep.simplify.triangles_in.toLocaleString()} -> ` : ""}{rep.simplify.triangles.toLocaleString()} triangles, detail under {rep.simplify.cell_mm} mm (real) merged{rep.simplify.elements_left_out ? `; ${rep.simplify.elements_left_out} elements smaller than that left out` : ""}</td></tr>}
         <tr><th>Elements kept</th><td>{rep.clean.elements_out} of {rep.clean.elements_in} ({rep.clean.stairs_kept} stairs, {rep.clean.thin_dropped} too thin)</td></tr>
         <tr><th>Pieces</th><td><b>{dry ? rep.pieces : `${rep.parts!.length} on ${rep.plates} plate(s)`}</b>
           {rep.packing && rep.packing.used !== "boxes" ? ` (packed by ${rep.packing.used}; by boxes: ${rep.packing.by_boxes} plates)` : ""}
