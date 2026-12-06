@@ -106,7 +106,14 @@ let current: { kind: "load" | "check" | "run"; onMsg: (d: any) => void; finish: 
 function getWorker() {
   if (worker) return worker;
   worker = isNative ? new NativeWorker() : new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
-  worker.onerror = (e: ErrorEvent) => { e.preventDefault(); current?.finish(`worker crashed: ${e.message || "out of memory?"}`); };
+  // a crash with no message, or a WASM trap, is almost always the page's memory running out
+  const OOM = "the browser ran out of memory: a page gets 4 GB at most, however much the PC has. "
+    + "For a model this big use the desktop app, or turn off Remove interior geometry, or split at a bigger scale number";
+  worker.onerror = (e: ErrorEvent) => {
+    e.preventDefault();
+    const m = e.message || "";
+    current?.finish(!m || /unreachable|memory|allocation/i.test(m) ? `${OOM}${m ? ` (${m})` : ""}` : `worker crashed: ${m}`);
+  };
   worker.onmessageerror = () => current?.finish("worker sent an unreadable message");
   worker.onmessage = (e: { data: any }) => {
     const d = e.data;

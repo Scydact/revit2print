@@ -964,6 +964,22 @@ Design (core/src/plates.rs), option --optimise-plates (off by default):
 - Desktop app: sends the whole options object to Opts::from_json, so floor_shape works there
   with no desktop change.
 
+## Browser memory on 30M-triangle models (2026-12-05)
+- User report: a 1.5 GB STL (30M triangles) crashed the page ("worker crashed: out of memory?")
+  in Chrome and, in Edge, while writing the 3MF files (threemf::mesh_xml in the stack). A
+  page's WASM memory is 4 GB at most whatever the PC has (wasm32; build_wasm.sh max-memory).
+- Stand-in: _archive/big/tiled30m.stl (reference model tiled to 30,045,993 triangles, made by
+  _archive/debug_tools/tile_stl.py). Peaks, WASM in Chrome (Tested): Remove interior 4025 MB
+  -> 2947; 1:100 split by floor (10.8M triangles kept, 34 plates) 3368 -> 2899.
+- BVH: leaves of up to 16 triangles (was 4): a third of the nodes, the boxes freed before the
+  triangles are copied; native peak 3.4 -> 2.4 GB, no slower, the same exterior (any-hit is
+  exact). 3MF: each model file streamed through zip::Deflater (miniz core API), lines
+  formatted in parallel windows: no object's XML is held whole (native: 3MF adds nothing to
+  the peak now). WASM: the session hands each output file to the worker as it is made
+  (run and write_files take on_file(path, data)), so STLs and 3MFs live outside WASM memory.
+- A crash with no message or a WASM trap now says the page ran out of its 4 GB and points to
+  the desktop app (native: no such limit).
+
 ## Queue (user requests, 2026-12-03)
 1. Plate optimisation: done (see "Plate optimisation" above). Possible next steps: score poses
    by support volume (area x height) instead of area; check against a slicer; part strength

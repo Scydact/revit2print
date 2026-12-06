@@ -13,7 +13,7 @@
 //!   printer (printers.rs), never for a generic bed.
 
 use crate::printers::Printer;
-use crate::zip::ZipWriter;
+use crate::zip::{Deflater, ZipWriter};
 use std::collections::HashMap;
 use std::fmt::Write;
 
@@ -60,28 +60,35 @@ fn local_mesh(o: &Obj) -> (Vec<[f32; 3]>, Vec<[u32; 3]>) {
     (v, t)
 }
 
-fn mesh_xml(out: &mut String, v: &[[f32; 3]], t: &[[u32; 3]], indent: &str) {
-    // the lines formatted in parallel chunks (a piece can have millions of triangles)
+fn mesh_xml(out: &mut Deflater, v: &[[f32; 3]], t: &[[u32; 3]], indent: &str) {
+    // the lines formatted in parallel chunks (a piece can have millions of triangles), a
+    // window of chunks at a time into the compressor: the XML is never held whole
     use rayon::prelude::*;
-    let _ = writeln!(out, "{indent}<mesh>\n{indent} <vertices>");
-    let vs: Vec<String> = v.par_chunks(20_000).map(|c| {
-        let mut s = String::with_capacity(c.len() * 48);
-        for p in c {
-            let _ = writeln!(s, "{indent}  <vertex x=\"{}\" y=\"{}\" z=\"{}\"/>", p[0], p[1], p[2]);
-        }
-        s
-    }).collect();
-    vs.iter().for_each(|s| out.push_str(s));
-    let _ = writeln!(out, "{indent} </vertices>\n{indent} <triangles>");
-    let ts: Vec<String> = t.par_chunks(20_000).map(|c| {
-        let mut s = String::with_capacity(c.len() * 44);
-        for f in c {
-            let _ = writeln!(s, "{indent}  <triangle v1=\"{}\" v2=\"{}\" v3=\"{}\"/>", f[0], f[1], f[2]);
-        }
-        s
-    }).collect();
-    ts.iter().for_each(|s| out.push_str(s));
-    let _ = writeln!(out, "{indent} </triangles>\n{indent}</mesh>");
+    const CHUNK: usize = 20_000;
+    let window = CHUNK * 4 * rayon::current_num_threads().max(1);
+    out.write_str(&format!("{indent}<mesh>\n{indent} <vertices>\n"));
+    for w in v.chunks(window) {
+        let vs: Vec<String> = w.par_chunks(CHUNK).map(|c| {
+            let mut s = String::with_capacity(c.len() * 48);
+            for p in c {
+                let _ = writeln!(s, "{indent}  <vertex x=\"{}\" y=\"{}\" z=\"{}\"/>", p[0], p[1], p[2]);
+            }
+            s
+        }).collect();
+        vs.iter().for_each(|s| out.write_str(s));
+    }
+    out.write_str(&format!("{indent} </vertices>\n{indent} <triangles>\n"));
+    for w in t.chunks(window) {
+        let ts: Vec<String> = w.par_chunks(CHUNK).map(|c| {
+            let mut s = String::with_capacity(c.len() * 44);
+            for f in c {
+                let _ = writeln!(s, "{indent}  <triangle v1=\"{}\" v2=\"{}\" v3=\"{}\"/>", f[0], f[1], f[2]);
+            }
+            s
+        }).collect();
+        ts.iter().for_each(|s| out.write_str(s));
+    }
+    out.write_str(&format!("{indent} </triangles>\n{indent}</mesh>\n"));
 }
 
 /// Per-object settings as model_settings.config metadata lines.
@@ -113,32 +120,26 @@ const LEVEL: u8 = 1;
 
 /// One plate as a plain 3MF (core spec only).
 pub fn plate_3mf(objs: &[Obj], title: &str) -> Vec<u8> {
-    let mut m = String::new();
-    m.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<model unit=\"millimeter\" xml:lang=\"en-US\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\">\n");
-    let _ = writeln!(m, " <metadata name=\"Title\">{}</metadata>\n <metadata name=\"Application\">revit2print</metadata>\n <resources>", esc(title));
-    // each object's XML in parallel (the slow part with millions of triangles), then in order
-    use rayon::prelude::*;
-    let parts: Vec<String> = objs.par_iter().enumerate().map(|(i, o)| {
-        let (v, t) = local_mesh(o);
-        let mut x = String::new();
-        let _ = writeln!(x, "  <object id=\"{}\" name=\"{}\" type=\"model\">", i + 1, esc(&o.name));
-        mesh_xml(&mut x, &v, &t, "   ");
-        x.push_str("  </object>\n");
-        crate::progress::add(o.tris.len());
-        x
-    }).collect();
-    for x in parts {
-        m.push_str(&x);
-    }
-    m.push_str(" </resources>\n <build>\n");
+    let mut m = Deflater::new("3D/3dmodel.model", LEVEL);
+    m.write_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<model unit=\"millimeter\" xml:lang=\"en-US\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\">\n");
+    m.write_str(&format!(" <metadata name=\"Title\">{}</metadata>\n <metadata name=\"Application\">revit2print</metadata>\n <resources>\n", esc(title)));
+    // object by object into the compressor (each object's lines are formatted in parallel)
     for (i, o) in objs.iter().enumerate() {
-        let _ = writeln!(m, "  <item objectid=\"{}\" transform=\"1 0 0 0 1 0 0 0 1 {} {} 0\"/>", i + 1, o.x as f32, o.y as f32);
+        let (v, t) = local_mesh(o);
+        m.write_str(&format!("  <object id=\"{}\" name=\"{}\" type=\"model\">\n", i + 1, esc(&o.name)));
+        mesh_xml(&mut m, &v, &t, "   ");
+        m.write_str("  </object>\n");
+        crate::progress::add(o.tris.len());
     }
-    m.push_str(" </build>\n</model>\n");
+    m.write_str(" </resources>\n <build>\n");
+    for (i, o) in objs.iter().enumerate() {
+        m.write_str(&format!("  <item objectid=\"{}\" transform=\"1 0 0 0 1 0 0 0 1 {} {} 0\"/>\n", i + 1, o.x as f32, o.y as f32));
+    }
+    m.write_str(" </build>\n</model>\n");
     let mut z = ZipWriter::default();
     z.add("[Content_Types].xml", CONTENT_TYPES.as_bytes());
     z.add("_rels/.rels", ROOT_RELS.as_bytes());
-    z.add_deflated("3D/3dmodel.model", m.as_bytes(), LEVEL);
+    z.add_packed(m.finish());
     z.finish()
 }
 
@@ -217,11 +218,12 @@ pub fn project_3mf(objs: &[Obj], n_plates: usize, first: usize, printer: &Printe
     let packed: Vec<crate::zip::Packed> = objs.par_iter().enumerate().map(|(i, o)| {
         let (k, mesh_id) = (i + 1, 2 * i + 1);
         let (v, t) = local_mesh(o);
-        let mut om = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<model unit=\"millimeter\" xml:lang=\"en-US\" {ns}>\n <metadata name=\"BambuStudio:3mfVersion\">1</metadata>\n <resources>\n");
-        let _ = writeln!(om, "  <object id=\"{mesh_id}\" p:UUID=\"{}\" type=\"model\">", uuid(0x81, k));
+        let mut om = Deflater::new(&format!("3D/Objects/object_{k}.model"), LEVEL);
+        om.write_str(&format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<model unit=\"millimeter\" xml:lang=\"en-US\" {ns}>\n <metadata name=\"BambuStudio:3mfVersion\">1</metadata>\n <resources>\n"));
+        om.write_str(&format!("  <object id=\"{mesh_id}\" p:UUID=\"{}\" type=\"model\">\n", uuid(0x81, k)));
         mesh_xml(&mut om, &v, &t, "   ");
-        om.push_str("  </object>\n </resources>\n <build/>\n</model>\n");
-        let p = crate::zip::pack(&format!("3D/Objects/object_{k}.model"), om.as_bytes(), LEVEL);
+        om.write_str("  </object>\n </resources>\n <build/>\n</model>\n");
+        let p = om.finish();
         crate::progress::add(o.tris.len());
         p
     }).collect();

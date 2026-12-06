@@ -1,27 +1,36 @@
 //! Minimal ZIP writer (stored or deflated entries) for 3MF files and in-browser output.
 
-fn crc_table() -> [u32; 256] {
+const CRC_TABLE: [u32; 256] = {
     let mut t = [0u32; 256];
-    for (n, e) in t.iter_mut().enumerate() {
+    let mut n = 0;
+    while n < 256 {
         let mut c = n as u32;
-        for _ in 0..8 {
+        let mut k = 0;
+        while k < 8 {
             c = if c & 1 != 0 { 0xEDB88320 ^ (c >> 1) } else { c >> 1 };
+            k += 1;
         }
-        *e = c;
+        t[n] = c;
+        n += 1;
     }
     t
+};
+
+/// CRC-32 of `data` following data with CRC `crc` (0 to start).
+pub fn crc32_update(crc: u32, data: &[u8]) -> u32 {
+    let mut c = !crc;
+    for &b in data {
+        c = CRC_TABLE[((c ^ b as u32) & 0xFF) as usize] ^ (c >> 8);
+    }
+    !c
 }
 
 pub fn crc32(data: &[u8]) -> u32 {
-    let t = crc_table();
-    let mut c = 0xFFFF_FFFFu32;
-    for &b in data {
-        c = t[((c ^ b as u32) & 0xFF) as usize] ^ (c >> 8);
-    }
-    c ^ 0xFFFF_FFFF
+    crc32_update(0, data)
 }
 
-/// An entry with its checksum and compressed body worked out (the slow part), ready to add.
+/// An entry with its checksum and compressed body worked out (the slow part, on any thread),
+/// ready to add in order.
 pub struct Packed {
     name: String,
     crc: u32,
@@ -30,12 +39,62 @@ pub struct Packed {
     deflated: bool,
 }
 
-/// Packs `data` as `name`, deflated at `level` when that is smaller (thread-safe, so entries
-/// can be packed in parallel and added in order).
-pub fn pack(name: &str, data: &[u8], level: u8) -> Packed {
-    let c = miniz_oxide::deflate::compress_to_vec(data, level);
-    let deflated = c.len() < data.len();
-    Packed { name: name.to_string(), crc: crc32(data), raw_len: data.len(), body: if deflated { c } else { data.to_vec() }, deflated }
+/// A deflated entry written piece by piece, so its uncompressed data (a 3MF model of millions
+/// of triangles) is never held whole: only the compressed body grows.
+pub struct Deflater {
+    name: String,
+    c: Box<miniz_oxide::deflate::core::CompressorOxide>,
+    pending: Vec<u8>,
+    body: Vec<u8>,
+    crc: u32,
+    raw_len: usize,
+}
+
+impl Deflater {
+    const BATCH: usize = 1 << 20;
+
+    pub fn new(name: &str, level: u8) -> Deflater {
+        use miniz_oxide::deflate::core::{create_comp_flags_from_zip_params, CompressorOxide};
+        let flags = create_comp_flags_from_zip_params(level.into(), 0, 0);
+        Deflater { name: name.to_string(), c: Box::new(CompressorOxide::new(flags)), pending: Vec::with_capacity(Self::BATCH + (64 << 10)), body: vec![], crc: 0, raw_len: 0 }
+    }
+
+    pub fn write(&mut self, data: &[u8]) {
+        self.crc = crc32_update(self.crc, data);
+        self.raw_len += data.len();
+        self.pending.extend_from_slice(data);
+        if self.pending.len() >= Self::BATCH {
+            self.run(miniz_oxide::deflate::core::TDEFLFlush::None);
+        }
+    }
+
+    pub fn write_str(&mut self, s: &str) {
+        self.write(s.as_bytes());
+    }
+
+    fn run(&mut self, flush: miniz_oxide::deflate::core::TDEFLFlush) {
+        use miniz_oxide::deflate::core::{compress, TDEFLFlush, TDEFLStatus};
+        let mut input = &self.pending[..];
+        let mut out = [0u8; 64 << 10];
+        loop {
+            let (status, used, wrote) = compress(&mut self.c, input, &mut out, flush);
+            self.body.extend_from_slice(&out[..wrote]);
+            input = &input[used..];
+            match status {
+                TDEFLStatus::Done => break,
+                TDEFLStatus::Okay if input.is_empty() && wrote < out.len() && flush != TDEFLFlush::Finish => break,
+                TDEFLStatus::Okay => {}
+                _ => panic!("deflate failed"),
+            }
+        }
+        self.pending.clear();
+    }
+
+    /// The entry, ready for `ZipWriter::add_packed`.
+    pub fn finish(mut self) -> Packed {
+        self.run(miniz_oxide::deflate::core::TDEFLFlush::Finish);
+        Packed { name: self.name, crc: self.crc, raw_len: self.raw_len, body: self.body, deflated: true }
+    }
 }
 
 #[derive(Default)]
@@ -242,6 +301,30 @@ mod tests {
         assert_eq!(r.read("3d/3DMODEL.model").unwrap().unwrap(), xml.as_bytes());
         assert!(r.read("missing").unwrap().is_none());
         assert!(super::ZipReader::new(b"solid x").is_err());
+    }
+
+    #[test]
+    fn streamed_entry_reads_back() {
+        // pieces of many sizes, past the compressor's batch several times
+        let mut all = Vec::new();
+        let mut d = super::Deflater::new("3D/3dmodel.model", 1);
+        for i in 0..100_000u32 {
+            let s = format!("  <vertex x=\"{}\" y=\"{}\" z=\"{}\"/>\n{}", i, i % 97, i as f32 / 7.0, "x".repeat((i % 13) as usize));
+            d.write_str(&s);
+            all.extend_from_slice(s.as_bytes());
+        }
+        let p = d.finish();
+        assert!(all.len() > 3 << 20);
+        assert_eq!((p.crc, p.raw_len), (super::crc32(&all), all.len()));
+        assert!(p.body.len() < all.len() / 3);
+        let mut z = super::ZipWriter::default();
+        z.add_packed(p);
+        let bytes = z.finish();
+        assert_eq!(super::ZipReader::new(&bytes).unwrap().read("3D/3dmodel.model").unwrap().unwrap(), all);
+        // and an empty one
+        let mut z = super::ZipWriter::default();
+        z.add_packed(super::Deflater::new("e", 1).finish());
+        assert_eq!(super::ZipReader::new(&z.finish()).unwrap().read("e").unwrap().unwrap(), b"");
     }
 }
 

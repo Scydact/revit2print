@@ -30,14 +30,14 @@ type Session = {
   raw_positions(max: number): Float32Array;
   raw_indices(): Uint32Array;
   progress_address(): number;
-  run(name: string, opts: string, log: (s: string) => void, cancel: (() => boolean) | undefined, wantModel: boolean): string;
-  write_files(log: (s: string) => void, onFile: (p: string, b: number) => void, cancel: (() => boolean) | undefined): string;
+  run(name: string, opts: string, log: (s: string) => void, cancel: (() => boolean) | undefined, wantModel: boolean, onFile?: (p: string, data: Uint8Array) => void): string;
+  write_files(log: (s: string) => void, onFile: (p: string, data: Uint8Array) => void, cancel: (() => boolean) | undefined): string;
   model_positions(): Float32Array;
   model_indices(): Uint32Array;
   loaded(): boolean;
   clear_outputs(): void;
-  zip(root: string): Uint8Array;
   file(p: string): Uint8Array;
+  take_file(p: string): Uint8Array;
   files(): string;
   views(): string;
   view(p: string): Uint8Array;
@@ -162,21 +162,26 @@ scope.onmessage = async (ev: MessageEvent) => {
     const { dry_run, exploded, labels, threemf, optimise_plates, lay_down, plate_labels, overhang_deg, slivers, max_pieces, ...geo } = p.opts;
     const mkey = JSON.stringify(geo);
     const wantModel = mkey !== modelKey;
-    const rep = JSON.parse(s.run(p.name, JSON.stringify(p.opts), say, cancel, wantModel));
+    // the output files, kept here rather than in WASM memory (4 GB at most), in the order made
+    const kept = new Map<string, Uint8Array>();
+    const keep = (path: string, data: Uint8Array) => { kept.delete(path); kept.set(path, data); };
+    const rep = JSON.parse(s.run(p.name, JSON.stringify(p.opts), say, cancel, wantModel, keep));
     const out: Record<string, unknown> = { report: rep, total: (performance.now() - t0) / 1000, mode, memMB: memMB() };
     const transfer: Transferable[] = [];
     if (wantModel) {
       const pos = s.model_positions(), idx = s.model_indices();
       if (pos.length) { out.model = { pos, idx }; transfer.push(pos.buffer, idx.buffer); modelKey = mkey; }
     }
-    const pv = s.file("preview.png");
-    if (pv.length) { out["preview.png"] = pv; transfer.push(pv.buffer); }
+    const pv = kept.get("preview.png")?.slice();
+    if (pv?.length) { out["preview.png"] = pv; transfer.push(pv.buffer); }
     if (p.opts.dry_run && !p.opts.scale_only) { post({ done: out }, transfer); return; }
     if (p.opts.scale_only) {
       // scale only: scaled.stl, preview.png and report.json, all at once
-      const list = JSON.parse(s.files()) as [string, number][];
+      for (const [k] of JSON.parse(s.files()) as [string, number][]) keep(k, s.take_file(k));
+      const list = [...kept].map(([k, b]) => [k, b.length]);
       const data: Record<string, Uint8Array> = {};
-      for (const [k] of list) { const b = s.file(k); data[k] = b; transfer.push(b.buffer); }
+      for (const [k, b] of kept) { if (k === "preview.png") continue; data[k] = b; transfer.push(b.buffer); }
+      if (pv) data["preview.png"] = pv;
       Object.assign(out, { files: list, fileData: data });
       s.clear_outputs();
       post({ done: out }, transfer);
@@ -184,8 +189,8 @@ scope.onmessage = async (ev: MessageEvent) => {
     }
     // meshes for the 3D view: parts in assembled position, plates as printed
     const meshes: Record<string, Uint8Array> = {};
-    for (const [k] of JSON.parse(s.files()) as [string, number][]) {
-      if (/^(parts|plates)\/.*\.stl$/.test(k)) { const b = s.file(k); meshes[k] = b; transfer.push(b.buffer); }
+    for (const [k, b] of kept) {
+      if (/^(parts|plates)\/.*\.stl$/.test(k)) { const c = b.slice(); meshes[k] = c; transfer.push(c.buffer); }
     }
     // the plate labels, for the view only
     for (const [k] of JSON.parse(s.views()) as [string, number][]) { const b = s.view(k); meshes[k] = b; transfer.push(b.buffer); }
@@ -193,21 +198,26 @@ scope.onmessage = async (ev: MessageEvent) => {
     post({ stage: out }, transfer);
     // the files, reported one by one
     const t1 = performance.now();
-    const onFile = (path: string, bytes: number) => post({ file: { path, bytes, t: (performance.now() - t1) / 1000 } });
+    const onFile = (path: string, data: Uint8Array) => {
+      keep(path, data);
+      post({ file: { path, bytes: data.length, t: (performance.now() - t1) / 1000 } });
+    };
     const fin = JSON.parse(s.write_files(say, onFile, cancel));
     const done: Record<string, unknown> = { report: fin, total: (performance.now() - t0) / 1000, filesTime: (performance.now() - t1) / 1000, mode, memMB: memMB() };
     const tr: Transferable[] = [];
     // every output file (the page packs ZIPs of any group of them)
-    const list = JSON.parse(s.files()) as [string, number][];
-    done.files = list;
+    for (const [k] of JSON.parse(s.files()) as [string, number][]) kept.set(k, s.take_file(k));
+    done.files = [...kept].map(([k, b]) => [k, b.length]);
     const data: Record<string, Uint8Array> = {};
-    for (const [k] of list) { const b = s.file(k); data[k] = b; tr.push(b.buffer); }
+    for (const [k, b] of kept) { data[k] = b; tr.push(b.buffer); }
     done.fileData = data;
     s.clear_outputs();
     post({ done }, tr);
   } catch (e) {
     const m = e instanceof Cancelled ? "cancelled" : String((e as Error)?.message ?? e);
     if (m === "cancelled") { if (session) session.clear_outputs(); post({ cancelled: true }); }
+    // a WASM trap: memory ran out (4 GB at most for a page), or a bug (its panic is in the console)
+    else if (e instanceof WebAssembly.RuntimeError) post({ error: `WASM stopped (${m}): most likely the page ran out of memory (4 GB at most, however much the PC has). For a model this big use the desktop app, or turn off Remove interior geometry` });
     else post({ error: m });
   }
 };

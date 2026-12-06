@@ -2,11 +2,11 @@
 //!   s = new Session(file_size); s.feed_bounds(chunk)...; s.end_bounds();
 //!   (or, for a 3MF, s.load_3mf(bytes) instead of the two passes)
 //!   s.feed_weld(chunk)...; s.end_weld(); s.run(name, opts_json, log_fn, cancel_fn) -> report
-//!   json (up to the plates); s.write_files(log_fn, on_file, cancel_fn) -> final report;
-//!   s.zip() -> bytes; s.file("assembly.png") -> bytes
+//!   json (up to the plates); s.write_files(log_fn, on_file(path, data), cancel_fn) -> final report;
+//!   s.take_file("assembly.png") -> bytes
 
 use r2p_core::pipeline::{self, Opts, Prepared, Sink};
-use r2p_core::{zip::ZipWriter, Bounds, Mesh, StlReader, Welder};
+use r2p_core::{Bounds, Mesh, StlReader, Welder};
 use serde_json::Value;
 use wasm_bindgen::prelude::*;
 
@@ -19,7 +19,7 @@ pub fn threads() -> usize {
 }
 
 /// Output files in memory. `cancel()` (JS, reads a shared flag) stops the run between
-/// stages and files; `on_put(path, bytes)` reports each file as it is written.
+/// stages and files; `on_put(path, data)` takes each file as it is written (it is not kept).
 #[derive(Default)]
 struct MemSink {
     files: Vec<(String, Vec<u8>)>,
@@ -33,8 +33,12 @@ struct MemSink {
 }
 impl Sink for MemSink {
     fn put(&mut self, path: &str, data: Vec<u8>) -> Result<(), String> {
+        // while writing the files, each goes to the page at once (copied out of WASM memory,
+        // which is 4 GB at most, and freed here)
         if let Some(f) = &self.on_put {
-            let _ = f.call2(&JsValue::NULL, &JsValue::from_str(path), &JsValue::from_f64(data.len() as f64));
+            let _ = f.call2(&JsValue::NULL, &JsValue::from_str(path), &js_sys::Uint8Array::from(&data[..]));
+            self.files.retain(|(p, _)| p != path);
+            return Ok(());
         }
         self.files.retain(|(p, _)| p != path);
         self.files.push((path.to_string(), data));
@@ -113,10 +117,12 @@ impl Session {
     /// called per step; `cancel()` returning true stops the run ("cancelled" error).
     /// With `want_model`, the cleaned model at print size is kept for `model_positions` and
     /// `model_indices` (a 3D preview).
-    pub fn run(&mut self, name: &str, opts: &str, log: &js_sys::Function, cancel: Option<js_sys::Function>, want_model: bool) -> Result<String, JsError> {
+    /// `on_file(path, data)`, if given, takes each file as it is made (part and plate STLs: a
+    /// GB for 10M triangles, kept out of WASM memory); otherwise they wait for `take_file`.
+    pub fn run(&mut self, name: &str, opts: &str, log: &js_sys::Function, cancel: Option<js_sys::Function>, want_model: bool, on_file: Option<js_sys::Function>) -> Result<String, JsError> {
         let v: Value = serde_json::from_str(opts).map_err(|e| JsError::new(&e.to_string()))?;
         let o = Opts::from_json(&v).map_err(|e| JsError::new(&e))?;
-        self.out = MemSink { cancel, want_model, ..MemSink::default() };
+        self.out = MemSink { cancel, want_model, on_put: on_file, ..MemSink::default() };
         self.files_left = None;
         let t0 = js_sys::Date::now();
         let mut lg = |s: &str| {
@@ -127,13 +133,15 @@ impl Session {
             let mesh = self.mesh.take().ok_or_else(|| JsError::new("load the STL first"))?;
             self.prep = Some(Prepared::new(mesh, &o.units, o.from_scale, name, 0, &mut lg).map_err(|e| JsError::new(&e))?);
         }
-        let (rep, left) = pipeline::run_staged(&mut self.prep, name, &o, &mut self.out, &mut lg).map_err(|e| JsError::new(&e))?;
+        let r = pipeline::run_staged(&mut self.prep, name, &o, &mut self.out, &mut lg);
+        self.out.on_put = None;
+        let (rep, left) = r.map_err(|e| JsError::new(&e))?;
         self.files_left = left;
         Ok(rep.to_string())
     }
 
     /// Writes what `run` left (3MF files, images, report.json); returns the final report.
-    /// `on_file(path, bytes)` is called per file; `cancel()` stops between files.
+    /// `on_file(path, data)` takes each file as it is written; `cancel()` stops between files.
     pub fn write_files(&mut self, log: &js_sys::Function, on_file: js_sys::Function, cancel: Option<js_sys::Function>) -> Result<String, JsError> {
         let left = self.files_left.take().ok_or_else(|| JsError::new("nothing to write: run first"))?;
         self.out.cancel = cancel;
@@ -235,16 +243,12 @@ impl Session {
         self.files_left = None;
     }
 
-    /// All outputs as a ZIP (stored, no compression), under folder `root`.
-    pub fn zip(&self, root: &str) -> Vec<u8> {
-        let mut z = ZipWriter::default();
-        for (p, d) in &self.out.files {
-            z.add(&format!("{root}/{p}"), d);
-        }
-        z.finish()
+    /// One output file by path (e.g. "assembly.png"), removed from WASM memory; empty if missing.
+    pub fn take_file(&mut self, path: &str) -> Vec<u8> {
+        let i = self.out.files.iter().position(|(p, _)| p == path);
+        i.map(|i| self.out.files.remove(i).1).unwrap_or_default()
     }
 
-    /// One output file by path (e.g. "assembly.png"), empty if missing.
     pub fn file(&self, path: &str) -> Vec<u8> {
         self.out.files.iter().find(|(p, _)| p == path).map(|(_, d)| d.clone()).unwrap_or_default()
     }
