@@ -1,84 +1,17 @@
-// The engine: the worker running the WASM pipeline, and the state of the page around it
-// (loaded model, check and run results, steps and progress, log). Components read the
-// signals; actions are `pickFile`, `check`, `run`, `scaleOnly`, `cancel`.
-import { signal, computed, batch } from "@preact/signals";
-import type { Src, ModelInfo, RawMesh, RunResult } from "./types";
+// The engine: the worker running the WASM pipeline (or the desktop app's native core), and
+// the actions around it: `pickFile`, `check`, `run`, `scaleOnly`, `cancel`. The state it sets
+// is in state.ts, the steps in steps.ts, the output files in outputs.ts; all are re-exported
+// here for the components.
+import { computed, batch } from "@preact/signals";
+import type { Src, ModelInfo, RunResult } from "./types";
 import { form, toOpts, scaleTouched, bedSize, type Opts } from "./settings";
-import { isNative, NativeWorker, nativeCancel, saveOutputsNative } from "./native";
-import { zipBlob, save } from "./zip";
+import { isNative, NativeWorker, nativeCancel } from "./native";
+import { src, phase, writing, info, checkResult, runResult, previewUrl, logLines, error, workerMode, view, log, mb } from "./state";
+import { steps, stepNote, stepsStart, stepsDoneThrough, stepUpdate, stepsEnd, BY_ID, UNITS, ENDS, type StepKey } from "./steps";
 
-export type Phase = "idle" | "loading" | "checking" | "running";
-
-/// What the 3D view shows; set by the engine, read by the viewer (see View3D).
-export type ViewData = { raw?: { mesh: RawMesh; info: ModelInfo; name: string }; simplified?: RawMesh; model?: { mesh: RawMesh; report: RunResult["report"] }; pieces?: RunResult };
-
-export const src = signal<Src | null>(null);
-export const phase = signal<Phase>("idle");
-/// the print files are being written in the background (after a run's pieces are shown)
-export const writing = signal(false);
-export const info = signal<ModelInfo | null>(null);
-export const checkResult = signal<{ r: RunResult; opts: Opts } | null>(null);
-export const runResult = signal<{ r: RunResult; opts: Opts; root: string; images: string[]; imageNames?: string[]; done: boolean } | null>(null);
-export const previewUrl = signal<string | null>(null);
-export const logLines = signal<string[]>([]);
-export const error = signal<string | null>(null);
-export const workerMode = signal("");
-export const view = signal<ViewData>({});
-
-// ---- steps and progress
-export type StepKey = "read" | "weld" | "prepare" | "analyse" | "clean" | "plan" | "cut" | "plates" | "files";
-export const STEP_NAMES: Record<StepKey, string> = { read: "Read", weld: "Weld", prepare: "Prepare", analyse: "Exterior", clean: "Clean", plan: "Plan cuts", cut: "Cut", plates: "Plates", files: "Files" };
-const UNITS: Partial<Record<StepKey, string>> = { analyse: "elements", plan: "layouts", cut: "elements", plates: "steps", files: "files" };
-const BY_ID: (StepKey | null)[] = [null, "analyse", "clean", "plan", "cut", "plates", "files"];
-// log lines that end a step (the worker's log is the only signal in the single-thread build)
-const ENDS: [StepKey, RegExp][] = [
-  ["analyse", /exterior: |exterior analysis reused|stairs kept/],
-  ["clean", /kept \d+ elements/],
-  ["plan", /^\[[ \d.]+s\] z: |dry run, report written|needs about/],
-  ["cut", /cut check:/],
-  ["plates", /\d+ pieces on \d+ plate/],
-];
-export type StepState = { key: StepKey; state: "" | "run" | "done" | "fail"; time?: string; detail?: string; frac?: number };
-export const steps = signal<StepState[]>([]);
-export const stepNote = signal("");
-let stepT0 = 0;
-
-function stepsStart(keys: StepKey[]) {
-  stepT0 = performance.now();
-  steps.value = keys.map((key, i) => ({ key, state: i === 0 ? "run" : "" }));
-  stepNote.value = "";
-}
-const elapsed = () => ((performance.now() - stepT0) / 1000).toFixed(1) + " s";
-/// all steps up to `key` done, the next one running
-function stepsDoneThrough(key: StepKey) {
-  const s = steps.value, i = s.findIndex((x) => x.key === key);
-  if (i < 0) return;
-  steps.value = s.map((x, j) => j <= i ? (x.state === "done" ? x : { ...x, state: "done", time: elapsed(), frac: 1 }) : j === i + 1 && x.state === "" ? { ...x, state: "run" } : x);
-}
-function stepUpdate(key: StepKey, frac: number | undefined, detail: string) {
-  const s = steps.value, i = s.findIndex((x) => x.key === key);
-  if (i < 0) return;
-  // reaching a later step completes the earlier ones
-  if (i > 0 && s[i - 1].state !== "done") stepsDoneThrough(s[i - 1].key);
-  steps.value = steps.value.map((x, j) => j === i ? { ...x, state: x.state === "done" ? "done" : "run", frac, detail } : x);
-}
-function stepsEnd(err: string | null) {
-  const t = elapsed();
-  steps.value = steps.value.map((x) => x.state === "done" ? x : err ? { ...x, state: x.state === "run" ? "fail" : "" } : { ...x, state: "done", time: t, frac: 1 });
-  stepNote.value = err === "cancelled" ? "stopped" : "";
-}
-const mb = (b: number) => b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} kB`;
-export { mb };
-
-/// overall progress of the work in hand, 0..1, and the running step's text, for the big bar
-export const overall = computed(() => {
-  const s = steps.value;
-  if (!s.length) return { frac: 0, label: "" };
-  let f = 0;
-  for (const x of s) f += x.state === "done" ? 1 : x.state === "run" ? (x.frac ?? 0) : 0;
-  const cur = s.find((x) => x.state === "run");
-  return { frac: f / s.length, label: cur ? `${STEP_NAMES[cur.key]}${cur.detail ? `: ${cur.detail}` : ""}` : "" };
-});
+export * from "./state";
+export * from "./steps";
+export * from "./outputs";
 
 // live counters of the threaded build, read from the worker's shared WASM memory
 let counters: Uint32Array | null = null, pollId = 0, filesN = 0, filesB = 0;
@@ -148,7 +81,6 @@ function killWorker() {
   worker = null; counters = null; crashRec = null;
 }
 
-export const log = (s: string) => { logLines.value = [...logLines.value, s]; };
 const nameOf = (s: Src) => (s.file ? s.file.name : (s.path ?? s.url!).split(/[\\/]/).pop() || "model.stl");
 const keyOf = (s: Src) => (s.file ? `file:${s.file.name}:${s.file.size}:${s.file.lastModified}` : s.path ? `path:${s.path}` : `url:${s.url}`);
 let loadedKey = "", loadedUnits = "", loadedFrom = "";
@@ -410,43 +342,3 @@ export const estimate = computed(() => {
 });
 
 export const sourceName = computed(() => (src.value ? nameOf(src.value) : null));
-
-// ---- output files of the last run
-
-/// [path, bytes] of every output file of the last finished run, by path.
-export const outputs = computed<[string, number][]>(() => {
-  const r = runResult.value;
-  return r?.done && r.r.files ? [...r.r.files].sort((a, b) => a[0].localeCompare(b[0])) : [];
-});
-
-const mime = (p: string) => (p.endsWith(".png") ? "image/png" : p.endsWith(".json") ? "application/json" : p.endsWith(".3mf") ? "model/3mf" : p.endsWith(".zip") ? "application/zip" : "model/stl");
-
-/// An output file's bytes; clean_full.stl (the parts one after another) is made now, not kept.
-export function outputBytes(p: string): Uint8Array | undefined {
-  const fd = runResult.value?.r.fileData || {};
-  return fd[p] || (p === "clean_full.stl" ? joinParts(fd) : undefined);
-}
-
-/// clean_full.stl from parts/*.stl in piece order: one header, then every part's triangles
-/// (the core writes it the same way).
-function joinParts(fd: Record<string, Uint8Array>): Uint8Array {
-  const num = (k: string) => +(k.match(/^parts\/P(\d+)_/)?.[1] ?? 0);
-  const parts = Object.keys(fd).filter((k) => /^parts\/.*\.stl$/.test(k)).sort((a, b) => num(a) - num(b)).map((k) => fd[k]);
-  const n = parts.reduce((a, b) => a + (b.length - 84) / 50, 0);
-  const out = new Uint8Array(84 + 50 * n);
-  out.set(new TextEncoder().encode("revit2print"));
-  new DataView(out.buffer).setUint32(80, n, true);
-  let o = 84;
-  for (const b of parts) { out.set(b.subarray(84), o); o += b.length - 84; }
-  return out;
-}
-
-/// Saves output files: one file as itself, several (or `zipName` given) as a ZIP with every
-/// path under `prefix`. In the desktop app the app writes them (they never pass the page).
-export function saveOutputs(paths: string[], zipName?: string, prefix = "") {
-  if (isNative) { saveOutputsNative(paths, zipName, prefix); return; }
-  const fd: Record<string, Uint8Array> = {};
-  for (const p of paths) { const b = outputBytes(p); if (b) fd[p] = b; }
-  if (!zipName && paths.length === 1) { const p = paths[0]; save(new Blob([fd[p] as BlobPart], { type: mime(p) }), p.split("/").pop()!); return; }
-  save(zipBlob(paths.map((p) => [prefix ? `${prefix}/${p}` : p, fd[p]])), zipName || "files.zip");
-}
