@@ -43,7 +43,7 @@ pub(super) fn clean(p: &mut Prepared, o: &Opts, rep: &mut Map<String, Value>, lo
     // they are the point. An element at least 2 m tall (real), at most 1.5 m across and twice
     // as tall as wide, and at least 80% of a storey tall (not a door frame), is kept like the stairs
     let mut cols = 0;
-    let storey = crate::mesh::floor_step(&p.mesh).map(|s| s.0).unwrap_or(3.0);
+    let storey = crate::units::floor_step(&p.mesh).map(|s| s.0).unwrap_or(3.0);
     if !o.keep_interior {
         for e in 0..nc {
             if keep[e] {
@@ -71,7 +71,7 @@ pub(super) fn clean(p: &mut Prepared, o: &Opts, rep: &mut Map<String, Value>, lo
     let pt_m = |v: u32| m.p[v as usize].map(|x| x as f64);
     let slabs_m = if o.floors > 0 {
         // plan footprint, not the bounding box: towers or an L plan still find their floors
-        let foot = crate::mesh::plan_area(m);
+        let foot = crate::units::plan_area(m);
         let sl = find_slabs(&pt_m, &m.f, foot, 1.0);
         let is_slab = slab_elements(&pt_m, &m.f, starts, &sl, foot, 1.0);
         let mut n = 0;
@@ -159,7 +159,7 @@ pub(super) fn clean(p: &mut Prepared, o: &Opts, rep: &mut Map<String, Value>, lo
         (f, est) = (f2, est2);
         // the slabs again, now flat
         let pt = |v: u32| pv[v as usize];
-        let foot = crate::mesh::plan_area(&p.mesh);
+        let foot = crate::units::plan_area(&p.mesh);
         let sl2 = find_slabs(&pt, &f, foot, 1.0);
         log(&format!("flatten: {moved} vertices up to {} m under {} slab underside(s) moved onto them, {gone} triangles flattened away", g(o.flatten), sl.len()));
         rep.insert("flatten".into(), json!({"depth_m": o.flatten, "vertices_moved": moved, "triangles_removed": gone}));
@@ -194,7 +194,7 @@ fn ground_slab(pv: &mut Vec<[f64; 3]>, f: &mut Vec<[u32; 3]>, est: &mut Vec<usiz
             up += l / 2.0;
         }
     }
-    let foot = crate::mesh::plan_area(&p.mesh);
+    let foot = crate::units::plan_area(&p.mesh);
     let has_floor = up >= 0.15 * foot;
     if o.ground_slab == "auto" && has_floor {
         return;

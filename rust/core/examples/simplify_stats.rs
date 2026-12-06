@@ -1,6 +1,6 @@
 //! What print-resolution simplification leaves of a model: triangles, elements and closed
 //! elements per cell size (mm, real). cargo run --release -p r2p-core --example simplify_stats MODEL.stl [cells]
-use r2p_core::mesh::simplify_elements;
+use r2p_core::simplify::simplify_elements;
 use r2p_core::pipeline::{self, Prepared};
 use std::collections::HashMap;
 

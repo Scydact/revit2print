@@ -94,7 +94,7 @@ impl Sink for MemSink {
         self.views.push((path.to_string(), data));
     }
     fn simplified(&mut self, m: &Mesh) {
-        self.simplified = Some(r2p_core::mesh::display_mesh(m, r2p_core::mesh::VIEW_MAX_TRIS));
+        self.simplified = Some(r2p_core::simplify::display_mesh(m, r2p_core::simplify::VIEW_MAX_TRIS));
     }
     /// the page joins the parts into clean_full.stl when it is saved
     fn wants_full(&self) -> bool {
@@ -276,7 +276,7 @@ impl Session {
     /// `max_tris` triangles for display: xyz per vertex. Call `raw_indices` right after.
     pub fn raw_positions(&mut self, max_tris: usize) -> Vec<f32> {
         let Some(p) = &self.prep else { return vec![] };
-        let (pos, idx) = r2p_core::mesh::display_mesh(&p.mesh, max_tris);
+        let (pos, idx) = r2p_core::simplify::display_mesh(&p.mesh, max_tris);
         self.raw_idx = idx;
         pos
     }

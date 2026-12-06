@@ -43,9 +43,9 @@ pub(super) fn scale_only(p: &Prepared, o: &Opts, b: &Bed, p_from: f64, mut rep: 
     if o.preview {
         sink.put("preview.png", render::preview(&pv, &f, size, o.scale, p_from, [b.bx, b.by, b.bz]).png())?;
         // the 3D view gets it simplified above VIEW_MAX_TRIS, as the model on load
-        if f.len() > crate::mesh::VIEW_MAX_TRIS {
+        if f.len() > crate::simplify::VIEW_MAX_TRIS {
             let m = Mesh { p: pv.iter().map(|q| q.map(|x| x as f32)).collect(), f: f.clone() };
-            let (vp, vi) = crate::mesh::display_mesh(&m, crate::mesh::VIEW_MAX_TRIS);
+            let (vp, vi) = crate::simplify::display_mesh(&m, crate::simplify::VIEW_MAX_TRIS);
             let vp: Vec<[f64; 3]> = vp.chunks_exact(3).map(|c| [c[0] as f64, c[1] as f64, c[2] as f64]).collect();
             let vi: Vec<[u32; 3]> = vi.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
             sink.model(&vp, &vi);

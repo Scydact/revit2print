@@ -77,7 +77,7 @@ impl Sink for NSink<'_> {
     }
     fn simplified(&mut self, m: &r2p_core::Mesh) {
         if let Some(s) = self.simplified.as_mut() {
-            **s = Some(r2p_core::mesh::display_mesh(m, r2p_core::mesh::VIEW_MAX_TRIS));
+            **s = Some(r2p_core::simplify::display_mesh(m, r2p_core::simplify::VIEW_MAX_TRIS));
         }
     }
     fn view(&mut self, path: &str, data: Vec<u8>) {
@@ -248,7 +248,7 @@ fn info(p: &Prepared) -> Value {
 async fn raw_mesh(app: AppHandle) -> Result<usize, String> {
     with_session(app, |app, s| {
         let p = s.prep.as_ref().ok_or("load the STL first")?;
-        let (pos, idx) = r2p_core::mesh::display_mesh(&p.mesh, r2p_core::mesh::VIEW_MAX_TRIS);
+        let (pos, idx) = r2p_core::simplify::display_mesh(&p.mesh, r2p_core::simplify::VIEW_MAX_TRIS);
         stage(app, mesh_bin(&pos, &idx))
     })
     .await

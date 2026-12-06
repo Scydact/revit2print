@@ -4,6 +4,7 @@
 
 pub mod bvh;
 pub mod cut;
+pub mod elements;
 pub mod geom;
 pub mod mesh;
 pub mod options;
@@ -15,15 +16,19 @@ pub mod progress;
 pub mod read3mf;
 pub mod printers;
 pub mod render;
+pub mod simplify;
 pub mod sliver;
 pub mod split;
 pub mod stl;
 pub mod threemf;
+pub mod units;
 pub mod visibility;
 pub mod zip;
 
 pub use bvh::Bvh;
-pub use mesh::{detect_units, guess_units, Guess, find_stairs, split_elements, thin_elements, Mesh, Welder};
+pub use elements::{find_stairs, split_elements, thin_elements};
+pub use mesh::{Mesh, Welder};
+pub use units::{detect_units, guess_units, Guess};
 pub use stl::{Bounds, StlReader, StlStream};
 pub use visibility::visibility_scores;
 /// Re-exported so front ends build option values without their own dependency.

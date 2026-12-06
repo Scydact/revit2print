@@ -171,7 +171,7 @@ fn scale_model_file() {
 
 #[test]
 fn scale_from_name() {
-    use r2p_core::mesh::scale_from_name;
+    use r2p_core::units::scale_from_name;
     assert_eq!(scale_from_name("block_a_1-200.stl"), Some(200.0));
     assert_eq!(scale_from_name("model 1:75"), Some(75.0));
     assert_eq!(scale_from_name("tower_1_100_v2.stl"), Some(100.0));

@@ -94,8 +94,8 @@ impl Prepared {
             return Ok(false);
         }
         let (n0, e0) = (self.mesh.f.len(), self.starts.len() - 1);
-        let thick = crate::mesh::element_thickness(&self.mesh, &self.starts);
-        let (m, starts, was) = crate::mesh::simplify_elements(&self.mesh, &self.starts, cell_m as f32);
+        let thick = crate::elements::element_thickness(&self.mesh, &self.starts);
+        let (m, starts, was) = crate::simplify::simplify_elements(&self.mesh, &self.starts, cell_m as f32);
         self.thickness = Some(was.iter().map(|&e| thick[e as usize]).collect());
         // old element -> new
         let mut new_of = vec![u32::MAX; e0];
