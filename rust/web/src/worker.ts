@@ -39,7 +39,6 @@ type Session = {
   simplified_indices(): Uint32Array;
   loaded(): boolean;
   clear_outputs(): void;
-  file(p: string): Uint8Array;
   take_file(p: string): Uint8Array;
   files(): string;
   views(): string;

@@ -308,10 +308,6 @@ impl Session {
         i.map(|i| self.out.files.remove(i).1).unwrap_or_default()
     }
 
-    pub fn file(&self, path: &str) -> Vec<u8> {
-        self.out.files.iter().find(|(p, _)| p == path).map(|(_, d)| d.clone()).unwrap_or_default()
-    }
-
     pub fn files(&self) -> String {
         serde_json::to_string(&self.out.files.iter().map(|(p, d)| (p.clone(), d.len())).collect::<Vec<_>>()).unwrap()
     }

@@ -189,7 +189,23 @@ python3 ../serve_coi.py                  # serves web/dist (as deployed) on the 
   so the bars move while every thread is busy. The single-thread build updates per step.
 - Test hooks: `?url=/ref.stl` loads the model given to `serve_coi.py --ref MODEL.stl` (or
   `R2P_REF=MODEL.stl npm run dev`); `?st` forces single thread; `window.r2p` is the engine
-  (signals `phase`, `checkResult`, `runResult`; `check()`, `run()`, `cancel()`).
+  (signals `phase`, `checkResult`, `runResult`; `check()`, `run()`, `cancel()`), and
+  `window.r2pViewer` the 3D view.
+
+## Debugging
+
+- `R2P_DEBUG_FLOORS=1`: the split by floor prints, per element, which floor cut it skips or
+  where it is cut instead (`pipeline/layout.rs`, `z_skips`).
+- `R2P_DEBUG_CUTS=1`: each closed element whose cut pieces come out open, or lose more than
+  0.1% of their volume, with its size and volumes (`pipeline/cutting.rs`).
+- `debug_crash` (hidden option; in the page `?debug_crash` or `?debug_crash=oom`): a panic, or
+  running out of memory, on a pool thread while the files are written, to test that crashes
+  reach the page (and the desktop app's dialog).
+- `cargo run --release -p r2p-core --example floor_stats` per-model piece counts and clash
+  checks of the split by floor; `--example simplify_stats MODEL.stl [cells]` what the
+  print-resolution simplification leaves of a model per cell size.
+- `R2P_REAL_MODELS=DIR cargo test` also runs `core/tests/real_models.rs` on the models in DIR
+  (see `tests/models/real/README.md`).
 
 ## Legacy
 

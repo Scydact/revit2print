@@ -129,7 +129,7 @@ fn bin_all(it: &[Item], cb: &Aabb, scale: &V3) -> Bins {
 
 /// Choose a split; returns index `mid` with it[..mid] left, it[mid..] right,
 /// or None to make a leaf.
-fn split(it: &mut [Item], nb: &Aabb, cb: &Aabb) -> Option<usize> {
+fn split(it: &mut [Item], cb: &Aabb) -> Option<usize> {
     let n = it.len();
     if n <= MAX_LEAF {
         return None;
@@ -166,11 +166,8 @@ fn split(it: &mut [Item], nb: &Aabb, cb: &Aabb) -> Option<usize> {
         }
     }
     if !best.0.is_finite() {
-        // all centroids coincide: halve big nodes, leaf small ones
-        return if n > 16 { Some(n / 2) } else { None };
-    }
-    if best.0 >= nb.area() * n as f32 && n <= 16 {
-        return None;
+        // all centroids coincide: halve the node (small ones are leaves already)
+        return Some(n / 2);
     }
     let (k, s) = (best.1, best.2);
     let (lo, sc) = (cb.lo[k], scale[k]);
@@ -201,7 +198,7 @@ fn build_rec(it: &mut [Item], first: u32) -> Vec<Node> {
     let (nb, cb) = bounds(it);
     let n = it.len();
     let mut root = Node { min: nb.lo, left_first: first, max: nb.hi, count: n as u32 };
-    let Some(mid) = split(it, &nb, &cb) else {
+    let Some(mid) = split(it, &cb) else {
         return vec![root];
     };
     if n < PAR_MIN {
@@ -243,7 +240,7 @@ fn build_serial(it: &mut [Item], first: u32, root: Node, mid: usize) -> Vec<Node
                 let (nb, cb) = bounds(sl);
                 nodes[ni].min = nb.lo;
                 nodes[ni].max = nb.hi;
-                split(sl, &nb, &cb)
+                split(sl, &cb)
             }
         };
         let Some(mid) = mid else { continue };
