@@ -4,6 +4,7 @@
 
 mod clean;
 mod cutting;
+mod floors;
 mod layout;
 mod output;
 mod plating;
@@ -243,8 +244,8 @@ pub fn run_staged(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sink:
     let placed = layout::orient_and_scale(&mut model, &slabs_m, o, &b, p_from, &mut rep, sink, log)?;
     check(sink)?;
     let (mn, mx) = layout::fix_inside_out(&mut model, &mut rep, log);
-    let fl = layout::floor_levels(&slabs_m, &placed, o, &mut rep, log);
-    let fl = fl.map(|f| layout::split_buildings(f, &model, &mn, &mx, &placed, o, &mut rep, log));
+    let fl = floors::floor_levels(&slabs_m, &placed, o, &mut rep, log);
+    let fl = fl.map(|f| floors::split_buildings(f, &model, &mn, &mx, &placed, o, &mut rep, log));
     if layout::estimate_pieces(&placed, &fl, o, &b, &mut rep, sink, log)? {
         return Ok((finish(rep), None));
     }
