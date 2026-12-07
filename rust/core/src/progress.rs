@@ -12,6 +12,16 @@ pub const PLAN: u32 = 3;
 pub const CUT: u32 = 4;
 pub const PLATES: u32 = 5;
 pub const FILES: u32 = 6;
+pub const SIMPLIFY: u32 = 7;
+/// flat faces merged before cleaning (option merge_flat_early)
+pub const MERGE_EARLY: u32 = 8;
+/// flat faces merged in the finished pieces
+pub const MERGE: u32 = 9;
+/// cleaned.stl (Clean)
+pub const EXPORT: u32 = 10;
+/// loading: elements found (triangles), stairs found (elements)
+pub const ELEMENTS: u32 = 11;
+pub const STAIRS: u32 = 12;
 
 /// [step, done, total, generation]: generation changes with every `start`.
 #[repr(C)]

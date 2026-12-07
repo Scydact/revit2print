@@ -340,3 +340,19 @@ mod tests {
         assert!(piece_settings(12.0, true).contains(&("enable_support", "1".to_string())));
     }
 }
+
+/// cleaned.stl (Clean): the cleaned model at print size as placed on the bed, its flat faces
+/// merged element by element when merge_flat is on.
+pub(super) fn write_cleaned(model: &Model, o: &Opts, rep: &mut Map<String, Value>, sink: &mut dyn Sink, log: &mut dyn FnMut(&str)) -> Result<(), String> {
+    let mesh = Mesh { p: model.pv.iter().map(|q| q.map(|x| x as f32)).collect(), f: model.f.clone() };
+    let starts: Vec<u32> = model.est.iter().map(|&x| x as u32).collect();
+    let (mesh, _) = if o.merge_flat {
+        super::merge_flat::merge_elements(&mesh, &starts, 1.0, false, "merge_flat_cleaned", rep, log)
+    } else {
+        (mesh, starts)
+    };
+    let tris: Vec<Tri> = mesh.f.iter().filter(|t| t[0] != t[1] && t[1] != t[2] && t[0] != t[2]).map(|t| t.map(|v| mesh.p[v as usize])).collect();
+    log(&format!("cleaned.stl: the cleaned model at 1:{}, {} triangles", g(o.scale), tris.len()));
+    rep.insert("cleaned_triangles".into(), json!(tris.len()));
+    sink.put("cleaned.stl", stl_bytes(&tris))
+}

@@ -70,6 +70,10 @@ pub struct Opts {
     pub keep_interior: bool,
     /// detail under a quarter of min_feature at print scale merged away before cleaning
     pub simplify: bool,
+    /// flat faces of the finished pieces filled again from their outline (pipeline::merge_flat)
+    pub merge_flat: bool,
+    /// flat faces merged with Simplify, before cleaning, as well (cuts can move)
+    pub merge_flat_early: bool,
     pub no_rotate: bool,
     /// scale only: the whole model at print size as scaled.stl, nothing cleaned or cut
     pub scale_only: bool,
@@ -125,6 +129,8 @@ impl Default for Opts {
             ground_slab: "auto".into(),
             keep_interior: true,
             simplify: true,
+            merge_flat: true,
+            merge_flat_early: false,
             no_rotate: false,
             scale_only: false,
             dry_run: false,
@@ -180,8 +186,12 @@ pub const OPTIONS: &[OptInfo] = &[
     switch("keep_interior", "--remove-interior", false, "Remove interior geometry: keeps only what is seen from outside (and stairs and columns), dropping interior walls, rooms and furniture. Off (default): every element is kept, so split by floor gives floor-plan cross-sections. Parts too thin to print (min feature) are dropped either way.", ""),
     opt("threshold", "--threshold", "T", "How much of the open sky an element must see to stay (0 to 1). Raise if interior walls survive; lower if exterior walls in light wells or courtyards disappear. Default 0.04."),
     opt("min_feature", "--min-feature", "MM", "Elements thinner than this at print scale are dropped (glass, railings, mullions). Use your nozzle width; 0 keeps everything. Default 0.4."),
-    switch("simplify", "--no-simplify", false, "Simplify to print resolution: before cleaning, each element's detail finer than a quarter of the min feature at print scale (0.1 mm printed, 25 mm real at 1:250) is merged away, so the rest runs on far fewer triangles: less memory, faster, smaller files, the same print. Elements smaller than that in every direction go (they are too thin to print anyway). Off: every triangle of the export is kept (and with min feature 0).",
+    switch("simplify", "--no-simplify", false, "Simplify to print resolution: before cleaning, each element's detail finer than a quarter of the min feature at print scale (0.1 mm printed, 25 mm real at 1:250; with min feature 0, of a 0.4 mm nozzle) is merged away, so the rest runs on far fewer triangles: less memory, faster, smaller files, the same print. Elements smaller than that in every direction go (they are too thin to print anyway). Off: every triangle of the export is kept.",
         "Keep every triangle of the export (no simplification to print resolution)."),
+    switch("merge_flat", "--no-merge-flat", false, "Merge flat faces: the export often writes a flat face (a wall, a frame, a slab) as a patchwork of many small triangles. The finished pieces' flat faces (and cleaned.stl's, from Clean) are filled again from their outline, so the files are smaller and the slicer lighter. The shape stays the same (no point moves; a face that would not refill exactly is left as it was), and it runs after every other step, so pieces, cuts and plates are unchanged.",
+        "Write the triangles as they are (no flat-face merge)."),
+    switch("merge_flat_early", "--merge-flat-early", true, "Merge flat faces before cleaning as well, with Simplify: every later step runs on fewer triangles, but cut planning weighs elements by their triangles, so cuts can land elsewhere (pieces and plates were the same in tests; where a cut lands can change how its caps come out). Off by default: for testing.",
+        ""),
     opt("floors", "--floors", "N", "Cuts between storeys so each floor lifts off: one piece per N storeys (0 off). Floors are found from large horizontal slab faces. A level that fits the bed (turned on the plate if needed) stays whole; one that does not gets cuts in X and Y, and a stack taller than the bed gets an extra cut. A column, wall or brace that ends under the slab above stays whole in its storey, or is cut where it meets the slab or beams above rather than under the beams; buildings side by side each get their own floors."),
     opt("floor_cut", "--floor-cut", "C", "Under the beams (beams, default): the beams under each slab go with the floor above, so each storey ends in columns and walls with nothing across their tops to support; the slab between the beams starts a beam depth above the bed. On masonry, lintels and window heads can read as beams: use auto or under there. Auto: per floor, under the beams where that leaves less overhang (a frame, where beams outweigh the slab between them), else under the slab. Under the slab (under): each piece carries its own floor slab; beams under it stay with the storey below, as a ring across its top. In all three the storey below stays open on top, so lifting a floor shows the rooms below. Top: the slab stays with the storey below as its ceiling."),
     opt("floor_shape", "--floor-shape", "S", "How a floor separates from the storey below. Plane (default): one level cut at each floor (see Floor cut); a column, wall or brace ending under the slab above stays whole in its storey when it overlaps nothing above, else it is cut where it meets the slab or beams. Slabs: each floor's slab elements go up whole even where they step or slope below that level, and everything crossing the floor is cut where it meets it (a column through the slab at its underside). Pieces never overlap in either."),
@@ -334,6 +344,8 @@ impl Opts {
             }
             "keep_interior" => self.keep_interior = boolean(key, v)?,
             "simplify" => self.simplify = boolean(key, v)?,
+            "merge_flat" => self.merge_flat = boolean(key, v)?,
+            "merge_flat_early" => self.merge_flat_early = boolean(key, v)?,
             "no_rotate" => self.no_rotate = boolean(key, v)?,
             "scale_only" => self.scale_only = boolean(key, v)?,
             "dry_run" => self.dry_run = boolean(key, v)?,

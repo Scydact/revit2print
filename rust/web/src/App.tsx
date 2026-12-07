@@ -56,7 +56,7 @@ export function App() {
   return (
     <>
       <header>
-        <h1>revit2print</h1>
+        <h1><img class="logo" src="./icon.png" alt="" width="24" height="24" />revit2print</h1>
         {/* the loaded file, with a button to open another; before that, what the app does */}
         {name
           ? <span class="sub file"><b title={name}>{name}</b>{size ? <small> {mb(size)}</small> : null}

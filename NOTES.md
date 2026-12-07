@@ -37,7 +37,18 @@ One run, `pipeline::run_staged` then `Files::write`:
   on a grid of a quarter of the min feature at print scale (25 mm real at 1:250); closed
   elements stay closed, elements never fuse, ones smaller than a cell go. The thin check
   still uses the thickness as exported. A cached model too coarse for a run asks for a
-  reload (`NEEDS_RELOAD`). Not for Scale only.
+  reload (`NEEDS_RELOAD`). Not for Scale only. With min feature 0 the grid follows a 0.4 mm
+  nozzle (0.1 mm printed).
+- Merge flat faces (`merge_flat`, on by default, `pipeline/merge_flat.rs`): the finished
+  pieces' and cleaned.stl's flat faces filled again from their outline, outline points every
+  face only passes straight through left out; a face changes only when its region, 3D area
+  and the piece's open edges stay as they were. After every other step, so no decision
+  changes. Reference model 46% of the triangles, the 1.5 GB client model 73%. Option
+  `merge_flat_early` (off, for testing) merges before cleaning too: cuts can move (HISTORY:
+  Simplify at min feature 0; flat faces merged, Tested).
+- Clean writes cleaned.stl (the cleaned model at print size), as Scale only writes scaled.stl.
+- Threaded WASM: one allocator lock for all threads, so hot loops must not allocate (the
+  merge reuses per-thread buffers; HISTORY: the merge in the browser).
 - Clean (`pipeline/clean.rs`): too thin at print scale (thinnest of height and plan
   thickness, under min feature) dropped; with Remove interior, the exterior analysis (BVH,
   `visibility`) scores the sky each element sees and keeps those over the threshold, plus
@@ -89,6 +100,8 @@ One run, `pipeline::run_staged` then `Files::write`:
 | Floor cut | under the beams | each storey ends in columns and walls (HISTORY: Floor cut under the beams) |
 | Floor shape | plane | along the slabs gave the same pieces on every real model (HISTORY: Split by floor: fewer cuts...) |
 | Slivers | dropped | pieces keep a flat floor (HISTORY: Slivers dropped by default) |
+| Merge flat faces | on | same cuts, pieces and plates; same parts (closed, boxes, area, open edges never added); 46 to 97% of the triangles on the big models (HISTORY 2026-12-07, Tested) |
+| Merge before cleaning too | off | for testing: cut positions can move (HISTORY 2026-12-07) |
 | Simplify | on | same pieces and plates on every real model; on big models a third to half the memory, 2.5 to 3x faster (HISTORY: Lighter runs for weaker PCs, Tested) |
 | Max pieces | 5000 | a wrong scale or units would otherwise run for minutes (Inferred) |
 

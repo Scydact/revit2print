@@ -37,6 +37,10 @@ export type Report = {
   rotated_90?: boolean;
   plan_rotation?: { source: string; deg?: number; detected_deg?: number; method?: string; confidence?: number };
   clean: { elements_out: number; elements_in: number; stairs_kept: number; thin_dropped: number };
+  cleaned_triangles?: number;
+  merge_flat?: { triangles_in: number; triangles: number; faces: number; left: number };
+  merge_flat_cleaned?: { triangles_in: number; triangles: number; faces: number; left: number };
+  merge_flat_early?: { triangles_in?: number; triangles: number; faces?: number; left?: number; reused?: boolean };
   simplify?: { cell_mm: number; triangles_in?: number; triangles: number; elements_left_out?: number; reused?: boolean };
   pieces?: number;
   plates?: number;

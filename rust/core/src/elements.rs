@@ -21,7 +21,11 @@ fn find(par: &mut [u32], mut x: u32) -> u32 {
 /// open by edges (they share vertices, not edges), so their runs never close and stay apart.
 pub fn split_elements(m: &mut Mesh) -> Vec<u32> {
     let mut par: Vec<u32> = (0..m.p.len() as u32).collect();
-    for t in &m.f {
+    crate::progress::start(crate::progress::ELEMENTS, m.f.len());
+    for (i, t) in m.f.iter().enumerate() {
+        if i % 65536 == 65535 {
+            crate::progress::add(65536);
+        }
         for (a, b) in [(t[0], t[1]), (t[1], t[2])] {
             let (ra, rb) = (find(&mut par, a), find(&mut par, b));
             if ra != rb {
@@ -136,7 +140,9 @@ fn merge_open_runs(m: &mut Mesh, starts: Vec<u32>, comp: &[u32]) -> Vec<u32> {
 pub fn find_stairs(m: &Mesh, starts: &[u32]) -> Vec<u32> {
     let mut out = vec![];
     let mut zl: Vec<i64> = vec![];
+    crate::progress::start(crate::progress::STAIRS, starts.len() - 1);
     for e in 0..starts.len() - 1 {
+        crate::progress::add(1);
         zl.clear();
         for i in starts[e] as usize..starts[e + 1] as usize {
             let n = m.ncross(i);

@@ -81,7 +81,17 @@ pub(super) fn cut_pieces(model: Model, mn: &[[f64; 3]], mx: &[[f64; 3]], grid: &
                     }
                 }
             }
+            if std::env::var("R2P_DEBUG_CUTS_EL").ok().and_then(|x| x.parse::<usize>().ok()) == Some(b) {
+                if let Some(dir) = std::env::var_os("R2P_DEBUG_CUTS_DUMP") {
+                    let tris: Vec<Tri> = sub.t.iter().map(|t| t.map(|v| sub.v[v as usize].map(|x| x as f32))).collect();
+                    let _ = std::fs::write(std::path::Path::new(&dir).join(format!("el{b}.stl")), super::stl_bytes(&tris));
+                }
+            }
             if cap && std::env::var_os("R2P_DEBUG_CUTS").is_some() && (nopen > 0 || (v0.abs() > 1e-9 && ((v1 - v0) / v0).abs() > 1e-3)) {
+                if let Some(dir) = std::env::var_os("R2P_DEBUG_CUTS_DUMP") {
+                    let tris: Vec<Tri> = sub.t.iter().map(|t| t.map(|v| sub.v[v as usize].map(|x| x as f32))).collect();
+                    let _ = std::fs::write(std::path::Path::new(&dir).join(format!("el{b}.stl")), super::stl_bytes(&tris));
+                }
                 eprintln!("cut debug: element {b}: {} triangles, {} vertices, box {:?} - {:?} mm, volume {v0:.1} -> {v1:.1} mm3, {nopen} open piece(s)",
                     sub.t.len(), sub.v.len(), mn[b].map(|x| (x * 10.0).round() / 10.0), mx[b].map(|x| (x * 10.0).round() / 10.0));
             }

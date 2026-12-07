@@ -68,8 +68,8 @@ function overhangMaterial(minZ: number, clip: THREE.Plane) {
     transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
     vertexShader: `#include <clipping_planes_pars_vertex>
       varying vec3 vW; varying float vZ;
-      void main() { vec4 mv = modelViewMatrix * vec4(position, 1.0); vW = (modelMatrix * vec4(position, 1.0)).xyz; vZ = position.z;
-        gl_Position = projectionMatrix * mv;
+      void main() { vec4 mvPosition = modelViewMatrix * vec4(position, 1.0); vW = (modelMatrix * vec4(position, 1.0)).xyz; vZ = position.z;
+        gl_Position = projectionMatrix * mvPosition;
         #include <clipping_planes_vertex>
       }`,
     fragmentShader: `#include <clipping_planes_pars_fragment>

@@ -1061,6 +1061,72 @@ Design (core/src/plates.rs), option --optimise-plates (off by default):
 - Not done: OrcaSlicer check of a labelled 3MF by hand; a client model the design note named
   was not on this machine.
 
+## Simplify at min feature 0; flat faces merged (2026-12-07)
+- Simplify did nothing at min feature 0 (its grid was a quarter of the min feature): a
+  30M-triangle client export ran whole and the browser ran out of memory. The grid now
+  falls back to a 0.4 mm nozzle (0.1 mm printed); min feature 0 still keeps thin parts.
+  What it drops there at 1:100 (Tested): glass 1 mm thick (0.01 mm printed), 6.4 mm
+  panels, bits under about 2 cm every way; frames stay. Test min_feature_0_still_simplifies.
+- Page: a reload after a finer min feature (NEEDS_RELOAD) starts a fresh worker (WASM memory
+  never shrinks); the overhang shader named its variable `mv` where three.js's clipping
+  chunk needs `mvPosition`, so every view broke while it was on (Tested, headless Chrome,
+  with the old shader as the control). The app icon is the favicon and sits by the title.
+  "Names in it" (exploded view) is always on in the page.
+- Merge flat faces (`merge_flat`, on; CLI `--no-merge-flat`; `pipeline/merge_flat.rs`):
+  Revit writes walls, frames and slabs as patchworks of triangles meeting at T-junctions.
+  Each run of touching triangles in one plane (within 0.5 um printed) is filled again from
+  its outline (edges split at the Ts, earcut, points it drops put back by ear-clipping); a
+  second pass leaves out outline points that every face around them only passes straight
+  through, so a wall and its narrow sides shrink together. A face changes only when: the
+  same area in its plane and in 3D (1e-4), the new triangles' outline equals the old edge
+  for edge (so the same region), every new triangle within 0.25 deg of the plane (no crease
+  lines in the view; Tested on a column part: drawn edge length 181.4 -> 179.7 m), and no
+  edge of the piece left open that was not. Deterministic (loops built in sorted order).
+  Runs on the finished pieces (after every other step, so cuts, pieces and plates are the
+  same: Tested with `_archive/compare/run.sh`, every model and config identical to
+  `--no-merge-flat`) and on cleaned.stl. Tested part by part (`merge_run.sh`,
+  `merge_parts.py`, min feature 0, default and by floor with piece numbers): closed parts
+  and part boxes unchanged, no open edge added, area within 2e-6; triangles 46-47%
+  (reference, files 339 -> 156 MB), 72-73% (the 1.5 GB client model, 271 -> 199 MB), 55-78%
+  (house, ESTRUCTURAL), 97% (d8). What is left is mostly curved or faceted. Costs 0.5-2 s,
+  up to about 150 MB more peak (d8, reference).
+- `merge_flat_early` (off; CLI `--merge-flat-early`; page "Merge before cleaning too"):
+  also merges each element with Simplify, before cleaning, refusing slivers (a cut across
+  one gives two points almost together). Fewer triangles for every later step (reference
+  1.13M -> 0.98M kept), but cut planning weighs elements by triangles (1 + n/5000, and per
+  triangle for long elements), so cuts can land elsewhere: the client model by floor, X cut
+  70 -> 68 mm, where the cutter cuts some elements badly (1 -> 8 cut pieces not closed; one
+  such element, 507, already cuts badly at 41 of 399 heights without any merge). For
+  testing whether the planner does better on real features.
+- Clean writes cleaned.stl (the cleaned model at print size as placed, flat faces merged per
+  element) with preview.png and report.json; the page lists them in Files and the ZIP, as
+  Scale only does.
+- Piece numbers (v0.4.0) were not the same run to run: engraving built its outline loops in
+  hash order. Now sorted (Tested: ESTRUCTURAL by floor, parts identical over two runs).
+- Debugging: `R2P_DEBUG_MERGE=1` (why faces were left), `R2P_DEBUG_CUTS_DUMP=DIR` (with
+  `R2P_DEBUG_CUTS=1`, or `R2P_DEBUG_CUTS_EL=N` for one element: the element as cut, as STL).
+
+## Progress steps; the merge in the browser (2026-12-07)
+- Step list: loading is Read, Weld, Units, Elements (triangles counted), Stairs (elements
+  counted), 3D view; Clean and Clean and split show only the steps that run: Simplify,
+  Merge flat faces (before cleaning), Exterior (only with Remove interior), Clean, Plan
+  cuts, then cleaned.stl, or Cut, Merge flat faces, Plates, Files (the bar now follows the
+  3MF writing). Each step shows its own time, not the time since the start. Core progress
+  ids 7-12 (SIMPLIFY, MERGE_EARLY, MERGE, EXPORT, ELEMENTS, STAIRS); a reused simplify or
+  early merge logs a line, so its step ends.
+- The early merge took 37 s in the page on the client model (0.5 s native). The 1-thread
+  WASM build took 5.5 s, 24 threads 7.6 s: the threads waited on each other. The threaded
+  WASM build has one allocator behind one lock, and the merge allocated per edge and per
+  face (millions of small maps and lists). Now buffers are reused per thread (`Pooled`,
+  thread-local, returned on drop) and the triangulator is `earcut` (keeps its memory per
+  thread), with earcutr as the fallback for a face earcut does not fill (earcut alone: house
+  by floor 82% of the triangles, earcutr 60%, both 60%). Page: 37 -> 3.8 s; native 0.4 s.
+  Same parts on every model (merge_parts.py), d8 and the client model slightly smaller.
+- build_wasm.sh writes to target/pkg-stage and copies over web/public/pkg-*: writing there
+  directly (wasm-bindgen, sed -i renaming a new file over the old) left the running Vite dev
+  server answering the rayon helper with its index.html, and the page failed with "Failed
+  to fetch dynamically imported module" until the server restarted.
+
 ## Queue (user requests, 2026-12-03)
 1. Plate optimisation: done (see "Plate optimisation" above). Possible next steps: score poses
    by support volume (area x height) instead of area; check against a slicer; part strength

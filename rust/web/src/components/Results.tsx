@@ -77,7 +77,9 @@ export function Summary() {
         <tr><th>Plan rotation</th><td>{planText(rep.plan_rotation)}</td></tr>
         <tr><th>Bed</th><td>{rep.printer ? rep.printer + ", usable " : "generic "}{(rep.bed_mm || []).join(" x ")} mm</td></tr>
         {rep.simplify && <tr><th>Print resolution</th><td>{rep.simplify.triangles_in ? `${rep.simplify.triangles_in.toLocaleString()} -> ` : ""}{rep.simplify.triangles.toLocaleString()} triangles, detail under {rep.simplify.cell_mm} mm (real) merged{rep.simplify.elements_left_out ? `; ${rep.simplify.elements_left_out} elements smaller than that left out` : ""}</td></tr>}
+        {rep.merge_flat_early && <tr><th>Flat faces, before cleaning</th><td>{rep.merge_flat_early.triangles_in ? `${rep.merge_flat_early.triangles_in.toLocaleString()} -> ` : ""}{rep.merge_flat_early.triangles.toLocaleString()} triangles</td></tr>}
         <tr><th>Elements kept</th><td>{rep.clean.elements_out} of {rep.clean.elements_in} ({rep.clean.stairs_kept} stairs, {rep.clean.thin_dropped} too thin)</td></tr>
+        {rep.cleaned_triangles !== undefined && <tr><th>File</th><td>cleaned.stl, {rep.cleaned_triangles.toLocaleString()} triangles{rep.merge_flat_cleaned ? ` (flat faces merged from ${rep.merge_flat_cleaned.triangles_in.toLocaleString()})` : ""}: the Files tab</td></tr>}
         <tr><th>Pieces</th><td><b>{dry ? rep.pieces : `${rep.parts!.length} on ${rep.plates} plate(s)`}</b>
           {rep.packing && rep.packing.used !== "boxes" ? ` (packed by ${rep.packing.used}; by boxes: ${rep.packing.by_boxes} plates)` : ""}
           {po ? <>; optimised: {po.pieces_turned} turned, supports {po.support_cm2_upright} cm<sup>2</sup> upright, {po.support_cm2_printed} cm<sup>2</sup> as printed{po.plates_all_upright !== po.plates ? `; all upright: ${po.plates_all_upright} plates` : ""}</> : null}</td></tr>

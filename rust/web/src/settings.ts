@@ -7,14 +7,14 @@ export type Form = {
   scale: string; bed: string; bw: string; bd: string; bh: string; units: string; from: string;
   margin: string; sliv: string; thr: string; minf: string; pang: string;
   opt: boolean; lay: boolean; plab: boolean; pilab: string; keepint: boolean; simp: boolean; norot: boolean;
-  expl: boolean; lbl: boolean; tmf: boolean; floors: string; fcut: string; fshape: string; flat: string; ground: string;
+  expl: boolean; mflat: boolean; mflate: boolean; tmf: boolean; floors: string; fcut: string; fshape: string; flat: string; ground: string;
 };
 
 export const DEFAULTS: Form = {
   scale: "100", bed: "p:Bambu Lab P1S 0.4 nozzle", bw: "256", bd: "256", bh: "256", units: "auto", from: "",
   margin: "2.5", sliv: "drop", thr: "0.04", minf: "0.4", pang: "",
   opt: false, lay: true, plab: false, pilab: "off", keepint: true, simp: true, norot: false,
-  expl: true, lbl: true, tmf: true, floors: "0", fcut: "beams", fshape: "plane", flat: "0", ground: "auto",
+  expl: true, mflat: true, mflate: false, tmf: true, floors: "0", fcut: "beams", fshape: "plane", flat: "0", ground: "auto",
 };
 
 const SKEY = "revit2print-settings-v1";
@@ -56,7 +56,7 @@ export function toOpts(f: Form, dry: boolean, scaleOnly = false) {
     // ?debug_crash (or ?debug_crash=oom) in the URL: a deliberate panic (or running out of
     // memory) on a pool thread, to test the crash report
     ...(typeof location !== "undefined" && new URLSearchParams(location.search).has("debug_crash") ? { debug_crash: new URLSearchParams(location.search).get("debug_crash") === "oom" ? "oom" : true } : {}),
-    keep_interior: f.keepint, simplify: f.simp !== false, no_rotate: f.norot, dry_run: dry, scale_only: scaleOnly, exploded: f.expl, labels: f.lbl, threemf: f.tmf,
+    keep_interior: f.keepint, simplify: f.simp !== false, no_rotate: f.norot, dry_run: dry, scale_only: scaleOnly, exploded: f.expl, labels: true, threemf: f.tmf, merge_flat: f.mflat !== false, merge_flat_early: f.mflat !== false && !!f.mflate,
     optimise_plates: f.opt, lay_down: f.lay, plate_labels: f.plab, piece_labels: typeof f.pilab === "string" ? f.pilab : "off", floors: +f.floors, floor_cut: f.fcut, floor_shape: f.fshape || "plane", flatten: +f.flat || 0, ground_slab: f.ground,
   };
 }
@@ -70,7 +70,7 @@ export const sameOutput = (a: Opts | null, b: Opts | null) => !!a && !!b && (a.s
 export const samePlan = (a: Opts | null, b: Opts | null) => {
   if (!a || !b) return false;
   if (a.scale_only) return sameScale(a, b);
-  const strip = ({ dry_run, exploded, labels, threemf, optimise_plates, lay_down, plate_labels, piece_labels, ...o }: Opts) => o;
+  const strip = ({ dry_run, exploded, labels, threemf, optimise_plates, lay_down, plate_labels, piece_labels, merge_flat, ...o }: Opts) => o;
   return JSON.stringify(strip(a)) === JSON.stringify(strip(b));
 };
 
@@ -103,7 +103,7 @@ export const LABELS: Record<keyof Form, string> = {
   scale: "Scale 1:", bed: "Printer", bw: "Custom bed width", bd: "Custom bed depth", bh: "Custom bed height", units: "Export units",
   from: "File already at 1:", margin: "Brim margin, mm", sliv: "Floating slivers", thr: "Exterior threshold", minf: "Min feature, mm",
   pang: "Plan rotation, deg", opt: "Optimise plates", lay: "Lay pieces down", plab: "Label pieces on the plate", pilab: "Piece numbers",
-  keepint: "Remove interior geometry", simp: "Simplify to print resolution", norot: "Do not rotate 90 degrees", expl: "Exploded view", lbl: "Names in it", tmf: "3MF files",
+  keepint: "Remove interior geometry", simp: "Simplify to print resolution", norot: "Do not rotate 90 degrees", expl: "Exploded view", tmf: "3MF files", mflat: "Merge flat faces", mflate: "Merge before cleaning too",
   floors: "Split by floor", fcut: "Floor cut", fshape: "Floor shape", flat: "Flatten under slabs (m)", ground: "Ground slab",
 };
 

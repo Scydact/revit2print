@@ -13,10 +13,12 @@ use std::collections::HashMap;
 pub fn simplify_elements(m: &Mesh, starts: &[u32], cell: f32) -> (Mesh, Vec<u32>, Vec<u32>) {
     use rayon::prelude::*;
     let inv = 1.0 / cell as f64;
+    crate::progress::start(crate::progress::SIMPLIFY, starts.len() - 1);
     let parts: Vec<(Vec<V3>, Vec<[u32; 3]>)> = (0..starts.len() - 1)
         .into_par_iter()
         .with_min_len(16)
         .map(|e| {
+            crate::progress::add(1);
             let faces = &m.f[starts[e] as usize..starts[e + 1] as usize];
             // cells counted from the element's own corner, 21 bits an axis in one key
             let mut lo = [f64::INFINITY; 3];

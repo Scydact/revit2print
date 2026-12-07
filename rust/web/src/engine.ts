@@ -7,7 +7,7 @@ import type { Src, ModelInfo, RunResult } from "./types";
 import { form, toOpts, scaleTouched, bedSize, type Opts } from "./settings";
 import { isNative, NativeWorker, nativeCancel } from "./native";
 import { src, phase, writing, info, checkResult, runResult, previewUrl, logLines, error, workerMode, view, log, mb } from "./state";
-import { steps, stepNote, stepsStart, stepsDoneThrough, stepUpdate, stepsEnd, BY_ID, UNITS, ENDS, type StepKey } from "./steps";
+import { steps, stepNote, stepsStart, stepsDoneThrough, stepUpdate, stepsEnd, stepKeys, BY_ID, UNITS, ENDS, type StepKey } from "./steps";
 
 export * from "./state";
 export * from "./steps";
@@ -34,9 +34,12 @@ function poll() {
   if (crash) { current?.finish(crash); return; }
   const [id, done, total] = [Atomics.load(counters, 0), Atomics.load(counters, 1), Atomics.load(counters, 2)];
   const key = BY_ID[id];
-  if (key && key !== "files" && steps.value.some((x) => x.key === key && x.state !== "done") && total > 0) {
-    const u = UNITS[key];
-    stepUpdate(key, Math.min(1, done / total), u ? `${Math.min(done, total).toLocaleString()} / ${total.toLocaleString()} ${u}` : "");
+  if (key && steps.value.some((x) => x.key === key && x.state !== "done") && total > 0) {
+    const u = UNITS[key], frac = Math.min(1, done / total);
+    // files: the bar from the core's count (3MF triangles written), the text from the files
+    // as they arrive
+    if (key === "files") stepUpdate(key, frac, steps.value.find((x) => x.key === "files")?.detail || `${Math.round(frac * 100)}%`);
+    else stepUpdate(key, frac, u ? `${Math.min(done, total).toLocaleString()} / ${total.toLocaleString()} ${u}` : "");
   }
   pollId = requestAnimationFrame(poll);
 }
@@ -139,7 +142,9 @@ function begin(kind: "load" | "check" | "run", keys: StepKey[], msg: Record<stri
       if (end) stepsDoneThrough(end[0]);
     }
     if (d.error && again && !reloading && String(d.error).startsWith(NEEDS_RELOAD)) {
-      ended = true; current = null; loadedKey = "";
+      // a fresh worker: WASM memory never shrinks, and the last run's peak plus a second copy
+      // of a big model would not fit in 4 GB
+      ended = true; current = null; loadedKey = ""; killWorker();
       log(`${String(d.error).slice(NEEDS_RELOAD.length)}: reading the file again`);
       reloading = true;
       phase.value = "idle"; writing.value = false;
@@ -178,7 +183,7 @@ export function pickFile(s: Src) {
 
 function load(s: Src, then?: () => void) {
   const f = form.value;
-  begin("load", ["read", "weld", "prepare"], { cmd: "load", src: s, name: nameOf(s), units: f.units, from: +f.from || 0 }, (d, finish) => {
+  begin("load", ["read", "weld", "units", "elements", "stairs", "view"], { cmd: "load", src: s, name: nameOf(s), units: f.units, from: +f.from || 0 }, (d, finish) => {
     if (d.read) {
       const { pass, bytes, total } = d.read;
       stepUpdate(pass === 1 ? "read" : "weld", total ? bytes / total : 0, `${mb(bytes)} / ${mb(total)}`);
@@ -230,10 +235,21 @@ export function check() {
   whenFree(() => ensureLoaded(() => {
     const s = src.value!, o = toOpts(form.value, true);
     log(`=== Clean: ${nameOf(s)} ===`);
-    begin("check", ["analyse", "clean", "plan"], { cmd: "run", name: nameOf(s), root: rootOf(o, nameOf(s)), opts: o }, (d, finish) => {
+    begin("check", stepKeys(o, "check"), { cmd: "run", name: nameOf(s), root: rootOf(o, nameOf(s)), opts: o }, (d, finish) => {
       if (d.done) {
         const r: RunResult = d.done;
-        batch(() => { showPreview(r); showModel(r); checkResult.value = { r, opts: o }; });
+        // cleaned.stl, the preview and the report: the Files tab and the ZIP, as Scale only
+        const old = runResult.value;
+        if (old) old.images.forEach(URL.revokeObjectURL);
+        const root = rootOf(o, nameOf(s)).replace("_print_", "_clean_").replace(/_clean_1-[^_]+_/, `_clean_${String(r.report.scale).replace(":", "-")}_`);
+        batch(() => {
+          showPreview(r); showModel(r);
+          checkResult.value = { r, opts: o };
+          if (r.files) {
+            runResult.value = { r, opts: o, root, images: [], done: true };
+            view.value = { ...view.value, pieces: undefined };
+          }
+        });
         log(`total ${r.total.toFixed(1)} s (${r.mode}${r.memMB ? `, wasm memory ${r.memMB} MB` : ""})`);
         finish();
       }
@@ -249,7 +265,7 @@ export function run() {
     const old = runResult.value;
     if (old) old.images.forEach(URL.revokeObjectURL);
     filesN = 0; filesB = 0;
-    begin("run", ["analyse", "clean", "plan", "cut", "plates", "files"], { cmd: "run", name: nameOf(s), root, opts: o }, (d, finish) => {
+    begin("run", stepKeys(o, "run"), { cmd: "run", name: nameOf(s), root, opts: o }, (d, finish) => {
       if (d.stage) {
         // pieces and plates ready: report and 3D view now, files in the background
         const r: RunResult = d.stage;

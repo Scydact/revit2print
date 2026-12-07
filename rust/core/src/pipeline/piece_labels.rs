@@ -394,7 +394,8 @@ fn engrave(t: &mut Vec<Tri>, f: &Face, sp: &Spot, name: &str) -> bool {
     // only the connected part of the face under the text (triangles sharing edges): other
     // elements' faces in the plane, even overlapping it, are left as they are
     {
-        let list: Vec<usize> = face.iter().copied().collect();
+        let mut list: Vec<usize> = face.iter().copied().collect();
+        list.sort_unstable();
         let mut up: Vec<usize> = (0..list.len()).collect();
         fn root(up: &mut [usize], mut x: usize) -> usize {
             while up[x] != x {
@@ -428,7 +429,9 @@ fn engrave(t: &mut Vec<Tri>, f: &Face, sp: &Spot, name: &str) -> bool {
         face = list.iter().enumerate().filter(|&(j, _)| root(&mut up, j) == r0).map(|(_, &i)| i).collect();
     }
     let mut edges: std::collections::HashSet<(usize, usize)> = Default::default();
-    for &i in &face {
+    let mut face_list: Vec<usize> = face.iter().copied().collect();
+    face_list.sort_unstable();
+    for &i in &face_list {
         let v = t[i].map(|p| *id.entry(key(p)).or_insert_with(|| {
             pts.push(p);
             pts.len() - 1
@@ -452,14 +455,17 @@ fn engrave(t: &mut Vec<Tri>, f: &Face, sp: &Spot, name: &str) -> bool {
         let (ka, kb) = (key(pts[a]), key(pts[b]));
         rest.contains(&if ka < kb { (ka, kb) } else { (kb, ka) })
     };
+    // (in a fixed order: the same loops, so the same triangles, on every run)
+    let mut sorted: Vec<(usize, usize)> = edges.iter().copied().collect();
+    sorted.sort_unstable();
     let mut next: std::collections::HashMap<usize, Vec<usize>> = Default::default();
-    for &(a, b) in &edges {
+    for &(a, b) in &sorted {
         if !edges.contains(&(b, a)) || used(a, b) {
             next.entry(a).or_default().push(b);
         }
     }
     let mut loops: Vec<Vec<usize>> = vec![];
-    while let Some(start) = next.iter().find(|(_, v)| !v.is_empty()).map(|(&k, _)| k) {
+    while let Some(start) = next.iter().filter(|(_, v)| !v.is_empty()).map(|(&k, _)| k).min() {
         let mut lp = vec![start];
         let mut cur = start;
         loop {

@@ -166,7 +166,7 @@ R2P_SELFTEST=desktop/selftest.js R2P_SAVE_DIR=/tmp/r2p R2P_STL=../tests/models/t
 rustup target add wasm32-unknown-unknown
 rustup toolchain install nightly --profile minimal --component rust-src --target wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.130 --locked   # must match Cargo.lock
-./build_wasm.sh                          # WASM into web/public/pkg-st, web/public/pkg-mt
+./build_wasm.sh                          # WASM into web/public/pkg-st, pkg-mt (staged in target/, safe with the dev server running)
 cd web && npm ci
 npm run dev                              # http://127.0.0.1:8766, reloads on edits
 npm run build                            # type-check, then the site in web/dist
@@ -198,6 +198,10 @@ python3 ../serve_coi.py                  # serves web/dist (as deployed) on the 
   where it is cut instead (`pipeline/layout.rs`, `z_skips`).
 - `R2P_DEBUG_CUTS=1`: each closed element whose cut pieces come out open, or lose more than
   0.1% of their volume, with its size and volumes (`pipeline/cutting.rs`).
+- `R2P_DEBUG_MERGE=1`: why flat faces were left as they were, by reason (count, triangles)
+  (`pipeline/merge_flat.rs`).
+- `R2P_DEBUG_CUTS_DUMP=DIR`: with `R2P_DEBUG_CUTS=1`, each element it reports, as cut, to
+  `DIR/elN.stl`; `R2P_DEBUG_CUTS_EL=N` dumps element N whatever happens.
 - `debug_crash` (hidden option; in the page `?debug_crash` or `?debug_crash=oom`): a panic, or
   running out of memory, on a pool thread while the files are written, to test that crashes
   reach the page (and the desktop app's dialog).

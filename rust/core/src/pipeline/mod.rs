@@ -6,6 +6,7 @@ mod clean;
 mod cutting;
 mod floors;
 mod layout;
+mod merge_flat;
 mod output;
 mod piece_labels;
 pub use piece_labels::Mode as PieceLabels;
@@ -191,7 +192,7 @@ pub fn run_staged(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sink:
         return Err("bed minus margins is too small".into());
     }
     if prep.as_ref().is_some_and(|p| p.units_opt != o.units || p.from_opt != o.from_scale) {
-        if prep.as_ref().is_some_and(|p| p.cell_m > 0.0) {
+        if prep.as_ref().is_some_and(|p| p.cell_m > 0.0 || p.merge_tol_m > 0.0) {
             return Err(format!("{NEEDS_RELOAD}the units changed and the model was simplified"));
         }
         let p = prep.take().unwrap();
@@ -232,9 +233,17 @@ pub fn run_staged(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sink:
     let p_from = p.from_scale;
     let b = Bed { bed, origin, bx, by, by_cut, bz };
     // print resolution: detail under a quarter of the smallest printable feature merged away
-    // (not for Scale only: it gives the model as it is)
-    let cell_m = if o.simplify && !o.scale_only && o.min_feature > 0.0 { o.min_feature / 4.0 * o.scale / 1000.0 } else { 0.0 };
-    if p.simplify(cell_m, &mut rep, log)? {
+    // (not for Scale only: it gives the model as it is). With min feature 0 (thin parts kept)
+    // the grid still follows a 0.4 mm nozzle: nothing finer prints either way.
+    let cell_m = if o.simplify && !o.scale_only { simplify_cell_mm(o.min_feature) * o.scale / 1000.0 } else { 0.0 };
+    if !o.simplify && !o.scale_only {
+        log("print resolution: off (Simplify to print resolution unticked): every triangle of the export kept");
+    }
+    let simplified = p.simplify(cell_m, &mut rep, log)?;
+    // flat faces merged before cleaning too (option merge_flat_early), element by element, flat
+    // to half a micron printed
+    let tol_m = if o.merge_flat && o.merge_flat_early && !o.scale_only { merge_flat::TOL * o.scale / 1000.0 } else { 0.0 };
+    if p.merge_flat(tol_m, &mut rep, log)? || simplified {
         sink.simplified(&p.mesh);
     }
     if o.scale_only {
@@ -257,6 +266,9 @@ pub fn run_staged(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sink:
     let grid = layout::plan_grid(&model, &mn, &mx, &placed, &fl, &b, &mut rep, log);
     rep.insert("pieces".into(), json!(grid.cells.len()));
     if o.dry_run {
+        // the cleaned model at print size, as placed on the bed
+        check(sink)?;
+        output::write_cleaned(&model, o, &mut rep, sink, log)?;
         let rep = finish(rep);
         sink.put("report.json", report_bytes(&rep))?;
         log("dry run, report written");
@@ -269,6 +281,10 @@ pub fn run_staged(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sink:
     if let Some(mode) = piece_labels::Mode::parse(&o.piece_labels)? {
         check(sink)?;
         piece_labels::label_pieces(&mut piece_tris, &grid, mode, &mut rep, log);
+    }
+    if o.merge_flat {
+        check(sink)?;
+        merge_flat::merge_pieces(&mut piece_tris, &mut rep, log);
     }
     let mut parts = output::write_parts(&piece_tris, &grid, &needs_support, sink)?;
     check(sink)?;
@@ -373,4 +389,10 @@ pub fn load_path(path: &std::path::Path, log: &mut dyn FnMut(&str)) -> Result<Me
             f(&buf[..n]);
         }
     })
+}
+
+/// The Simplify grid cell in printed mm: a quarter of the min feature, or of a 0.4 mm nozzle
+/// when the min feature is 0 (thin parts kept, the print resolution unchanged).
+pub(crate) fn simplify_cell_mm(min_feature: f64) -> f64 {
+    (if min_feature > 0.0 { min_feature } else { 0.4 }) / 4.0
 }

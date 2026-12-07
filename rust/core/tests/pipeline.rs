@@ -657,3 +657,19 @@ fn piece_labels_inside_the_storeys() {
         assert!(e.values().all(|&n| n == 0), "{k} is not closed");
     }
 }
+
+#[test]
+fn min_feature_0_still_simplifies() {
+    // min feature 0 keeps thin parts; Simplify once skipped itself then too, so a 30M triangle
+    // export ran whole and the browser ran out of memory (Tested 2026-12-07 on a client export)
+    let bytes = common::model("test_house_3storey_mm.stl");
+    let run = |o: &Opts| {
+        let mut out = Mem::default();
+        pipeline::run(common::load(&bytes), "house.stl", o, &mut out, &mut |_| {}).unwrap()
+    };
+    let o = Opts { scale: 50.0, min_feature: 0.0, dry_run: true, ..Default::default() };
+    let rep = run(&o);
+    assert_eq!(rep["simplify"]["cell_mm"], 5.0, "{}", rep["simplify"]);
+    let off = run(&Opts { simplify: false, ..o });
+    assert!(off.get("simplify").is_none());
+}

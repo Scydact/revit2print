@@ -6,7 +6,8 @@
 html, body { height:100%; }
 body { margin:0; background:var(--bg); color:var(--fg); font:14.5px/1.45 system-ui, sans-serif; }
 header { display:flex; align-items:baseline; gap:12px; padding:12px 20px; border-bottom:1px solid var(--line); background:var(--card); flex-wrap:wrap; }
-header h1 { font-size:19px; margin:0; }
+header h1 { font-size:19px; margin:0; display:flex; align-items:center; gap:8px; }
+header h1 .logo { width:24px; height:24px; border-radius:5px; flex:none; }
 header .sub { color:var(--mut); font-size:13px; flex:1; min-width:240px; }
 .app { display:grid; grid-template-columns:var(--side) minmax(0, 1fr); height:calc(100% - 53px); }
 @media (max-width: 900px) { .app { grid-template-columns:1fr; height:auto; } aside { border-right:0; border-bottom:1px solid var(--line); } aside .scrollable { overflow:visible; } }
@@ -269,3 +270,9 @@ aside .scrollable .tabs { margin-top:0; }
 .v3menu .title { padding:5px 8px; color:var(--mut); font-weight:600; }
 .v3menu button { display:block; width:100%; border:0; background:none; text-align:left; padding:6px 8px; color:var(--fg); border-radius:5px; cursor:pointer; }
 .v3menu button:hover { background:var(--bg); }
+
+/* the print files being written (top bar and Files tab) */
+.filesprog { display:flex; flex-direction:column; gap:2px; min-width:220px; max-width:420px; }
+.filesprog .bar { margin:2px 0; height:6px; }
+.filesprog .hint { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.filesprog.compact .bar { height:4px; }

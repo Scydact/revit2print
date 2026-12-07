@@ -93,7 +93,7 @@ function Confirm() {
 // The run button: one action at a time, chosen from a menu (remembered); the button runs it.
 type Action = "clean" | "scale" | "split";
 const ACTIONS: { k: Action; label: string; about: string; go: () => void }[] = [
-  { k: "clean", label: "Clean", about: "The cleaned model in 3D, the summary and the pieces needed per scale. No print files.", go: check },
+  { k: "clean", label: "Clean", about: "The cleaned model in 3D and as one STL (cleaned.stl), the summary and the pieces needed per scale. Not cut.", go: check },
   { k: "scale", label: "Scale only", about: "The whole model at print size as one STL (scaled.stl). Nothing cleaned or cut.", go: scaleOnly },
   { k: "split", label: "Clean and split", about: "Pieces, plates and every print file.", go: run },
 ];
@@ -181,6 +181,8 @@ export function Settings() {
             <div class="fields">
               <Num k="thr" label="Exterior threshold" opt="threshold" step="0.01" />
               <Num k="minf" label="Min feature, mm" opt="min_feature" step="0.1" />
+              <Chk k="mflat" label="Merge flat faces" opt="merge_flat" wide />
+              <Chk k="mflate" label="Merge before cleaning too (test: cuts can move)" opt="merge_flat_early" disabled={!f.mflat} wide />
               <div class="wide">
                 <label class="chk"><input type="checkbox" checked={f.simp !== false} onChange={(e) => setField("simp", e.currentTarget.checked)} /> Simplify to print resolution<Help opt="simplify" /></label>
               </div>
@@ -242,7 +244,6 @@ export function Settings() {
             <div class="fields">
               <Chk k="tmf" label="3MF files" opt="threemf" wide />
               <Chk k="expl" label="Exploded view" opt="exploded" />
-              <Chk k="lbl" label="Names in it" opt="labels" disabled={!f.expl} />
             </div>
           </>)}
         </fieldset>
@@ -250,7 +251,7 @@ export function Settings() {
       <div class="runbar">
         <div class="runbtns">
           <RunButton disabled={b || !name} />
-          <Help><span class="line">The arrow picks what the button runs:</span><span class="line"><b>Clean</b>: the cleaned model and piece counts.</span><span class="line"><b>Scale only</b>: the whole model at print size as one STL, nothing cleaned or cut.</span><span class="line"><b>Clean and split</b>: pieces, plates and print files.</span><a class="more" href="#" onClick={(e) => { e.preventDefault(); openGuide("steps"); }}>More in the Guide</a></Help>
+          <Help><span class="line">The arrow picks what the button runs:</span><span class="line"><b>Clean</b>: the cleaned model as one STL, and piece counts.</span><span class="line"><b>Scale only</b>: the whole model at print size as one STL, nothing cleaned or cut.</span><span class="line"><b>Clean and split</b>: pieces, plates and print files.</span><a class="more" href="#" onClick={(e) => { e.preventDefault(); openGuide("steps"); }}>More in the Guide</a></Help>
           {writing.value && <button onClick={() => cancel()} title="Stops writing the print files">Stop files</button>}
         </div>
         <input type="file" ref={setIn} accept=".json,application/json" style="display:none" onChange={async (e) => {

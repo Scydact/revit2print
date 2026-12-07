@@ -105,7 +105,7 @@ export class NativeWorker {
         this.post({ loaded: { info, raw, total: secs(), mode: this.mode, memMB: 0 } });
         return;
       }
-      const { dry_run, exploded, labels, threemf, optimise_plates, lay_down, plate_labels, piece_labels, overhang_deg, slivers, max_pieces, ...geo } = p.opts;
+      const { dry_run, exploded, labels, threemf, optimise_plates, lay_down, plate_labels, piece_labels, merge_flat, overhang_deg, slivers, max_pieces, ...geo } = p.opts;
       const mkey = JSON.stringify(geo);
       const wantModel = mkey !== this.modelKey;
       const report = await invoke("run", { name: p.name, opts: p.opts, wantModel });
@@ -119,13 +119,13 @@ export class NativeWorker {
       let list = await invoke<[string, number][]>("files");
       const pv = await fetchFiles(list.filter(([k]) => k === "preview.png"));
       if (pv["preview.png"]) out["preview.png"] = pv["preview.png"];
-      if (p.opts.scale_only) {
-        // scale only: scaled.stl, preview.png and report.json, all at once (kept in the app)
+      if (p.opts.scale_only || dry_run) {
+        // scale only (scaled.stl) or clean (cleaned.stl), with preview.png and report.json, all
+        // at once (kept in the app)
         await invoke("keep_outputs");
         this.post({ done: { ...out, files: list, fileData: pv } });
         return;
       }
-      if (dry_run) { this.post({ done: out }); return; }
       // meshes for the 3D view: parts and plates, and the view-only plate labels
       const views = await invoke<[string, number][]>("views");
       out.meshes = await fetchFiles([...list.filter(([k]) => /^(parts|plates)\/.*\.stl$/.test(k)), ...views]);

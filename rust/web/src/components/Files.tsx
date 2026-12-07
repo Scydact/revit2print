@@ -1,6 +1,6 @@
 // The Files tab: the print files of the last run, as one ZIP, a ZIP per kind (plates as 3MF
 // or STL, parts, images...) or file by file. ZIPs are packed in the page when asked for.
-import { runResult, mb, outputs, saveOutputs } from "../engine";
+import { runResult, mb, outputs, saveOutputs, steps } from "../engine";
 import { Empty } from "./Empty";
 import { opts, sameOutput } from "../settings";
 
@@ -27,7 +27,7 @@ const GROUPS: Group[] = [
   { key: "plates_stl", title: "Plates, STL", about: "One STL per plate, pieces placed on the bed.", match: (p) => /^plates\/.*\.stl$/.test(p) },
   { key: "parts", title: "Parts", about: "One STL per piece, in its place in the model (for assembly or your own plates).", match: (p) => /^parts\//.test(p) },
   { key: "images", title: "Images", about: "The cleaned model on the bed, the exploded view and the assembly map.", match: (p) => /\.png$/.test(p) },
-  { key: "model", title: "Model and report", about: "The model at print size (clean_full.stl, cleaned; scaled.stl, scale only) and report.json (every figure of the run).", match: (p) => p === "clean_full.stl" || p === "scaled.stl" || p === "report.json" },
+  { key: "model", title: "Model and report", about: "The model at print size (clean_full.stl, the pieces; cleaned.stl, from Clean; scaled.stl, scale only) and report.json (every figure of the run).", match: (p) => p === "clean_full.stl" || p === "cleaned.stl" || p === "scaled.stl" || p === "report.json" },
 ];
 
 const all = () => outputs.value;
@@ -39,6 +39,20 @@ export function saveAll() {
   const r = runResult.value;
   if (!r) return;
   saveOutputs(all().map(([p]) => p), `${r.root}.zip`, r.root);
+}
+
+/// While the files are written in the background: a bar, the files so far and the current
+/// one (the Files step: its bar follows the 3MF writing, its text the files as they arrive).
+function FilesProgress(p: { compact?: boolean }) {
+  const s = steps.value.find((x) => x.key === "files");
+  const pct = Math.round((s?.frac ?? 0) * 100);
+  const text = s?.detail && s.detail !== "starting" ? s.detail : "starting";
+  return (
+    <div class={p.compact ? "filesprog compact" : "filesprog"}>
+      <div class="bar"><i style={{ width: `${pct}%` }} /></div>
+      <span class="hint">Writing the print files: {text}</span>
+    </div>
+  );
 }
 
 /// The button in the top bar.
@@ -56,7 +70,7 @@ export function DownloadAll() {
           </button>
           {stale && <span class="hint err">Settings changed since these files: run again to update them.</span>}
         </>
-      ) : <span class="hint">Writing the print files (3MF, images) in the background...</span>}
+      ) : <FilesProgress compact />}
     </div>
   );
 }
@@ -64,7 +78,7 @@ export function DownloadAll() {
 export function Files() {
   const r = runResult.value;
   if (!r) return <Empty lines={[["split", "puts the print files here:"], [null, "all in one ZIP, each kind as its own ZIP, or one by one."]]} />;
-  if (!r.done) return <p class="empty">Writing the print files in the background...</p>;
+  if (!r.done) return <div class="empty"><FilesProgress /></div>;
   const files = all();
   return (
     <div class="filestab">

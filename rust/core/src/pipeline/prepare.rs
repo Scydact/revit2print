@@ -25,6 +25,8 @@ pub struct Prepared {
     /// once simplified: each element's thinnest dimension (metres) as exported, so the thin
     /// check decides as it would on the full detail (merging can shave a cell off it)
     pub thickness: Option<Vec<f64>>,
+    /// flat faces merged (pipeline::merge_flat) to this flatness (metres), 0 for not
+    pub merge_tol_m: f64,
     seed: u64,
 }
 
@@ -66,7 +68,8 @@ impl Prepared {
         let starts = split_elements(&mut m);
         log(&format!("elements {}", starts.len() - 1));
         let stairs = find_stairs(&m, &starts);
-        Ok(Prepared { mesh: m, starts, stairs, scores: None, units_opt: units_opt.to_string(), from_opt, unit, why, from_scale, factor, cell_m: 0.0, thickness: None, seed })
+        log(&format!("stairs found: {}", stairs.len()));
+        Ok(Prepared { mesh: m, starts, stairs, scores: None, units_opt: units_opt.to_string(), from_opt, unit, why, from_scale, factor, cell_m: 0.0, thickness: None, merge_tol_m: 0.0, seed })
     }
 
     /// Redo the analysis for another units or file-scale choice (mesh is scaled back to export units first).
@@ -88,6 +91,7 @@ impl Prepared {
                 return Err(format!("{NEEDS_RELOAD}the model was simplified for a coarser print"));
             }
             rep.insert("simplify".into(), json!({"cell_mm": num(self.cell_m * 1000.0), "triangles": self.mesh.f.len(), "reused": true}));
+            log("print resolution: reused (simplified on an earlier run)");
             return Ok(false);
         }
         if cell_m <= 0.0 {
@@ -112,6 +116,28 @@ impl Prepared {
         log(&format!("print resolution: {n0} -> {n1} triangles ({:.1}%), detail under {} mm merged; {} elements smaller than that left out",
             100.0 * n1 as f64 / n0.max(1) as f64, g(cell_m * 1000.0), e0 - e1));
         rep.insert("simplify".into(), json!({"cell_mm": num(cell_m * 1000.0), "triangles_in": n0, "triangles": n1, "elements_left_out": e0 - e1}));
+        Ok(true)
+    }
+
+    /// Flat faces merged element by element (pipeline::merge_flat), to a flatness of `tol_m`
+    /// (half a micron printed); 0 for none. A mesh merged as finely or finer stays; a finer
+    /// tolerance, or none, needs the file read again (Err(NEEDS_RELOAD...)). True when it
+    /// merged now.
+    pub fn merge_flat(&mut self, tol_m: f64, rep: &mut serde_json::Map<String, serde_json::Value>, log: &mut dyn FnMut(&str)) -> Result<bool, String> {
+        if self.merge_tol_m > 0.0 {
+            if tol_m < self.merge_tol_m * 0.999 {
+                return Err(format!("{NEEDS_RELOAD}flat faces were merged for a coarser print"));
+            }
+            rep.insert("merge_flat_early".into(), json!({"triangles": self.mesh.f.len(), "reused": true}));
+            log("flat faces merged before cleaning: reused (merged on an earlier run)");
+            return Ok(false);
+        }
+        if tol_m <= 0.0 {
+            return Ok(false);
+        }
+        let (m, starts) = super::merge_flat::merge_elements(&self.mesh, &self.starts, super::merge_flat::TOL / tol_m, true, "merge_flat_early", rep, log);
+        (self.mesh, self.starts) = (m, starts);
+        self.merge_tol_m = tol_m;
         Ok(true)
     }
 

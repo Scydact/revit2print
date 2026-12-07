@@ -162,7 +162,7 @@ scope.onmessage = async (ev: MessageEvent) => {
     const s = session;
     if (!s || !s.loaded()) throw new Error("load the STL first");
     s.clear_outputs();
-    const { dry_run, exploded, labels, threemf, optimise_plates, lay_down, plate_labels, piece_labels, overhang_deg, slivers, max_pieces, ...geo } = p.opts;
+    const { dry_run, exploded, labels, threemf, optimise_plates, lay_down, plate_labels, piece_labels, merge_flat, overhang_deg, slivers, max_pieces, ...geo } = p.opts;
     const mkey = JSON.stringify(geo);
     const wantModel = mkey !== modelKey;
     // the output files, kept here rather than in WASM memory (4 GB at most), in the order made
@@ -180,9 +180,8 @@ scope.onmessage = async (ev: MessageEvent) => {
     if (sp.length) { out.simplified = { pos: sp, idx: si }; transfer.push(sp.buffer, si.buffer); }
     const pv = kept.get("preview.png")?.slice();
     if (pv?.length) { out["preview.png"] = pv; transfer.push(pv.buffer); }
-    if (p.opts.dry_run && !p.opts.scale_only) { post({ done: out }, transfer); return; }
-    if (p.opts.scale_only) {
-      // scale only: scaled.stl, preview.png and report.json, all at once
+    if (p.opts.scale_only || p.opts.dry_run) {
+      // scale only (scaled.stl) or clean (cleaned.stl), with preview.png and report.json, all at once
       for (const [k] of JSON.parse(s.files()) as [string, number][]) keep(k, s.take_file(k));
       const list = [...kept].map(([k, b]) => [k, b.length]);
       const data: Record<string, Uint8Array> = {};
