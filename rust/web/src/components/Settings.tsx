@@ -236,6 +236,7 @@ export function Settings() {
               <Chk k="opt" label="Optimise plates" opt="optimise_plates" wide />
               <Chk k="lay" label="Lay pieces down" opt="lay_down" disabled={!f.opt} wide />
               <Chk k="plab" label="Label pieces on the plate" opt="plate_labels" disabled={!f.tmf} wide />
+              <Sel k="pilab" label="Piece numbers on the pieces" opt="piece_labels" options={[["off", "off"], ["inside", "inside only (raised, hidden)"], ["inside_under", "inside, else engraved underneath"], ["under", "always engraved underneath"], ["inside_outside", "inside, else raised outside"]]} />
             </div>
             <div class="group">Files</div>
             <div class="fields">

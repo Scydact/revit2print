@@ -12,7 +12,7 @@ const OPTIONS: [string, [string, string][]][] = [
   ["Print", [["scale", "Scale"], ["printer", "Printer"], ["bed", "Generic bed"], ["margin", "Brim margin"]]],
   ["Clean", [["units", "Export units"], ["from_scale", "File already at 1:"], ["keep_interior", "Remove interior geometry"], ["threshold", "Exterior threshold"], ["min_feature", "Min feature"]]],
   ["Split", [["floors", "Split by floor"], ["floor_cut", "Floor cut"], ["floor_shape", "Floor shape"], ["slivers", "Floating slivers"], ["flatten", "Flatten under slabs"], ["ground_slab", "Ground slab"], ["plan_angle", "Plan rotation"], ["no_rotate", "Do not rotate 90 degrees"]]],
-  ["Plates", [["optimise_plates", "Optimise plates"], ["lay_down", "Lay pieces down"], ["plate_labels", "Label pieces on the plate"], ["threemf", "3MF files"], ["exploded", "Exploded view"], ["labels", "Names in it"]]],
+  ["Plates", [["optimise_plates", "Optimise plates"], ["lay_down", "Lay pieces down"], ["plate_labels", "Label pieces on the plate"], ["piece_labels", "Piece numbers on the pieces"], ["threemf", "3MF files"], ["exploded", "Exploded view"], ["labels", "Names in it"]]],
 ];
 
 export function Guide() {

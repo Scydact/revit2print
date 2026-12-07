@@ -51,6 +51,9 @@ pub struct Opts {
     pub overhang_deg: f64,
     /// the piece name printed one layer high on the plate in front of each piece (3MF only)
     pub plate_labels: bool,
+    /// each piece's name on the piece: off, inside, inside_under, under or inside_outside
+    /// (see `pipeline::piece_labels`)
+    pub piece_labels: String,
     /// plate optimisation may lay pieces down (fewer supports); false keeps them all
     /// upright (fewest plates)
     pub lay_down: bool,
@@ -111,6 +114,7 @@ impl Default for Opts {
             optimise_plates: false,
             overhang_deg: 45.0,
             plate_labels: false,
+            piece_labels: "off".into(),
             lay_down: true,
             bed: BEDS[0].1,
             units: "auto".into(),
@@ -192,6 +196,7 @@ pub const OPTIONS: &[OptInfo] = &[
     switch("lay_down", "--keep-upright", false, "With Optimise plates: lets a piece print on its side or upside down when that needs clearly fewer supports. Off: every piece upright, which usually fits more pieces per plate but needs more supports under slabs and roofs.",
         "With --optimise-plates: no laying down, every piece upright (usually fewer plates, more supports)."),
     switch("plate_labels", "--plate-labels", true, "Prints each piece's name (P01, P02...) one layer high on the plate, in a free spot inside the piece's outline (or a strip in front of it), so pieces are easy to tell apart after printing even when they are too small to carry a name. In the 3MF files only.", ""),
+    opt("piece_labels", "--piece-labels", "M", "Each piece's name (P01, P02...) on the piece itself, so pieces are easy to tell apart while assembling. Off (default). Inside: raised 0.4 mm on an inside floor or wall, covered by the rest of the model so it is hidden once assembled, where one fits (never on a cut face or where another piece rests). Inside_under: inside, else engraved 0.4 mm into the piece's underside (a cut face or the base: hidden too, and the piece still sits flush), so nearly every piece gets one. Under: always engraved underneath, the same place on every piece. Inside_outside: inside, else raised on an outside face (seen once assembled). 6.4 mm text, or 4.8 mm when that does not fit."),
     switch("threemf", "--no-3mf", false, "Adds plates/plate_NN.3mf (one per plate, any slicer). With a real printer also all_plates_orca_bambu.3mf: every plate in one project that opens with that printer's settings in OrcaSlicer or Bambu Studio, split into files of 36 plates when there are more (those slicers crash above 36).",
         "Skip the 3MF files (plates/plate_NN.3mf and all_plates_orca_bambu.3mf)."),
     switch("exploded", "--no-exploded", false, "Adds exploded.png: the pieces pulled apart, one colour each.", "Skip the exploded view image."),
@@ -340,6 +345,15 @@ impl Opts {
             "overhang_deg" => self.overhang_deg = num(key, v)?,
             "lay_down" => self.lay_down = boolean(key, v)?,
             "plate_labels" => self.plate_labels = boolean(key, v)?,
+            "piece_labels" => {
+                // (true and false from before the modes: inside and off)
+                let m = match v {
+                    Value::Bool(b) => if *b { "inside".to_string() } else { "off".to_string() },
+                    _ => t(),
+                };
+                crate::pipeline::PieceLabels::parse(&m)?;
+                self.piece_labels = m;
+            }
             "floors" => self.floors = num(key, v)?.max(0.0) as usize,
             "floor_cut" => self.floor_cut = crate::split::FloorCut::parse(&t())?,
             "floor_shape" => {
