@@ -23,6 +23,12 @@ pub(super) struct Part {
 
 /// parts/*.stl and clean_full.stl (the parts one after another, unless the sink makes it
 /// itself), and the parts list.
+/// A piece's number from its cell's place in the grid (`Grid::cells`): P01... Empty cells
+/// keep their numbers, so numbers can skip. The part files and the piece labels both use it.
+pub(super) fn piece_number(k: usize) -> String {
+    format!("P{:02}", k + 1)
+}
+
 pub(super) fn write_parts(piece_tris: &[Vec<Tri>], grid: &Grid, needs_support: &[usize], sink: &mut dyn Sink) -> Result<Vec<Part>, String> {
     let cells = &grid.cells;
     let cell_id = |c: [usize; 3]| grid.id(c);
@@ -34,7 +40,7 @@ pub(super) fn write_parts(piece_tris: &[Vec<Tri>], grid: &Grid, needs_support: &
         if t.is_empty() {
             continue;
         }
-        let name = format!("P{:02}_x{}y{}z{}", k + 1, c[0], c[1], c[2]);
+        let name = format!("{}_x{}y{}z{}", piece_number(k), c[0], c[1], c[2]);
         sink.put(&format!("parts/{name}.stl"), stl_bytes(t))?;
         let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
         for tri in t {

@@ -105,7 +105,7 @@ export class NativeWorker {
         this.post({ loaded: { info, raw, total: secs(), mode: this.mode, memMB: 0 } });
         return;
       }
-      const { dry_run, exploded, labels, threemf, optimise_plates, lay_down, plate_labels, overhang_deg, slivers, max_pieces, ...geo } = p.opts;
+      const { dry_run, exploded, labels, threemf, optimise_plates, lay_down, plate_labels, piece_labels, overhang_deg, slivers, max_pieces, ...geo } = p.opts;
       const mkey = JSON.stringify(geo);
       const wantModel = mkey !== this.modelKey;
       const report = await invoke("run", { name: p.name, opts: p.opts, wantModel });

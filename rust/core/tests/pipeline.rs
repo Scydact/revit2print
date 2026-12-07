@@ -599,3 +599,61 @@ fn tall_tower_in_metres_reads_as_metres() {
         g => panic!("{g:?}"),
     }
 }
+
+#[test]
+fn piece_labels_inside_the_storeys() {
+    let bytes = common::model("test_house_3storey_mm.stl");
+    let run = |labels: &str| {
+        let o = Opts { scale: 25.0, floors: 1, piece_labels: labels.into(), exploded: false, threemf: false, ..Default::default() };
+        let mut out = Mem::default();
+        let rep = pipeline::run(common::load(&bytes), "house.stl", &o, &mut out, &mut |_| {}).unwrap();
+        (rep, out)
+    };
+    let (plain, plain_out) = run("off");
+    let (rep, out) = run("inside");
+    // the same pieces; labels on most (the roof pieces have no covered floor)
+    assert_eq!(rep["parts"].as_array().unwrap().len(), plain["parts"].as_array().unwrap().len());
+    assert!(plain.get("piece_labels").is_none());
+    let pl = &rep["piece_labels"];
+    let labels = pl["labels"].as_array().unwrap();
+    assert!(labels.len() >= 20 && labels.iter().any(|l| l["on"] == "inside floor"), "{pl}");
+    // never on a floor cut (the next storey rests there)
+    let cuts: Vec<f64> = rep["floors"]["floor_cuts_mm"].as_array().unwrap().iter().map(|c| c.as_f64().unwrap()).collect();
+    for l in labels.iter().filter(|l| l["on"] == "inside floor") {
+        let z = l["at_mm"][2].as_f64().unwrap();
+        assert!(cuts.iter().all(|c| (c - z).abs() > 0.1), "{} on the cut at {z}", l["piece"]);
+    }
+    // each labelled part: more triangles than without, and still closed (every edge walked
+    // both ways, corners matched by position)
+    for l in labels {
+        let name = l["piece"].as_str().unwrap();
+        let file = |m: &Mem| m.0.iter().find(|(k, _)| k.starts_with(&format!("parts/{name}_"))).map(|(_, d)| common::stl_tris(d)).unwrap();
+        let (with, without) = (file(&out), file(&plain_out));
+        assert!(with.len() > without.len(), "{name}");
+        let key = |v: [f32; 3]| v.map(|x| (x as f64 * 1e4).round() as i64);
+        let mut e: std::collections::HashMap<([i64; 3], [i64; 3]), i32> = Default::default();
+        for t in &with {
+            for k in 0..3 {
+                let (a, b) = (key(t[k]), key(t[(k + 1) % 3]));
+                if a < b { *e.entry((a, b)).or_insert(0) += 1 } else { *e.entry((b, a)).or_insert(0) -= 1 }
+            }
+        }
+        assert!(e.values().all(|&n| n == 0), "{name} is not closed with its label");
+    }
+    // inside, else engraved underneath: every piece numbered, every part still closed
+    let (rep, out) = run("inside_under");
+    let pl = &rep["piece_labels"];
+    assert_eq!(pl["labelled"], pl["pieces"], "{pl}");
+    assert!(pl["labels"].as_array().unwrap().iter().any(|l| l["on"] == "engraved under"), "{pl}");
+    for (k, d) in out.0.iter().filter(|(k, _)| k.starts_with("parts/")) {
+        let key = |v: [f32; 3]| v.map(|x| x.to_bits());
+        let mut e: std::collections::HashMap<([u32; 3], [u32; 3]), i32> = Default::default();
+        for t in common::stl_tris(d) {
+            for i in 0..3 {
+                let (a, b) = (key(t[i]), key(t[(i + 1) % 3]));
+                if a < b { *e.entry((a, b)).or_insert(0) += 1 } else { *e.entry((b, a)).or_insert(0) -= 1 }
+            }
+        }
+        assert!(e.values().all(|&n| n == 0), "{k} is not closed");
+    }
+}

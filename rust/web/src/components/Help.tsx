@@ -44,6 +44,7 @@ const SHORT: Record<string, string> = {
   optimise_plates: "Prints each piece in the pose that needs the fewest supports.",
   lay_down: "With Optimise plates: lets pieces print on their side or upside down.",
   plate_labels: "Prints each piece's name (P01...) one layer high on the plate.",
+  piece_labels: "Each piece's name on the piece, to help assembly: raised on an inside floor or wall (hidden once assembled), engraved underneath, or raised outside as a fallback.",
   threemf: "Adds a 3MF per plate (any slicer) and, with a real printer, a project of every plate.",
   exploded: "Adds exploded.png: the pieces pulled apart, one colour each.",
   labels: "Writes the piece names on the exploded view.",

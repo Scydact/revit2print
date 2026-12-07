@@ -234,6 +234,11 @@ pub const LABEL_STRIP: f64 = 8.0;
 /// front of the printer, min corner at the origin. Returns the triangles and the plan size.
 /// Built pixel by pixel on a shared grid, so it is closed and every edge has two faces.
 pub fn label_tris(text: &str) -> (Vec<Tri>, [f64; 2]) {
+    text_tris(text, LABEL_PX, LABEL_H)
+}
+
+/// The text in the 8x8 bitmap font as pixels: (columns, rows, on), row 0 at the bottom.
+pub fn text_bitmap(text: &str) -> (usize, usize, Vec<bool>) {
     use font8x8::UnicodeFonts;
     let chars: Vec<char> = text.chars().collect();
     let (gw, gh) = (8 * chars.len(), 8usize);
@@ -249,8 +254,15 @@ pub fn label_tris(text: &str) -> (Vec<Tri>, [f64; 2]) {
             }
         }
     }
+    (gw, gh, on)
+}
+
+/// Raised text in the 8x8 bitmap font: pixels of `px` mm, `h` mm high, min corner at the
+/// origin, reading from above (+y up). Returns the triangles (closed) and the plan size.
+pub fn text_tris(text: &str, px: f64, h: f64) -> (Vec<Tri>, [f64; 2]) {
+    let (gw, gh, on) = text_bitmap(text);
     let filled = |x: i64, y: i64| x >= 0 && y >= 0 && (x as usize) < gw && (y as usize) < gh && on[y as usize * gw + x as usize];
-    let p = |x: i64, y: i64, z: f64| [(x as f64 * LABEL_PX) as f32, (y as f64 * LABEL_PX) as f32, z as f32];
+    let p = |x: i64, y: i64, z: f64| [(x as f64 * px) as f32, (y as f64 * px) as f32, z as f32];
     let mut t: Vec<Tri> = vec![];
     let quad = |t: &mut Vec<Tri>, a: [f32; 3], b: [f32; 3], c: [f32; 3], d: [f32; 3]| {
         t.push([a, b, c]);
@@ -261,7 +273,6 @@ pub fn label_tris(text: &str) -> (Vec<Tri>, [f64; 2]) {
             if !filled(x, y) {
                 continue;
             }
-            let h = LABEL_H;
             quad(&mut t, p(x, y, h), p(x + 1, y, h), p(x + 1, y + 1, h), p(x, y + 1, h)); // top, +z
             quad(&mut t, p(x, y, 0.0), p(x, y + 1, 0.0), p(x + 1, y + 1, 0.0), p(x + 1, y, 0.0)); // bottom, -z
             if !filled(x, y - 1) {
@@ -278,7 +289,7 @@ pub fn label_tris(text: &str) -> (Vec<Tri>, [f64; 2]) {
             }
         }
     }
-    (t, [gw as f64 * LABEL_PX, gh as f64 * LABEL_PX])
+    (t, [gw as f64 * px, gh as f64 * px])
 }
 
 /// Where a label of plan size `ls` (mm) can lie inside a piece's own box without touching

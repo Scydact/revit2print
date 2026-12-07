@@ -7,6 +7,8 @@ mod cutting;
 mod floors;
 mod layout;
 mod output;
+mod piece_labels;
+pub use piece_labels::Mode as PieceLabels;
 mod plating;
 mod prepare;
 mod scale_only;
@@ -264,6 +266,10 @@ pub fn run_staged(prep: &mut Option<Prepared>, input_name: &str, o: &Opts, sink:
     let mut piece_tris = cutting::cut_pieces(model, &mn, &mx, &grid, &mut rep, log);
     check(sink)?;
     let needs_support = cutting::slivers(&mut piece_tris, &grid, o, &b, &mut rep, log);
+    if let Some(mode) = piece_labels::Mode::parse(&o.piece_labels)? {
+        check(sink)?;
+        piece_labels::label_pieces(&mut piece_tris, &grid, mode, &mut rep, log);
+    }
     let mut parts = output::write_parts(&piece_tris, &grid, &needs_support, sink)?;
     check(sink)?;
     let lay = plating::plates(&mut parts, &piece_tris, &grid, o, &b, &mut rep, log);

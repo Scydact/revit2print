@@ -162,7 +162,7 @@ scope.onmessage = async (ev: MessageEvent) => {
     const s = session;
     if (!s || !s.loaded()) throw new Error("load the STL first");
     s.clear_outputs();
-    const { dry_run, exploded, labels, threemf, optimise_plates, lay_down, plate_labels, overhang_deg, slivers, max_pieces, ...geo } = p.opts;
+    const { dry_run, exploded, labels, threemf, optimise_plates, lay_down, plate_labels, piece_labels, overhang_deg, slivers, max_pieces, ...geo } = p.opts;
     const mkey = JSON.stringify(geo);
     const wantModel = mkey !== modelKey;
     // the output files, kept here rather than in WASM memory (4 GB at most), in the order made
