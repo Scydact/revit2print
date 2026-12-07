@@ -1036,6 +1036,31 @@ Design (core/src/plates.rs), option --optimise-plates (off by default):
   12.4M -> 1.57M in 0.61 s (was 490k, 0.23 s). The Simplified view and Scale only use the same
   function. Test display_mesh_just_over_the_budget_is_barely_touched.
 
+## Piece numbers on the pieces (2026-12-06, v0.4.0)
+- Request: A new option: each piece carries its own name (P01, P02...) on an **inside floor or wall** of the piece, when it fits. Hidden once the model is assembled; readable while sorting pieces. Then (user): every piece should carry its number so
+  assembly is easier; asked for it adjustable and optional. Designed in a handoff note on
+  `feature/piece-labels-inside` (the original design: candidate faces by plane, an "inside"
+  ray, never on a cut plane), built and merged the same day.
+- `core/src/pipeline/piece_labels.rs`, run after `slivers`, before `write_parts`. Option
+  `piece_labels` (CLI `--piece-labels MODE`, page select "Piece numbers on the pieces"):
+  `off` (default), `inside` (raised on a covered floor or wall), `inside_under` (else
+  engraved into the underside), `under` (always engraved underneath), `inside_outside`
+  (else raised on an outside face). The user asked for it adjustable and optional, with the
+  goal that every piece carries its number for assembly.
+- Raised text 0.4 mm, sunk 0.02 mm; engraving 0.4 mm deep: the face is triangulated again
+  with earcut around the text's pixel grid (outline points earcut drops are split back in)
+  and checked by area; a face that cannot be redone cleanly is skipped.
+- Cut faces and clashes: rays from just behind the face against the other pieces (a piece
+  touching the face, or anything within the text and 0.6 mm, rules the cell out). This also
+  covers cuts at lifted heights (`Grid::lift`), which the plane rule in the design missed.
+- Text 6.4 mm (0.8 mm pixels), else 4.8 mm (0.6 mm). `R2P_DEBUG_LABELS=1` prints each spot.
+- Tests: `piece_labels` unit tests (covered room on the floor, open room on a wall, none on
+  an open slab or a cut top, engraved pieces closed and lighter, too thin not engraved,
+  under and outside modes); `pipeline.rs` `piece_labels_inside_the_storeys` (test house by
+  floor: inside labels off the cuts, parts closed; inside_under: every piece, parts closed).
+- Not done: OrcaSlicer check of a labelled 3MF by hand; a client model the design note named
+  was not on this machine.
+
 ## Queue (user requests, 2026-12-03)
 1. Plate optimisation: done (see "Plate optimisation" above). Possible next steps: score poses
    by support volume (area x height) instead of area; check against a slicer; part strength

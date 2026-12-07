@@ -51,6 +51,11 @@ One run, `pipeline::run_staged` then `Files::write`:
   overlapping what goes up.
 - Cutting (`cut.rs`, `pipeline/cutting.rs`): elements clipped per piece and capped (closed
   means every edge walked both ways); slivers left loose under a cut are dropped by default.
+- Piece numbers (`pipeline/piece_labels.rs`, option `piece_labels`, off by default): each
+  piece's number (as its part file has it) raised on a covered inside floor or wall, else
+  (as set) engraved into its underside or raised outside. Rays against the other pieces
+  keep numbers off cut faces and clear of the assembled model; an engraving triangulates the
+  face again around the text and keeps the piece closed.
 - Plating (`plates.rs`, `pack/`): pieces packed by outline onto plates, optionally turned to
   the pose needing the fewest supports.
 - Output (`pipeline/output.rs`, `threemf.rs`, `zip.rs`, `render.rs`): part and plate STLs,
@@ -100,11 +105,12 @@ One run, `pipeline::run_staged` then `Files::write`:
 - The page in headless Chrome through the DevTools protocol (scripts in `_archive`); the
   desktop app with `R2P_SELFTEST=desktop/selftest.js`.
 
-## Status (2026-12-05)
-- v0.3.2: split by floor finds storey floors smaller than 15% of the plan; the Original view stays sharp just over 2M triangles. v0.3.1: tall towers no longer read as feet (storey levels merged in pairs). v0.3.0: the browser memory work, the lighter runs (simplify to print resolution and the
-  rest), crash reporting, the Simplified tab and the code reorganization, after v0.2.0 (the
-  desktop app, split by floor).
-- The desktop app is tested by its self-test on Linux; not yet by hand on Windows.
+## Status (2026-12-06)
+- v0.4.0: piece numbers on the pieces. v0.3.2: storey floors under 15% found. v0.3.1: tall
+  towers no longer read as feet. v0.3.0: the browser memory work, the lighter runs, crash
+  reporting, the Simplified tab and the code reorganization.
+- The desktop app is tested by its self-test on Linux; not yet by hand on Windows. Piece
+  numbers not yet checked in OrcaSlicer by hand.
 
 ## Open items
 - Load peak: reading a 30M-triangle STL still takes 1.1 GB of WASM memory before the
